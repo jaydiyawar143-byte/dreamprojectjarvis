@@ -13,6 +13,27 @@ import {
   validateInsightLevel,
 } from "./meta-ads-validators.js";
 
+/**
+ * The account id of an account-scoped READ — declared once, for all four.
+ *
+ * Optional, because a required field the model cannot reliably fill is a field
+ * it fills with a placeholder; and for the task planner, which is given no
+ * account and told never to guess a value, it is a field that makes the tool
+ * impossible to plan at all. Omitted, `resolveReadAccount` uses the user's
+ * connected account.
+ *
+ * One definition because `meta.campaigns`, `meta.adsets` and `meta.ads` were
+ * left requiring it when `meta.insights` stopped. A shared constant cannot
+ * drift that way again.
+ */
+const READ_ACCOUNT_ID_PARAMETER = {
+  name: "accountId",
+  type: "string",
+  description:
+    "Meta ad account ID. OPTIONAL — if you were not given a real account id, OMIT this entirely and the server will use the user's connected account. Never invent one and never copy an example id from documentation.",
+  required: false,
+};
+
 // ---------------------------------------------------------------------------
 // Shared base for all Meta Ads tools
 // ---------------------------------------------------------------------------
@@ -46,20 +67,9 @@ abstract class BaseMetaAdsTool extends BaseTool {
     this.authorizer = authorizer;
   }
 
-  protected async checkAccess(userId: string, accountId: string, options?: ProviderCallOptions): Promise<ToolResult | null> {
-    const validAccount = validateAccountId(accountId);
-    if (!validAccount) {
-      return this.failure("Invalid account ID format");
-    }
-    const authorized = await this.authorizer.isAuthorized(userId, validAccount, options);
-    if (!authorized) {
-      return this.failure("Not authorized to access this Meta account");
-    }
-    return null;
-  }
-
   /**
-   * The account a READ should actually run against.
+   * The account a READ should actually run against. Every account-scoped read
+   * in this file goes through it; there is no second access check beside it.
    *
    * WHY THIS EXISTS. The account id was being supplied by the MODEL, copied out
    * of the system prompt. That works while the conversation is obviously about
@@ -67,7 +77,7 @@ abstract class BaseMetaAdsTool extends BaseTool {
    * week", with no Meta word anywhere in it, the model reached for whatever
    * looked like an account id — the `act_123456789` example in this file's own
    * parameter descriptions, the literal string `meta-ad-account-id`, or nothing
-   * at all. Every one of those is refused by `checkAccess`, so a perfectly
+   * at all. Every one of those was refused by the access check, so a perfectly
    * ordinary question died as "Not authorized to access this Meta account" and
    * the user was told, in effect, that their own account was not theirs.
    *
@@ -223,12 +233,7 @@ export class MetaGetCampaignsTool extends BaseMetaAdsTool {
       "Meta Campaigns",
       "List campaigns for a Meta ad account. Returns campaign name, status, objective, and budget info.",
       [
-        {
-          name: "accountId",
-          type: "string",
-          description: "Meta ad account ID. Use ONLY the account id supplied in your system context; never invent one and never copy an example id from documentation.",
-          required: true,
-        },
+        READ_ACCOUNT_ID_PARAMETER,
         {
           name: "limit",
           type: "number",
@@ -248,11 +253,11 @@ export class MetaGetCampaignsTool extends BaseMetaAdsTool {
   }
 
   async execute(params: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
-    const accountId = params.accountId as string;
-    const accessError = await this.checkAccess(context.userId, accountId);
-    if (accessError) return accessError;
+    // Server-resolved, exactly as meta.insights does it.
+    const account = await this.resolveReadAccount(context.userId, params.accountId, this.callOpts(context));
+    if (account.error) return account.error;
 
-    const validAccount = validateAccountId(accountId)!;
+    const validAccount = account.accountId;
 
     try {
       const limit = validateLimit(params.limit);
@@ -286,12 +291,7 @@ export class MetaGetAdSetsTool extends BaseMetaAdsTool {
       "Meta Ad Sets",
       "List ad sets for a Meta ad account or campaign. Returns ad set name, status, budget, and targeting summary.",
       [
-        {
-          name: "accountId",
-          type: "string",
-          description: "Meta ad account ID",
-          required: true,
-        },
+        READ_ACCOUNT_ID_PARAMETER,
         {
           name: "campaignId",
           type: "string",
@@ -317,11 +317,11 @@ export class MetaGetAdSetsTool extends BaseMetaAdsTool {
   }
 
   async execute(params: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
-    const accountId = params.accountId as string;
-    const accessError = await this.checkAccess(context.userId, accountId);
-    if (accessError) return accessError;
+    // Server-resolved, exactly as meta.insights does it.
+    const account = await this.resolveReadAccount(context.userId, params.accountId, this.callOpts(context));
+    if (account.error) return account.error;
 
-    const validAccount = validateAccountId(accountId)!;
+    const validAccount = account.accountId;
     const campaignId = typeof params.campaignId === "string" ? validateEntityId(params.campaignId) : undefined;
 
     try {
@@ -357,12 +357,7 @@ export class MetaGetAdsTool extends BaseMetaAdsTool {
       "Meta Ads",
       "List ads for a Meta ad account, campaign, or ad set. Returns ad name, status, and creative info.",
       [
-        {
-          name: "accountId",
-          type: "string",
-          description: "Meta ad account ID",
-          required: true,
-        },
+        READ_ACCOUNT_ID_PARAMETER,
         {
           name: "campaignId",
           type: "string",
@@ -394,11 +389,11 @@ export class MetaGetAdsTool extends BaseMetaAdsTool {
   }
 
   async execute(params: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
-    const accountId = params.accountId as string;
-    const accessError = await this.checkAccess(context.userId, accountId);
-    if (accessError) return accessError;
+    // Server-resolved, exactly as meta.insights does it.
+    const account = await this.resolveReadAccount(context.userId, params.accountId, this.callOpts(context));
+    if (account.error) return account.error;
 
-    const validAccount = validateAccountId(accountId)!;
+    const validAccount = account.accountId;
     const campaignId = typeof params.campaignId === "string" ? validateEntityId(params.campaignId) : undefined;
     const adSetId = typeof params.adSetId === "string" ? validateEntityId(params.adSetId) : undefined;
 
@@ -442,16 +437,7 @@ export class MetaGetInsightsTool extends BaseMetaAdsTool {
       "Meta Insights",
       "Get performance insights for a Meta ad account. Returns metrics like spend, impressions, clicks, CTR, CPC, CPM, conversions, and ROAS.",
       [
-        {
-          name: "accountId",
-          type: "string",
-          // Optional for the same reason the dates are: a required field the
-          // model cannot reliably fill is a field it will fill with a
-          // placeholder. Omitted, the server uses the user's connected account.
-          description:
-            "Meta ad account ID. OPTIONAL — if you were not given a real account id, OMIT this entirely and the server will use the user's connected account. Never invent one and never copy an example id from documentation.",
-          required: false,
-        },
+        READ_ACCOUNT_ID_PARAMETER,
         {
           name: "startDate",
           type: "string",

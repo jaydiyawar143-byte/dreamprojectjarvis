@@ -325,10 +325,23 @@ describe("MetaGetCampaignsTool", () => {
     expect(data.count).toBe(3);
   });
 
-  it("rejects invalid account ID format", async () => {
+  // CONTRACT CHANGED, deliberately (P1 Meta account resolution). The first and
+  // last tests here used to pin `accountId` as REQUIRED and a malformed id as
+  // an error of its own ("Invalid account ID format"). meta.campaigns now
+  // resolves its account the way meta.insights always has: a missing or
+  // malformed id means the caller did not know it, and the server asks the
+  // authorizer instead of the model.
+  //
+  // This fixture's user has TWO accounts, so both calls are STILL refused —
+  // what changed is the reason, and both now also prove nothing reached Meta.
+  // The one-account and no-account outcomes are in
+  // meta-read-account-resolution.test.ts.
+  it("a malformed account id names no account: nothing is sent to Meta and none is guessed", async () => {
+    const getCampaigns = vi.spyOn(provider, "getCampaigns");
     const result = await tool.execute({ accountId: "invalid" }, { userId: "user-1" });
     expect(result.success).toBe(false);
-    expect(result.error).toContain("Invalid account ID");
+    expect(result.error).toContain("You have 2 Meta ad accounts connected");
+    expect(getCampaigns).not.toHaveBeenCalled();
   });
 
   it("rejects unauthorized account", async () => {
@@ -339,9 +352,12 @@ describe("MetaGetCampaignsTool", () => {
     expect(result.error).toContain("Not authorized");
   });
 
-  it("requires accountId parameter", async () => {
+  it("with no accountId and two accounts connected, refuses to choose between them", async () => {
+    const getCampaigns = vi.spyOn(provider, "getCampaigns");
     const result = await tool.execute({}, { userId: "user-1" });
     expect(result.success).toBe(false);
+    expect(result.error).toContain("You have 2 Meta ad accounts connected");
+    expect(getCampaigns).not.toHaveBeenCalled();
   });
 });
 
