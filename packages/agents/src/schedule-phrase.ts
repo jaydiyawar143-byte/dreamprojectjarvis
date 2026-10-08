@@ -48,6 +48,12 @@ export interface SchedulePhrase {
   at: Date;
   /** The matched phrase, so a caller can echo what it understood. */
   matched: string;
+  /**
+   * Where `matched` starts in the message, so a caller can remove exactly that
+   * and nothing that merely looks like it: "at 10" is also the tail of "that
+   * 10 campaigns".
+   */
+  index: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -157,9 +163,41 @@ function wallClockToInstant(
  */
 const VAGUE = /\b(later|soon|sometime|afterwards|in a (?:bit|while)|baad mein|thodi der)\b/i;
 
-/** "at 10", "at 10:30 am", "10 am", "5pm", "17:30". */
+/**
+ * A number SHAPED like a clock: "at 10", "at 10:30 am", "10 am", "5pm", "17:30".
+ *
+ * Shaped like one, and no more than that. "at", the minutes and am/pm/baje are
+ * all optional so that one pattern can read every form — which means it also
+ * matches the 5 in "the top 5 campaigns". Whether a match IS a time is
+ * `saysItIsATime`'s question, not this pattern's.
+ *
+ * Global only so `matchAll` can walk every number in a sentence. It is never
+ * `.exec()`ed or `.test()`ed, so it carries no `lastIndex` between calls.
+ */
 const CLOCK =
-  /\b(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.|baje)?\b/i;
+  /\b(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.|baje)?\b/gi;
+
+/**
+ * A number is a clock time only when something SAYS so: "at" before it,
+ * minutes after it, or am/pm/baje.
+ *
+ * WITHOUT THIS, every bare number from 0 to 23 was an hour. "Check the top 5
+ * campaigns" was scheduled for 5 PM and stored as "Check the top campaigns";
+ * "Analyze the last 7 days of spend" ran at 7 PM over no days at all.
+ *
+ * It is also why the time is the first number that is MARKED rather than the
+ * first number. "Check the top 5 campaigns tomorrow at 10 AM" means 10 AM, not
+ * 5 PM; and "check the top 50 campaigns at 10" states a time even though 50 is
+ * not an hour — the parser used to stop at the 50 and the work ran at once.
+ *
+ * NOT DECIDED HERE, on purpose. "Tomorrow 10", "kal 9", "by 5" and "after 6"
+ * can each be read two ways, so none of them is a time. The detector's
+ * existing question — "I need a specific time" — covers a named day beside a
+ * bare number; the others are left as the ordinary numbers they may well be.
+ */
+function saysItIsATime(clock: RegExpMatchArray): boolean {
+  return /^at\s/i.test(clock[0]) || clock[2] !== undefined || clock[3] !== undefined;
+}
 
 const TOMORROW = /\b(tomorrow|kal)\b/i;
 const TODAY = /\b(today|aaj)\b/i;
@@ -215,6 +253,10 @@ export function mentionsExplicitTime(message: string): boolean {
  *   "tomorrow at 10", "tomorrow at 10 am", "kal 5 baje"
  *   "today at 6 pm", "at 6 pm", "6pm"
  *
+ * A number counts only when it is marked as a time — "at" before it, minutes
+ * after it, or am/pm/baje — and the first MARKED number is the one read. A
+ * bare number ("the top 5 campaigns", "the last 7 days") is never a time.
+ *
  * A bare clock time that has already passed today rolls to TOMORROW, which is
  * what "at 6 pm" said at 8 pm means to a person. An explicit "today at 6 pm"
  * that has passed does NOT roll — it is refused, because the user named the
@@ -232,10 +274,11 @@ export function parseSchedulePhrase(
     if (!Number.isFinite(amount) || amount <= 0) return null;
     const ms = unit.startsWith("h") ? amount * 3_600_000 : amount * 60_000;
     // Pure arithmetic on an instant — already zone-independent.
-    return { at: new Date(now.getTime() + ms), matched: relative[0] };
+    return { at: new Date(now.getTime() + ms), matched: relative[0], index: relative.index };
   }
 
-  const clock = CLOCK.exec(message);
+  // The first number that says it is a time — not the first number.
+  const clock = [...message.matchAll(CLOCK)].find(saysItIsATime);
   if (!clock) return null;
 
   let hour = Number(clock[1]);
@@ -268,5 +311,5 @@ export function parseSchedulePhrase(
     at = new Date(wallClockToInstant(zone, addDays(day, 1), hour, minute));
   }
 
-  return { at, matched: clock[0].trim() };
+  return { at, matched: clock[0].trim(), index: clock.index ?? 0 };
 }

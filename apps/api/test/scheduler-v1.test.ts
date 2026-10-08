@@ -1159,6 +1159,62 @@ describe("Scheduler V1 — conversational scheduling", () => {
     expect(h.store.rows.get(result.taskId)!.scheduledAt).toBeNull();
     expect(result.message).toMatch(/cannot carry it out/i);
   });
+
+  // -------------------------------------------------------------------------
+  // A number is not a time because it is small. The parser used to read any
+  // bare number from 0 to 23 as an hour (packages/agents:
+  // schedule-phrase-numbers.test.ts); these two follow that through to the
+  // task that is actually stored.
+  // -------------------------------------------------------------------------
+
+  it("an instruction that only contains a quantity runs now, and the number is still in the task", async () => {
+    // "5" was read as 5 PM: the task was scheduled instead of run, and stored
+    // as "Check the top campaigns".
+    const message = "Check the top 5 campaigns";
+    const detected = detectWorkRequest(message, T0);
+    expect(detected.type).toBe("EXECUTE");
+    if (detected.type !== "EXECUTE") return;
+
+    const h = harness();
+    const result = await h.conversation.handle({
+      userId: ALICE,
+      role: ROLE,
+      goal: detected.goal,
+      planOnly: false,
+    });
+
+    const task = h.store.rows.get(result.taskId)!;
+    expect(task.title).toBe(message);
+    expect(task.scheduledAt).toBeNull();
+    expect(result.scheduledAt).toBeUndefined();
+    expect(task.status).toBe("COMPLETED");
+    expect(h.status.calls).toBe(1);
+  });
+
+  it("a quantity beside an explicit time is scheduled for THAT time, and the quantity is kept", async () => {
+    // T0 is 14:30 IST on the 22nd, so "tomorrow at 10 AM" is 04:30Z on the
+    // 23rd. It was scheduled for 5 PM, with "tomorrow at 10 AM" left in the title.
+    const detected = detectWorkRequest("Check the top 5 campaigns tomorrow at 10 AM", T0);
+    expect(detected.type).toBe("SCHEDULE");
+    if (detected.type !== "SCHEDULE") return;
+
+    const h = harness();
+    const result = await h.conversation.handle({
+      userId: ALICE,
+      role: ROLE,
+      goal: detected.goal,
+      planOnly: false,
+      scheduledAt: detected.at,
+    });
+
+    const task = h.store.rows.get(result.taskId)!;
+    expect(task.title).toBe("Check the top 5 campaigns");
+    expect(task.scheduledAt?.toISOString()).toBe("2026-09-23T04:30:00.000Z");
+    expect(result.scheduledAt).toBe("2026-09-23T04:30:00.000Z");
+    // Scheduled, so nothing has run.
+    expect(task.status).toBe("PENDING");
+    expect(h.status.calls).toBe(0);
+  });
 });
 
 // ---------------------------------------------------------------------------

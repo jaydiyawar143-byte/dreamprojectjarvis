@@ -35,6 +35,7 @@ import {
   parseSchedulePhrase,
   mentionsVagueTime,
   mentionsExplicitTime,
+  type SchedulePhrase,
 } from "./schedule-phrase.js";
 
 export type WorkRequest =
@@ -199,7 +200,9 @@ const ADJACENT_DAY_WORD = "today|tomorrow|aaj|kal";
  * Cleaning the goal HERE fixes both, because the task is stored clean.
  *
  * NOT A SECOND PARSER. It removes the exact substring `parseSchedulePhrase`
- * reported as `matched`, and nothing else it had to find for itself.
+ * reported as `matched`, AT THE POSITION it reported, and nothing else it had
+ * to find for itself. Searching the sentence for that text instead found "at
+ * 10" inside "that 10 campaigns", cut the quantity out and left the time in.
  *
  * The day word is the one addition, and it is deliberately narrow: only a word
  * sitting IMMEDIATELY against the removed phrase is taken, because that is the
@@ -208,12 +211,12 @@ const ADJACENT_DAY_WORD = "today|tomorrow|aaj|kal";
  * second, which is the difference between reading the phrase and guessing at
  * the sentence.
  */
-function withoutSchedulePhrase(message: string, matched: string): string {
-  const at = message.indexOf(matched);
-  if (at === -1) return message;
-
-  let start = at;
-  let end = at + matched.length;
+function withoutSchedulePhrase(
+  message: string,
+  phrase: Pick<SchedulePhrase, "matched" | "index">
+): string {
+  let start = phrase.index;
+  let end = phrase.index + phrase.matched.length;
 
   // A day word directly BEFORE the phrase: "Today at 10:45 PM", "Kal 5 baje".
   const before = message.slice(0, start);
@@ -304,7 +307,7 @@ export function detectWorkRequest(message: string, now: Date = new Date()): Work
       type: "SCHEDULE",
       // The WORK, with the WHEN taken out — the time has been turned into
       // `at` and must not also survive as part of the thing to do.
-      goal: withoutSchedulePhrase(trimmed, schedule.matched).slice(0, MAX_GOAL),
+      goal: withoutSchedulePhrase(trimmed, schedule).slice(0, MAX_GOAL),
       at: schedule.at,
       // Unchanged, and still the original phrase: the confirmation message
       // echoes what was understood, which is only useful verbatim.

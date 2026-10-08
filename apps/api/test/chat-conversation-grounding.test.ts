@@ -585,6 +585,29 @@ describe("the work path only keeps a turn it can actually do", () => {
     ]);
   });
 
+  it("a request about the conversation is not kept as a task because it has a number in it", async () => {
+    // "5" was read as 5 PM. A turn with a time is never handed back, so this
+    // was saved as the task "Summarize the last messages" and answered "I
+    // cannot carry it out yet" — the assistant, which can see the messages,
+    // never saw the question.
+    const s = stack({ plan: PLAN_NOTHING });
+    const conversationId = await converse(s, ["First note: teal.", "Second note: amber."]);
+
+    const reply = await post(s, { message: "Summarize the last 5 messages", conversationId });
+
+    expect(s.tasks.rows.size).toBe(0);
+    expect(reply.body.data).not.toHaveProperty("taskId");
+    expect(reply.body.data!.message).toBe("Answer to: Summarize the last 5 messages");
+
+    // The assistant answered it, with the conversation and the number intact.
+    const sent = s.assistant.requests.at(-1)!.messages;
+    expect(sent.filter((m) => m.role === "user").map((m) => m.content)).toEqual([
+      "First note: teal.",
+      "Second note: amber.",
+      "Summarize the last 5 messages",
+    ]);
+  });
+
   it("an instruction a tool CAN carry out is still a task, run once, without the assistant", async () => {
     const s = stack({ plan: PLAN_STATUS });
 
