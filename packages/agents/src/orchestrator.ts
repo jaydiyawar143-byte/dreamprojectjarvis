@@ -33,7 +33,7 @@ import type { DesktopChatPort, DesktopChatProposal } from "@jarvis/core";
 import type { SurfaceDecision, UnifiedExecutionOutcome } from "@jarvis/core";
 import type { AgentPolicy, AgentResolution, ISkillContextProvider } from "@jarvis/core";
 import { renderSkillContext } from "@jarvis/core";
-import { capabilityRefForTool, outcomeFromToolExecution } from "@jarvis/core";
+import { buildExecutionReport, capabilityRefForTool, outcomeFromToolExecution, reconcileToolExecutionSummary } from "@jarvis/core";
 import type { AgentRegistry } from "./registry.js";
 import { rankAgentCandidates, isAmbiguous, looksLikeBrowsingRequest } from "./agent-router.js";
 import { AGENT_IDS, isToolAllowed, resolveAllowedToolId, sanitizeToolName, scopedToolRegistry } from "./agent-policy.js";
@@ -303,6 +303,9 @@ export class Orchestrator implements IOrchestrator {
 
         if (!output.actions || output.actions.length === 0) {
           const toolSummary = this.buildToolExecutionSummary(allToolResults);
+          // UEE-4.1 — one authoritative report, derived from the normalized
+          // outcomes before the response shape or the model's prose is chosen.
+          const executionReport = toolSummary.total > 0 ? buildExecutionReport(toolSummary) : null;
 
           if (toolSummary.total > 0 && toolSummary.allFailed) {
             const failedTools = toolSummary.executions
@@ -363,6 +366,7 @@ export class Orchestrator implements IOrchestrator {
                 classified.message,
                 {
                   toolExecution: toolSummary,
+                  executionReport,
                   reason: failedTools,
                   // The stable code a client may branch on, kept separate from
                   // the prose so the wording can change without breaking it.
@@ -389,8 +393,14 @@ export class Orchestrator implements IOrchestrator {
           const responseMetadata: Record<string, unknown> = {
             ...output.metadata,
           };
-          if (toolSummary.total > 0) {
+          // UEE-4.1 — the model may return metadata, but it may never supply
+          // the execution summary or the report. Both are server-derived, and
+          // a turn with no tools has neither.
+          delete responseMetadata.toolExecution;
+          delete responseMetadata.executionReport;
+          if (executionReport) {
             responseMetadata.toolExecution = toolSummary;
+            responseMetadata.executionReport = executionReport;
           }
           // S7.2 L5 — the memories this reply was built on, by id, so "that's
           // wrong" can name its target instead of guessing. Never in the prompt.
@@ -443,8 +453,13 @@ export class Orchestrator implements IOrchestrator {
           // the confidence and a one-line outcome.
           await this.auditSurfaceDecision(context, surfaceDecision);
 
+          // UEE-4.1 — a model may write the answer only when every execution was
+          // confirmed, or when nothing ran (a refusal or a prevented call still
+          // needs a human explanation). Pending, uncertain and mixed turns get
+          // the server's fixed report, so "completed successfully" can never
+          // stand in for a trigger that was only accepted.
           return this.buildSuccessResponse(
-            output.message,
+            executionReport?.message ?? output.message,
             traceId,
             context,
             responseMetadata
@@ -1705,7 +1720,7 @@ export class Orchestrator implements IOrchestrator {
       ["permission_denied", "approval_required", "approval_pending", "approval_denied"].includes(e.status)
     ).length;
 
-    return {
+    return reconcileToolExecutionSummary({
       total: executions.length,
       succeeded,
       failed,
@@ -1713,7 +1728,7 @@ export class Orchestrator implements IOrchestrator {
       allSucceeded: executions.length > 0 && succeeded === executions.length,
       allFailed: executions.length > 0 && (succeeded + denied) === 0 && failed > 0,
       executions,
-    };
+    });
   }
 
   /**

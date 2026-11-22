@@ -644,8 +644,8 @@ export function isSafeToRetryOutcome(outcome: UnifiedExecutionOutcome): boolean 
 /**
  * Project one `ToolExecutionResult` into the unified contract.
  *
- * Pure, and NOT wired to anything: no surface calls it yet (the normalizer that
- * applies it to chat and task responses is a later stage). It reads the status,
+ * Pure. Its shipped consumer is the orchestrator's execution summary; UEE-4.1
+ * turns that summary into aggregate counts and a fixed client report. It reads the status,
  * whether the result says success, the two metadata flags below, and ids. It
  * does not read the result's data, and it does not repeat the tool's words.
  *

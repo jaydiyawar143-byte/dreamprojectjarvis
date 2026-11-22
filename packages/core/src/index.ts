@@ -129,11 +129,16 @@ export * from "./capability-presentation.js";
 // executes nothing and feeds nothing back into planning.
 export * from "./execution-outcome.js";
 // UEE-1 — execution capability descriptors and the unified execution outcome.
-// Pure vocabulary and two pure functions (`deriveCapabilities`,
-// `outcomeFromToolExecution`) for the Unified Execution Engine to come: nothing
-// here executes, routes or reaches anything, and nothing calls it yet. The
-// outcome is `UnifiedExecutionOutcome` because `ExecutionOutcome` above is S5's.
+// Pure vocabulary and pure functions (`deriveCapabilities`,
+// `outcomeFromToolExecution`): nothing here executes, routes or reaches
+// anything. The orchestrator's execution summary calls the normalizer, and
+// UEE-4.1 turns that summary into counts and a fixed report. The outcome is
+// `UnifiedExecutionOutcome` because `ExecutionOutcome` above is S5's.
 export * from "./execution-capability.js";
+// UEE-4.1 — the pure bridge from a normalized outcome to aggregate counts and
+// the fixed sentence a client may show. It never reads a payload or a model
+// message, and it changes no execution.
+export * from "./execution-report.js";
 // S6 — Objective Evaluation, Phase 1: objective extraction. A fixed-rule
 // reader of the user's own request, for a READ-ONLY evaluation after the fact.
 // No model, no I/O; it decides, authorizes and plans nothing.
