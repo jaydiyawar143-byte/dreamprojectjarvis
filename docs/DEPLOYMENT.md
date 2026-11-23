@@ -1323,6 +1323,25 @@ Then use it: sign in at http://localhost:3100, send one chat message, open the I
 
 Then reload every dashboard tab that was open before the deployment, on every computer. A page loaded from the previous release cannot renew its socket session after this release, so its live feeds go offline within 15 minutes and stay offline until it is reloaded ([section 5](#5-deploy)). Open the Virtual Office and check that its feed says **Live**.
 
+### n8n workflow runs (UEE-4.2B)
+
+Where n8n is configured, a triggered workflow is **pending** until it reports back, and the API runs a sweep that ends the wait.
+
+- **Migration first.** `20261120120000_uee42b_n8n_execution_lifecycle` adds three nullable columns and two indexes to `N8nExecution` and backfills `transmitted_at` for every existing row. Apply it before starting this release's API: the new client selects the new columns, so it cannot run against a database without them. The migration is additive; a previous release starts against the migrated database unchanged.
+- **The backfill is deliberately conservative.** Every run recorded before the migration is treated as already sent, so none of them can be retried automatically or be called "provably not sent".
+- **States.** `TRIGGERED` is accepted and awaiting a callback; `SUCCEEDED` and `FAILED` come from a signed callback (or a rejection at the door); `TIMED_OUT` means nothing confirmed the run in 30 minutes. `TIMED_OUT` is uncertain, not failed: the workflow may have run. A valid signed callback that arrives later still settles it, and the moment it timed out stays on the row (`timed_out_at`) and in the audit log (`n8n.execution.timed_out`).
+- **Retry.** An identical trigger is sent again only when the previous attempt provably never left (`transmitted_at` is empty and it failed). A run that was sent, or whose outcome is unknown, is never sent again automatically: the answer says so.
+- **The sweep** starts with the API (`n8n_execution_sweep_started`) and runs every `JARVIS_N8N_SWEEP_INTERVAL_MS` (60 seconds unless set; `0` switches it off, and runs then stay triggered until a callback settles them). It never calls n8n. A line `n8n_execution_sweep_completed` appears only when it moved something, with counts. A run that was never sent and is 30 minutes old becomes `FAILED` (`NOT_SENT`), which is what makes a retry possible.
+- **Callbacks** keep the existing authentication: the raw-body HMAC with `N8N_CALLBACK_SECRET`, constant-time comparison and the freshness window. A callback for a run that already `SUCCEEDED` or `FAILED` is answered `not_eligible` and changes nothing.
+- **Rolling back** does not undo the migration. A previous release ignores the new columns, but it also does not have the sweep, so runs stay `TRIGGERED` until a callback arrives.
+
+#### lifecycle_version and rollback (UEE-4.2C)
+
+- **Two migrations, both before the API starts:** `20261120120000_uee42b_n8n_execution_lifecycle` and `20261120180000_uee42c_n8n_lifecycle_version`. The second adds one `NOT NULL DEFAULT 0` column and rewrites nothing.
+- **What the version means.** `0`: written before the lifecycle existed, or by a release that does not know it (every existing row, and anything an older API inserts, including after a rollback: it never names the column, so the database default applies). `1`: written by lifecycle-aware code, set explicitly.
+- **Why it exists.** An older release never records `transmitted_at`, so a run it already sent looks "never sent". Only version `1` may be retried after a failure that never left, or marked `NOT_SENT` by the sweep. Version `0` is never retried and never marked `NOT_SENT`, so a rollback, or an old and a new API running together, cannot start a workflow twice. A version-0 run that stays `TRIGGERED` with no send time stays so until a callback settles it; the sweep only times out a run that has a recorded send.
+- **Tasks.** A task running a workflow trigger is settled from the run's own recorded status, found by the task's owner and the executor's id, and never from the trigger's audit row (which only says it was accepted). `SUCCEEDED` completes it, `FAILED` fails it, `TRIGGERED` and `TIMED_OUT` leave it `RUNNING` (a late signed callback can still settle it), and no run at all leaves it `UNRESOLVED` as before. A timed-out run never turns its task terminal by age; a person resolves it if no callback ever comes.
+
 ---
 
 ## Rolling back

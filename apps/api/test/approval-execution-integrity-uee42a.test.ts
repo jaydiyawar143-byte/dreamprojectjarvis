@@ -350,3 +350,33 @@ describe("the Confirm response does not expose raw tool output", () => {
 // a sentence written for a person; and says nothing of a missing tool's internals.
 // ---------------------------------------------------------------------------
 
+describe("a failed action in chat keeps the tool's own safe reason", () => {
+  const REASON = "That memory changed after you chose it, so nothing was changed.";
+
+  it("adds the reason after the fixed sentence", async () => {
+    const { chat } = await confirmBoth({ toolId: "memory.correct", action: "memory.correct" }, exec({ status: "failed", error: REASON, result: { success: false, error: REASON } }));
+    expect(chat.text).toMatch(/did not report success/);
+    expect(chat.text).toContain(REASON);
+    expect(chat.text).not.toMatch(SUCCESS_CLAIM);
+  });
+
+  it("never adds a reason that reads like a payload, an id, a URL or a credential", async () => {
+    const { chat } = await confirmBoth(N8N, exec({ status: "failed", error: SECRET, result: { success: false, error: SECRET } }));
+    expect(chat.text).not.toContain("SECRET123");
+    expect(chat.text).not.toContain("internal.example");
+  });
+
+  it("says nothing of a missing tool's internals", async () => {
+    const { chat, button } = await confirmBoth({}, exec({ status: "failed", error: "Tool not found", result: undefined }));
+    expect(chat.text).toBe("The action failed. That tool is not available.\nAction: whatsapp.send.");
+    expect(chat.text).not.toMatch(/not found/i);
+    expect(button.data.executionState).toBe("failed");
+  });
+
+  it("does not add a reason to a denial or an uncertain outcome", async () => {
+    const denied = await confirmBoth({}, exec({ status: "permission_denied", error: REASON }));
+    expect(denied.chat.text).not.toContain(REASON);
+    const uncertain = await confirmBoth({}, exec({ status: "timed_out", error: REASON }));
+    expect(uncertain.chat.text).not.toContain(REASON);
+  });
+});

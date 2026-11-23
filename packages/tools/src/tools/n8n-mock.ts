@@ -1,5 +1,16 @@
 import { createHash } from "node:crypto";
-import type { N8nTriggerResult } from "@jarvis/core";
+import { N8N_LIFECYCLE_VERSION } from "@jarvis/core";
+import type {
+  IN8nRepository,
+  N8nCallbackEvent,
+  N8nExecutionRecord,
+  N8nExecutionStatus,
+  N8nSweptExecution,
+  N8nTriggerResult,
+  N8nWorkflowRecord,
+  RecordCallbackResult,
+  WorkflowRunReader,
+} from "@jarvis/core";
 import type { N8nTriggerProvider, N8nTriggerOptions, N8nKeyDeriver } from "./n8n-tools.js";
 
 // ---------------------------------------------------------------------------
@@ -14,7 +25,10 @@ import type { N8nTriggerProvider, N8nTriggerOptions, N8nKeyDeriver } from "./n8n
 // ---------------------------------------------------------------------------
 
 export interface MockN8nProviderConfig {
+  /** Thrown AFTER the transport recorded "about to send" — the request may have left. */
   throwOnTrigger?: Error;
+  /** Thrown BEFORE it — the request provably never left (an invalid path, an early abort). */
+  throwBeforeSend?: Error;
   delayMs?: number;
   remoteExecutionId?: string | null;
   responseSummary?: string | null;
@@ -45,6 +59,17 @@ export class MockN8nProvider implements N8nTriggerProvider {
       });
     }
     if (options?.signal?.aborted) throw new Error("Aborted");
+    if (this.config.throwBeforeSend) throw this.config.throwBeforeSend;
+    if (options?.beforeSend) {
+      // As the real client: a send that cannot be recorded is not made.
+      try {
+        await options.beforeSend();
+      } catch {
+        throw Object.assign(new Error("n8n request was not sent"), {
+          classified: { code: "INTERNAL_ERROR", retryable: false, sideEffectPossible: false, message: "n8n request was not sent" },
+        });
+      }
+    }
     if (this.config.throwOnTrigger) throw this.config.throwOnTrigger;
 
     this.triggered.push({ webhookPath, payload, correlation });
@@ -68,3 +93,168 @@ export const mockKeyDeriver: N8nKeyDeriver = {
     return `n8n:${userId}:${workflowId}:${payloadHash}`;
   },
 };
+
+// ---------------------------------------------------------------------------
+// InMemoryN8nRepository (UEE-4.2B)
+// ---------------------------------------------------------------------------
+// A test double that obeys the SAME lifecycle rules as PrismaN8nRepository, so a
+// test of the tool, the callback route, the sweep or a task can state "a late
+// callback after a timeout settles the run" without a database. Each method is
+// the in-memory image of one conditional UPDATE: it checks the state it expects
+// and writes in the same synchronous step. The database's own race behaviour is
+// proved against PostgreSQL in the repository's integration test, not here.
+//
+// `now` is injectable so a test moves the clock instead of waiting 30 minutes.
+// ---------------------------------------------------------------------------
+
+export class InMemoryN8nRepository implements IN8nRepository, WorkflowRunReader {
+  workflows: N8nWorkflowRecord[] = [];
+  executions: N8nExecutionRecord[] = [];
+  now: () => Date = () => new Date();
+  private seq = 0;
+
+  async findWorkflowForUser(userId: string, workflowId: string) {
+    return this.workflows.find((w) => w.id === workflowId && w.userId === userId && w.isActive) ?? null;
+  }
+  async listWorkflowsForUser(userId: string) {
+    return this.workflows.filter((w) => w.userId === userId && w.isActive);
+  }
+
+  async beginExecution(input: {
+    userId: string;
+    workflowId: string;
+    idempotencyKey: string;
+    payloadHash: string;
+    traceId: string;
+    toolExecutionId?: string;
+  }): Promise<{ record: N8nExecutionRecord; created: boolean }> {
+    const existing = this.executions.find((e) => e.idempotencyKey === input.idempotencyKey);
+    if (existing && existing.status === "FAILED" && existing.transmittedAt === null && existing.lifecycleVersion === N8N_LIFECYCLE_VERSION) {
+      // Provably never sent (and written by code that records it): retire the key (the attempt stays) and claim it anew.
+      existing.idempotencyKey = `${input.idempotencyKey}:retired:${existing.id}`;
+    } else if (existing) {
+      return { record: existing, created: false };
+    }
+    const record: N8nExecutionRecord = {
+      id: `exec-${++this.seq}`,
+      userId: input.userId,
+      workflowId: input.workflowId,
+      idempotencyKey: input.idempotencyKey,
+      remoteExecutionId: null,
+      status: "TRIGGERED",
+      payloadHash: input.payloadHash,
+      callbackEventId: null,
+      resultSummary: null,
+      errorCode: null,
+      traceId: input.traceId,
+      triggeredAt: this.now(),
+      completedAt: null,
+      transmittedAt: null,
+      timedOutAt: null,
+      toolExecutionId: input.toolExecutionId ?? null,
+      lifecycleVersion: N8N_LIFECYCLE_VERSION,
+    };
+    this.executions.push(record);
+    return { record, created: true };
+  }
+
+  async markTransmitting(executionId: string): Promise<boolean> {
+    const e = this.executions.find((x) => x.id === executionId);
+    if (!e || e.status !== "TRIGGERED" || e.callbackEventId !== null || e.transmittedAt !== null) return false;
+    e.transmittedAt = this.now();
+    return true;
+  }
+
+  async markTriggered(executionId: string, remoteExecutionId: string | null, summary: string | null): Promise<boolean> {
+    const e = this.executions.find((x) => x.id === executionId);
+    if (!e || e.status !== "TRIGGERED" || e.callbackEventId !== null) return false;
+    e.remoteExecutionId = remoteExecutionId;
+    e.resultSummary = summary;
+    return true;
+  }
+
+  async markFailed(executionId: string, errorCode: string, message: string): Promise<boolean> {
+    const e = this.executions.find((x) => x.id === executionId);
+    if (!e || e.status !== "TRIGGERED" || e.callbackEventId !== null) return false;
+    e.status = "FAILED";
+    e.errorCode = errorCode;
+    e.resultSummary = message;
+    e.completedAt = this.now();
+    return true;
+  }
+
+  async applyCallback(event: N8nCallbackEvent): Promise<RecordCallbackResult> {
+    const e = this.executions.find((x) => x.id === event.executionId);
+    if (!e) return { applied: false, duplicate: false, notFound: true };
+    const owner = { userId: e.userId, traceId: e.traceId, toolExecutionId: e.toolExecutionId, status: e.status };
+    if (e.callbackEventId !== null || this.executions.some((x) => x.callbackEventId === event.eventId)) {
+      return { applied: false, duplicate: true, notFound: false, ...owner };
+    }
+    if (e.status !== "TRIGGERED" && e.status !== "TIMED_OUT") {
+      return { applied: false, duplicate: false, notFound: false, ineligible: true, ...owner };
+    }
+    const from = e.status;
+    const next: N8nExecutionStatus = event.status === "success" ? "SUCCEEDED" : "FAILED";
+    e.callbackEventId = event.eventId;
+    e.status = next;
+    e.resultSummary = event.summary ?? e.resultSummary;
+    e.errorCode = event.status === "error" ? "WORKFLOW_FAILED" : null;
+    e.remoteExecutionId = event.remoteExecutionId ?? e.remoteExecutionId;
+    e.completedAt = this.now();
+    return {
+      applied: true,
+      duplicate: false,
+      notFound: false,
+      ...owner,
+      status: next,
+      ...(from === "TIMED_OUT" ? { reconciledFrom: "TIMED_OUT" as const } : {}),
+    };
+  }
+
+  async markTimedOut(olderThan: Date, limit: number): Promise<N8nSweptExecution[]> {
+    return this.sweep(olderThan, limit, true);
+  }
+  async failUntransmitted(olderThan: Date, limit: number): Promise<N8nSweptExecution[]> {
+    return this.sweep(olderThan, limit, false);
+  }
+  private sweep(olderThan: Date, limit: number, transmitted: boolean): N8nSweptExecution[] {
+    const rows = this.executions
+      .filter(
+        (e) =>
+          e.status === "TRIGGERED" &&
+          e.callbackEventId === null &&
+          (transmitted ? e.transmittedAt !== null : e.transmittedAt === null && e.lifecycleVersion === N8N_LIFECYCLE_VERSION) &&
+          e.triggeredAt < olderThan
+      )
+      .sort((a, b) => a.triggeredAt.getTime() - b.triggeredAt.getTime())
+      .slice(0, Math.max(1, limit));
+    for (const e of rows) {
+      if (transmitted) {
+        e.status = "TIMED_OUT";
+        e.timedOutAt = this.now();
+      } else {
+        e.status = "FAILED";
+        e.errorCode = "NOT_SENT";
+        e.resultSummary = "The request was never sent.";
+        e.completedAt = this.now();
+      }
+    }
+    return rows.map((e) => ({ id: e.id, userId: e.userId, traceId: e.traceId, toolExecutionId: e.toolExecutionId }));
+  }
+
+  async listExecutionsForUser(userId: string) {
+    return this.executions.filter((e) => e.userId === userId);
+  }
+  async findExecutionForUser(userId: string, executionId: string) {
+    return this.executions.find((e) => e.id === executionId && e.userId === userId) ?? null;
+  }
+  async findRunByToolExecution(userId: string, toolExecutionId: string) {
+    const rows = this.executions.filter((x) => x.userId === userId && x.toolExecutionId === toolExecutionId);
+    const e = rows.sort((a, b) => b.triggeredAt.getTime() - a.triggeredAt.getTime())[0];
+    return e ? { status: e.status } : null;
+  }
+  async findRun(userId: string, runId: string) {
+    const e = this.executions.find((x) => x.id === runId && x.userId === userId);
+    return e ? { status: e.status } : null;
+  }
+}

@@ -319,18 +319,28 @@ function makeSystem() {
       const record = {
         id: `exec-${++n8nSeq}`, ...input, remoteExecutionId: null, status: "TRIGGERED",
         callbackEventId: null, resultSummary: null, errorCode: null,
-        triggeredAt: NOW, completedAt: null,
+        triggeredAt: NOW, completedAt: null, transmittedAt: null, timedOutAt: null, toolExecutionId: null, lifecycleVersion: 1,
       };
       n8nExecutions.push(record);
       return { record, created: true };
     },
+    async markTransmitting(id: string) {
+      const e = n8nExecutions.find((x) => x.id === id);
+      if (!e || e.status !== "TRIGGERED" || e.callbackEventId !== null || e.transmittedAt !== null) return false;
+      e.transmittedAt = new Date();
+      return true;
+    },
     async markTriggered(id: string, remote: string | null, summary: string | null) {
       const e = n8nExecutions.find((x) => x.id === id);
-      if (e) { e.remoteExecutionId = remote; e.resultSummary = summary; }
+      if (!e || e.status !== "TRIGGERED" || e.callbackEventId !== null) return false;
+      e.remoteExecutionId = remote; e.resultSummary = summary;
+      return true;
     },
     async markFailed(id: string, code: string, msg: string) {
       const e = n8nExecutions.find((x) => x.id === id);
-      if (e) { e.status = "FAILED"; e.errorCode = code; e.resultSummary = msg; e.completedAt = new Date(); }
+      if (!e || e.status !== "TRIGGERED" || e.callbackEventId !== null) return false;
+      e.status = "FAILED"; e.errorCode = code; e.resultSummary = msg; e.completedAt = new Date();
+      return true;
     },
     async applyCallback(event: any) {
       const row = n8nExecutions.find((e) => e.id === event.executionId);

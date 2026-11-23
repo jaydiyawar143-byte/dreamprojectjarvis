@@ -29,6 +29,13 @@ export interface N8nTriggerRequest {
   headers?: Record<string, string>;
   timeoutMs?: number;
   signal?: AbortSignal;
+  /**
+   * UEE-4.2B — awaited immediately BEFORE the request is dispatched, after the
+   * URL is built and the caller has not already cancelled. The caller records
+   * "this request is about to leave" here. If it throws, NOTHING is sent: a
+   * send that could not be recorded is not made.
+   */
+  beforeSend?: () => Promise<void>;
 }
 
 export class N8nRequestError extends Error {
@@ -64,6 +71,24 @@ export function createN8nHttpClient(config: N8nConfig): N8nHttpClient {
       try {
         if (combinedSignal.aborted) {
           throw new N8nRequestError(classifyTransportError(new Error("aborted"), false));
+        }
+
+        if (req.beforeSend) {
+          try {
+            await req.beforeSend();
+          } catch {
+            // Not sent, and the mark was not made: the request never left.
+            throw new N8nRequestError({
+              code: "INTERNAL_ERROR",
+              retryable: false,
+              sideEffectPossible: false,
+              message: "n8n request was not sent",
+            });
+          }
+          // Cancelled while the mark was being written: still not sent.
+          if (combinedSignal.aborted) {
+            throw new N8nRequestError(classifyTransportError(new Error("aborted"), false));
+          }
         }
 
         transmitted = true;

@@ -136,7 +136,7 @@ export {
   type N8nTriggerOptions,
   type N8nKeyDeriver,
 } from "./tools/n8n-tools.js";
-export { MockN8nProvider, mockKeyDeriver, type MockN8nProviderConfig } from "./tools/n8n-mock.js";
+export { MockN8nProvider, InMemoryN8nRepository, mockKeyDeriver, type MockN8nProviderConfig } from "./tools/n8n-mock.js";
 
 // Phase 18.2 — the n8n workflow library: search, status, sync (through the one service)
 export {

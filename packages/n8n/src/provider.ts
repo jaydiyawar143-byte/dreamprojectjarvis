@@ -42,6 +42,8 @@ import { truncateSummary, type N8nConfig } from "./config.js";
 export interface N8nProviderCallOptions {
   signal?: AbortSignal;
   timeoutMs?: number;
+  /** UEE-4.2B — awaited immediately before the request is dispatched; if it throws, nothing is sent. */
+  beforeSend?: () => Promise<void>;
 }
 
 export interface N8nProvider {
@@ -157,6 +159,7 @@ export class N8nCloudProvider implements N8nProvider, N8nApiProvider {
       },
       timeoutMs: options?.timeoutMs,
       signal: options?.signal,
+      beforeSend: options?.beforeSend,
     });
 
     if (!isSuccessResponse(response)) {

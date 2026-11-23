@@ -238,9 +238,12 @@ describe("n8n workflow triggers", () => {
   it("is uncertain when the trigger FAILED but the record is still TRIGGERED: the request may have left", async () => {
     const result = await trigger({ providerFails: { sideEffectPossible: true } }).run();
     expect(result.status).toBe("failed");
-    // The tool says only "may have started" in a sentence, which is not read; the record is what says it.
+    // The sentence "may have started" is still not read. Since UEE-4.2B the tool also says it in the one way
+    // the outcome layer does read (`metadata.outcome: "unknown"`), so the answer no longer depends on a record
+    // having been looked up: an ambiguous failure is uncertain either way, never a confirmed failure.
+    expect(result.result?.metadata).toMatchObject({ outcome: "unknown" });
     expect(outcomeFromToolExecution(result, WORKFLOW, { workflowRun: { status: "TRIGGERED" } })).toMatchObject({ status: "uncertain", reason: "outcome_unknown", retryable: false });
-    expect(outcomeFromToolExecution(result, WORKFLOW)).toMatchObject({ status: "failed", sideEffect: "possible", retryable: false });
+    expect(outcomeFromToolExecution(result, WORKFLOW)).toMatchObject({ status: "uncertain", reason: "outcome_unknown", sideEffect: "possible", retryable: false });
   });
 
   it("is an ordinary non-retryable failure when the record says the trigger never left (FAILED)", async () => {

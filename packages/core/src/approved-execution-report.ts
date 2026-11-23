@@ -28,9 +28,10 @@
 // ---------------------------------------------------------------------------
 
 import { buildExecutionReport, type ExecutionReport, type ExecutionReportState } from "./execution-report.js";
-import { capabilityRefForTool, outcomeFromToolExecution, type OutcomeFromToolExecutionOptions, type UnifiedExecutionOutcome } from "./execution-capability.js";
+import { capabilityRefForTool, outcomeFromToolExecution, type OutcomeFromToolExecutionOptions, type UnifiedExecutionOutcome, type WorkflowRunConfirmation } from "./execution-capability.js";
 import { RiskLevelSchema, type RiskLevel } from "./types/tool.js";
 import type { ToolExecutionEntry, ToolExecutionResult } from "./types/execution.js";
+import type { WorkflowRunReader } from "./types/n8n.js";
 
 /** What a route needs to say about one approved execution. All server-derived. */
 export interface ApprovedExecutionReport {
@@ -137,4 +138,45 @@ export function reportApprovedExecution(
     report,
     message: approvedExecutionMessage(report.state, outcome),
   });
+}
+
+// ---------------------------------------------------------------------------
+// UEE-4.2B — the persisted run decides what a workflow trigger's outcome is.
+//
+// An accepted trigger is `pending` until JARVIS's own record of the run says
+// otherwise: SUCCEEDED or FAILED from a signed callback, TIMED_OUT from the
+// 30-minute sweep (uncertain). This reads that record through the narrow
+// `WorkflowRunReader` port — never the tool's words, never the database.
+// ---------------------------------------------------------------------------
+
+
+const RUN_ID = /^[A-Za-z0-9._:-]{1,128}$/;
+
+/**
+ * What the repository recorded about the run THIS execution started, or
+ * undefined when there is nothing to read (not a workflow trigger, no run id, no
+ * reader, another account's run, or a read that failed). Undefined is "no
+ * confirmation", which the outcome layer reports as pending — never as success.
+ *
+ * The user id is the caller's own, from the server-held pending action or task:
+ * a run id a result carries is looked up under it, so it can only ever find that
+ * account's run.
+ */
+export async function readWorkflowRunConfirmation(
+  execution: ToolExecutionResult | null | undefined,
+  tool: ApprovedExecutionTool,
+  userId: string,
+  reader: WorkflowRunReader | null | undefined
+): Promise<WorkflowRunConfirmation | undefined> {
+  try {
+    if (!reader || typeof userId !== "string" || userId.length === 0) return undefined;
+    if (capabilityRefForTool({ id: String(tool?.id ?? ""), risk: readRisk(tool?.risk) }).kind !== "n8n_workflow") return undefined;
+    const metadata = isRecord(execution) && isRecord(execution.result) ? execution.result.metadata : undefined;
+    const runId = isRecord(metadata) ? metadata.workflowRunId : undefined;
+    if (typeof runId !== "string" || !RUN_ID.test(runId)) return undefined;
+    const run = await reader.findRun(userId, runId);
+    return run && typeof run.status === "string" ? { status: run.status } : undefined;
+  } catch {
+    return undefined;
+  }
 }

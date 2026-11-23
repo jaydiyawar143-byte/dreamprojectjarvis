@@ -1,14 +1,7 @@
 import { describe, it, expect } from "vitest";
-import type {
-  ToolContext,
-  IN8nRepository,
-  N8nWorkflowRecord,
-  N8nExecutionRecord,
-  N8nCallbackEvent,
-  RecordCallbackResult,
-} from "@jarvis/core";
+import type { ToolContext } from "@jarvis/core";
 import { N8nTriggerWorkflowTool, validateTriggerPayload } from "../src/tools/n8n-tools.js";
-import { MockN8nProvider, mockKeyDeriver } from "../src/tools/n8n-mock.js";
+import { InMemoryN8nRepository, MockN8nProvider, mockKeyDeriver } from "../src/tools/n8n-mock.js";
 
 const ctx = (userId = "user-1", traceId: string | undefined = "trace-1"): ToolContext =>
   ({ userId, traceId, role: "member" }) as unknown as ToolContext;
@@ -17,89 +10,27 @@ const ctx = (userId = "user-1", traceId: string | undefined = "trace-1"): ToolCo
 // In-memory repository enforcing the same constraints as the Prisma one
 // ---------------------------------------------------------------------------
 
-class MemoryN8nRepo implements IN8nRepository {
-  workflows: N8nWorkflowRecord[] = [
-    {
-      id: "wf-1",
-      userId: "user-1",
-      name: "Daily report",
-      webhookPath: "daily-report",
-      isActive: true,
-      createdAt: new Date(),
-    },
-    {
-      id: "wf-2",
-      userId: "user-2",
-      name: "Other tenant workflow",
-      webhookPath: "other",
-      isActive: true,
-      createdAt: new Date(),
-    },
-  ];
-  executions: N8nExecutionRecord[] = [];
-  private seq = 0;
-
-  async findWorkflowForUser(userId: string, workflowId: string) {
-    return (
-      this.workflows.find((w) => w.id === workflowId && w.userId === userId && w.isActive) ?? null
-    );
-  }
-  async listWorkflowsForUser(userId: string) {
-    return this.workflows.filter((w) => w.userId === userId);
-  }
-  async beginExecution(input: {
-    userId: string;
-    workflowId: string;
-    idempotencyKey: string;
-    payloadHash: string;
-    traceId: string;
-  }) {
-    // Mirrors the unique constraint on idempotency_key.
-    const existing = this.executions.find((e) => e.idempotencyKey === input.idempotencyKey);
-    if (existing) return { record: existing, created: false };
-
-    const record: N8nExecutionRecord = {
-      id: `exec-${++this.seq}`,
-      userId: input.userId,
-      workflowId: input.workflowId,
-      idempotencyKey: input.idempotencyKey,
-      remoteExecutionId: null,
-      status: "TRIGGERED",
-      payloadHash: input.payloadHash,
-      callbackEventId: null,
-      resultSummary: null,
-      errorCode: null,
-      traceId: input.traceId,
-      triggeredAt: new Date(),
-      completedAt: null,
-    };
-    this.executions.push(record);
-    return { record, created: true };
-  }
-  async markTriggered(executionId: string, remoteExecutionId: string | null, summary: string | null) {
-    const e = this.executions.find((x) => x.id === executionId);
-    if (e) {
-      e.remoteExecutionId = remoteExecutionId;
-      e.resultSummary = summary;
-    }
-  }
-  async markFailed(executionId: string, errorCode: string, message: string) {
-    const e = this.executions.find((x) => x.id === executionId);
-    if (e) {
-      e.status = "FAILED";
-      e.errorCode = errorCode;
-      e.resultSummary = message;
-      e.completedAt = new Date();
-    }
-  }
-  async applyCallback(_event: N8nCallbackEvent): Promise<RecordCallbackResult> {
-    return { applied: false, duplicate: false, notFound: true };
-  }
-  async listExecutionsForUser(userId: string) {
-    return this.executions.filter((e) => e.userId === userId);
-  }
-  async findExecutionForUser(userId: string, executionId: string) {
-    return this.executions.find((e) => e.id === executionId && e.userId === userId) ?? null;
+class MemoryN8nRepo extends InMemoryN8nRepository {
+  constructor() {
+    super();
+    this.workflows = [
+      {
+        id: "wf-1",
+        userId: "user-1",
+        name: "Daily report",
+        webhookPath: "daily-report",
+        isActive: true,
+        createdAt: new Date(),
+      },
+      {
+        id: "wf-2",
+        userId: "user-2",
+        name: "Other tenant workflow",
+        webhookPath: "other",
+        isActive: true,
+        createdAt: new Date(),
+      },
+    ];
   }
 }
 

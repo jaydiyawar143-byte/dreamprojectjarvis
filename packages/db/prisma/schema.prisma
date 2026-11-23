@@ -507,12 +507,29 @@ model N8nExecution {
   traceId           String    @map("trace_id")
   triggeredAt       DateTime  @default(now()) @map("triggered_at")
   completedAt       DateTime? @map("completed_at")
+  /// UEE-4.2B — set immediately BEFORE the outbound request is dispatched. NULL
+  /// means the request provably never left, the only case a failed attempt may be
+  /// retried; non-NULL is never retried automatically.
+  transmittedAt     DateTime? @map("transmitted_at")
+  /// UEE-4.2B — when the 30-minute sweep marked the run TIMED_OUT. Kept after a
+  /// late signed callback settles it.
+  timedOutAt        DateTime? @map("timed_out_at")
+  /// UEE-4.2B — the executor's id for the call that triggered this run, so a
+  /// confirmed callback can resolve the task that ran it.
+  toolExecutionId   String?   @map("tool_execution_id")
+  /// UEE-4.2C — 0: written before the lifecycle, or by a release that does not know
+  /// it (the DB default, so an older API's inserts land here too). 1: written by
+  /// code that records transmitted_at before dispatch, set explicitly. Only version 1
+  /// may be retried after a not-sent failure or be marked NOT_SENT.
+  lifecycleVersion  Int       @default(0) @map("lifecycle_version")
 
   user     User        @relation(fields: [userId], references: [id], onDelete: Cascade)
   workflow N8nWorkflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
 
   @@index([userId, triggeredAt])
   @@index([workflowId])
+  @@index([status, triggeredAt])
+  @@index([userId, toolExecutionId])
   @@map("N8nExecution")
 }
 

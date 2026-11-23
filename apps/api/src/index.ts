@@ -23,6 +23,7 @@ import { createMemoryRouter } from "./routes/memory.js";
 import { createProjectsRouter } from "./routes/projects.js";
 import { createMarketingRouter } from "./routes/marketing.js";
 import { startMemoryRetentionSweep, type MemoryRetentionScheduler } from "./services/memory-retention-scheduler.js";
+import { N8nExecutionSweep, startN8nExecutionSweep, type N8nExecutionSweepScheduler } from "./services/n8n-execution-sweeper.js";
 import { createDashboardRouter } from "./routes/dashboard.js";
 import { createAgentsRouter } from "./routes/agents.js";
 import { createActivityRouter } from "./routes/activity.js";
@@ -205,6 +206,16 @@ if (isN8nConfigured()) {
       repo: new PrismaN8nRepository(prisma),
       config: createN8nConfig(),
       auditLogger: container.auditLogger,
+      // UEE-4.2B — a confirmed callback resolves the task that was waiting on the run.
+      onRunSettled: async ({ userId, toolExecutionId, status }) => {
+        if (!toolExecutionId) return;
+        await container.taskService.settleRunByExecution(
+          userId,
+          toolExecutionId,
+          status === "SUCCEEDED" ? "COMPLETED" : "FAILED",
+          status === "FAILED" ? "The workflow reported a failure." : undefined
+        );
+      },
     })
   );
 } else {
@@ -716,6 +727,8 @@ installProcessErrorHandlers();
 let taskSchedulerLoop: TaskSchedulerLoop | null = null;
 /** Phase 14 — the memory retention sweep; assigned after `listen`, stopped on shutdown. */
 let memoryRetentionSweep: MemoryRetentionScheduler | null = null;
+/** UEE-4.2B — the n8n execution sweep; assigned after `listen`, stopped on shutdown. */
+let n8nExecutionSweep: N8nExecutionSweepScheduler | null = null;
 
 const jarvisShutdown = createShutdownController({
   lifecycle,
@@ -727,6 +740,7 @@ const jarvisShutdown = createShutdownController({
   releaseExternalResources: async () => {
     await taskSchedulerLoop?.stop();
     await memoryRetentionSweep?.stop();
+    await n8nExecutionSweep?.stop();
     await getBrowserRuntime()?.shutdown();
     await Promise.all(getMcpConnections().map((connection) => connection.close()));
     await getN8nMcpConnector()?.close();
@@ -822,6 +836,22 @@ httpServer.listen(env.PORT, () => {
     intervalMs: env.MEMORY_RETENTION_INTERVAL_MS,
     log: (level, event, meta) => operationalLog.child("memory-retention")[level](event, meta),
   });
+
+  // -------------------------------------------------------------------------
+  // UEE-4.2B — the n8n execution sweep. AFTER listen, like the loops above, and
+  // only where n8n is configured. It makes no call to n8n: it ends the wait on a
+  // run that never reported back (TIMED_OUT, uncertain) and fails a run that
+  // provably was never sent. Bounded per sweep, never overlapping, stopped when
+  // draining begins. JARVIS_N8N_SWEEP_INTERVAL_MS; 0 disables it.
+  // -------------------------------------------------------------------------
+  if (isN8nConfigured()) {
+    n8nExecutionSweep = startN8nExecutionSweep({
+      sweep: new N8nExecutionSweep({ repo: new PrismaN8nRepository(prisma), auditLogger: container.auditLogger }),
+      lifecycle,
+      intervalMs: env.N8N_SWEEP_INTERVAL_MS,
+      log: (level, event, meta) => operationalLog.child("n8n-execution-sweep")[level](event, meta),
+    });
+  }
 
   // -------------------------------------------------------------------------
   // Learn integration health at startup, for users who already have a

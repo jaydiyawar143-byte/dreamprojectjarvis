@@ -218,6 +218,17 @@ export class TaskConversationService {
       };
     }
 
+    // UEE-4.2B — a workflow trigger that was accepted and has not confirmed it
+    // finished: the task is still RUNNING, and nothing here says it is done.
+    if (outcome.awaiting) {
+      return {
+        message: `I started ${plan.toolId} for "${task.title}". It was accepted, but it has not confirmed that it finished, so I have not marked the task done.`,
+        taskId: task.id,
+        plan: { executable: true, toolId: plan.toolId, reason: plan.reason },
+        execution: { toolId: plan.toolId, status: outcome.execution.status },
+      };
+    }
+
     // The task's own status is the authority on whether the work succeeded —
     // the executor may have refused it for permission or approval, which is a
     // FAILED task and a message that says why.

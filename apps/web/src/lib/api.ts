@@ -1508,6 +1508,8 @@ export interface N8nExecution {
   traceId: string | null;
   triggeredAt: string;
   completedAt: string | null;
+  /** UEE-4.2B — when the 30-minute sweep timed the run out; kept after a late callback settles it. */
+  timedOutAt?: string | null;
 }
 
 export async function listN8nWorkflows(): Promise<

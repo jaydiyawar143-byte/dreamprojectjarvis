@@ -25,7 +25,7 @@ import { Router } from "express";
 import type { Response } from "express";
 import { randomUUID } from "crypto";
 import { PendingActionConflictError, type PendingActionRefusal } from "@jarvis/agents";
-import { DESKTOP_CHAT_EXECUTION_TIMEOUT_MS, VOICE_TOOL_REFUSED_CODE, isDesktopChatTool, reportApprovedExecution, voiceConfirmationRefusal } from "@jarvis/core";
+import { DESKTOP_CHAT_EXECUTION_TIMEOUT_MS, VOICE_TOOL_REFUSED_CODE, isDesktopChatTool, readWorkflowRunConfirmation, reportApprovedExecution, voiceConfirmationRefusal } from "@jarvis/core";
 import { createAuthMiddleware, type AuthenticatedRequest } from "../middleware/auth.js";
 import type { Container } from "../services/container.js";
 import {
@@ -245,7 +245,10 @@ export function createPendingActionsRouter(container: Container): Router {
             id: isGoogleWrite ? result.pendingAction.action : result.pendingAction.toolId,
             risk: result.pendingAction.riskLevel,
           };
-          const approved = reportApprovedExecution(executionResult, reportedTool);
+          // UEE-4.2B — a workflow trigger is reported from the run JARVIS
+          // recorded (its status, scoped to this account), not from the tool's word.
+          const workflowRun = await readWorkflowRunConfirmation(executionResult, reportedTool, req.auth.userId, container.workflowRuns);
+          const approved = reportApprovedExecution(executionResult, reportedTool, workflowRun ? { workflowRun } : {});
 
           res.status(200).json({
             success: true,

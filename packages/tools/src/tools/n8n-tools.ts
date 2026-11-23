@@ -3,6 +3,7 @@ import type {
   ToolResult,
   ToolContext,
   IN8nRepository,
+  N8nExecutionRecord,
   N8nTriggerResult,
 } from "@jarvis/core";
 
@@ -24,6 +25,11 @@ import type {
 
 export interface N8nTriggerOptions {
   signal?: AbortSignal;
+  /**
+   * UEE-4.2B — awaited by the transport immediately before the request is
+   * dispatched. The tool records "transmitted" here; if it throws, nothing is sent.
+   */
+  beforeSend?: () => Promise<void>;
 }
 
 /** Transport contract. The concrete implementation lives in @jarvis/n8n. */
@@ -127,64 +133,77 @@ export class N8nTriggerWorkflowTool extends BaseTool {
 
     // Claim an execution slot BEFORE contacting n8n, so a crash between the
     // claim and the request still leaves an auditable record.
+    //
+    // UEE-4.2B — the executor's id for this call travels with the claim, so a
+    // callback that settles the run can resolve the task that ran it.
     const { record, created } = await this.repo.beginExecution({
       userId: context.userId,
       workflowId: workflow.id,
       idempotencyKey,
       payloadHash,
       traceId,
+      ...(context.executionId ? { toolExecutionId: context.executionId } : {}),
     });
 
     if (!created) {
-      // An identical trigger already ran. Report the original rather than
-      // starting the workflow a second time.
-      return this.success(
-        {
-          action: "n8n_trigger",
-          workflowId: workflow.id,
-          executionId: record.id,
-          status: record.status,
-          idempotent: true,
-          message: "An identical trigger was already submitted; returning the original execution",
-        },
-        { toolId: this.id, risk: this.risk, userId: context.userId }
-      );
+      // An identical trigger already exists. What is said about it follows what
+      // JARVIS RECORDED, and the workflow is never started a second time here.
+      return this.replay(record, workflow.id, context);
     }
 
+    // `marked` is true once "about to send" was durably recorded. From then on
+    // the request may have left, whatever happens next.
+    let marked = false;
     let result: N8nTriggerResult;
     try {
       result = await this.provider.triggerWorkflow(
         workflow.webhookPath,
         payload,
         { executionId: record.id, traceId },
-        { signal: context.signal }
+        {
+          signal: context.signal,
+          // Written immediately before the request is dispatched, by one
+          // conditional UPDATE. If it cannot be written, nothing is sent.
+          beforeSend: async () => {
+            if (!(await this.repo.markTransmitting(record.id))) {
+              throw new Error("the run is no longer eligible to be sent");
+            }
+            marked = true;
+          },
+        }
       );
     } catch (err) {
       const classified = (err as { classified?: { code: string; sideEffectPossible: boolean } })
         .classified;
       const message = err instanceof Error ? err.message : "n8n trigger failed";
 
-      // A transmitted request may have started a workflow. Recording it as
-      // FAILED would invite a retry that double-fires; the row stays TRIGGERED
-      // (ambiguous) exactly as the Phase 10 journal treats UNKNOWN.
-      if (classified?.sideEffectPossible) {
-        return this.failure(
-          `${message} — the workflow may have started; check the n8n execution log before retrying`
+      // A request that may have been transmitted may have started a workflow.
+      // The transport says so when it knows; an error it did not classify after
+      // "about to send" was recorded is read the same way. Recording it as
+      // FAILED would invite a retry that double-fires: the run stays TRIGGERED
+      // and the result says the outcome is UNKNOWN, as the Phase 10 journal does.
+      const mayHaveStarted = classified ? classified.sideEffectPossible : marked;
+      if (mayHaveStarted) {
+        return this.unknown(
+          `${message} — the workflow may have started; check the n8n execution log before retrying`,
+          record.id
         );
       }
 
+      // Rejected at the door, or never sent. `markFailed` moves only a run that
+      // is still TRIGGERED, so it can never overwrite a result a callback applied.
       await this.repo
         .markFailed(record.id, classified?.code ?? "INTERNAL_ERROR", message)
         .catch(() => {});
-      return this.failure(message);
+      return { success: false, error: message, metadata: { toolId: this.id, workflowRunId: record.id } };
     }
 
+    // The webhook's own answer fills the run's remote id and summary — and only
+    // while the run is still waiting. A bookkeeping failure must not be reported
+    // as a trigger failure, which would invite a duplicate run.
     await this.repo
       .markTriggered(record.id, result.remoteExecutionId, result.responseSummary)
-      .catch(() => {
-        // The workflow HAS started. A bookkeeping failure must not be reported
-        // as a trigger failure, which would invite a duplicate run.
-      });
+      .catch(() => {});
 
     return this.success(
       {
@@ -196,7 +215,45 @@ export class N8nTriggerWorkflowTool extends BaseTool {
         status: "TRIGGERED",
         idempotent: false,
       },
-      { toolId: this.id, risk: this.risk, userId: context.userId }
+      { toolId: this.id, risk: this.risk, userId: context.userId, workflowRunId: record.id }
     );
   }
+
+  /** A failure whose side effect cannot be ruled out: `outcome: "unknown"` is how the outcome layer reads it. */
+  private unknown(error: string, runId: string): ToolResult {
+    return { success: false, error, metadata: { toolId: this.id, outcome: "unknown", workflowRunId: runId } };
+  }
+
+  /**
+   * UEE-4.2B — an identical trigger was already claimed. Nothing is sent. Each
+   * recorded state has its own honest answer; none of them is a fresh success.
+   */
+  private replay(record: N8nExecutionRecord, workflowId: string, context: ToolContext): ToolResult {
+    const meta = { toolId: this.id, risk: this.risk, userId: context.userId, workflowRunId: record.id };
+    const base = { action: "n8n_trigger", workflowId, executionId: record.id, status: record.status, idempotent: true };
+    switch (record.status) {
+      case "SUCCEEDED":
+        return this.success({ ...base, message: "An identical trigger already completed; it was not sent again" }, meta);
+      case "TRIGGERED":
+        // Accepted earlier and not yet confirmed: pending, not a new success.
+        return this.success(
+          { ...base, message: "An identical trigger was already submitted and is awaiting confirmation; it was not sent again" },
+          meta
+        );
+      case "TIMED_OUT":
+        return this.unknown(
+          "An identical trigger was sent and no confirmation arrived in time, so it was not sent again; check the n8n execution log before retrying",
+          record.id
+        );
+      default:
+        // FAILED after the request was sent (or any state this does not know):
+        // not resent, and not described as a success.
+        return {
+          success: false,
+          error: "An identical trigger already failed and may have reached n8n, so it was not sent again",
+          metadata: { toolId: this.id, workflowRunId: record.id },
+        };
+    }
+  }
+
 }

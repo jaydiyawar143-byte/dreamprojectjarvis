@@ -2,7 +2,7 @@ import { Router } from "express";
 import type { Response } from "express";
 import { randomUUID } from "crypto";
 import { DESKTOP_CHAT_EXECUTION_TIMEOUT_MS, JarvisRequestSchema, JarvisError, isDesktopChatTool, looksLikeDesktopRequest, voiceConfirmationRefusal } from "@jarvis/core";
-import { maskIdentifiersInText, reportApprovedExecution } from "@jarvis/core";
+import { isSafeToSurface, maskIdentifiersInText, readWorkflowRunConfirmation, reportApprovedExecution } from "@jarvis/core";
 import type { SessionContext, AuthContext } from "@jarvis/core";
 import { createAuthMiddleware, type AuthenticatedRequest } from "../middleware/auth.js";
 import { detectIntent, detectMemoryCommand, detectWorkRequest, looksLikeBrowsingRequest, PendingActionConflictError, type PendingActionService } from "@jarvis/agents";
@@ -15,6 +15,7 @@ import type {
   IToolExecutor,
   PendingAction,
   Role,
+  WorkflowRunReader,
 } from "@jarvis/core";
 import type { GoogleWriteService } from "../services/google/write-service.js";
 import {
@@ -111,6 +112,12 @@ export interface ChatRouterDeps {
    */
   taskConversation?: TaskConversationPort;
   googleWrites: GoogleWriteService | null;
+  /**
+   * UEE-4.2B — what JARVIS recorded about an n8n run, by the caller's own user id.
+   * A confirmed workflow trigger is reported from that record, not from the tool's
+   * word. Absent where n8n is not configured; the trigger is then reported as pending.
+   */
+  workflowRuns?: WorkflowRunReader;
   /**
    * S7.2 L5 — memory commands. A narrow port: it can read the user's memories
    * and set their learning controls, and it cannot delete anything — a
@@ -440,7 +447,10 @@ export function createChatRouter(container: ChatRouterDeps): Router {
               id: isGoogleWriteApprovalAction(pendingAction.action) ? pendingAction.action : pendingAction.toolId,
               risk: pendingAction.riskLevel,
             };
-            const approved = reportApprovedExecution(executionResult, reportedTool);
+            // UEE-4.2B — a workflow trigger is reported from the run JARVIS
+            // recorded (scoped to this account), not from the tool's word.
+            const workflowRun = await readWorkflowRunConfirmation(executionResult, reportedTool, authContext.userId, container.workflowRuns);
+            const approved = reportApprovedExecution(executionResult, reportedTool, workflowRun ? { workflowRun } : {});
 
             let assistantMessage: string;
             if (typeof desktopReport === "string") {
@@ -450,7 +460,21 @@ export function createChatRouter(container: ChatRouterDeps): Router {
               // Pending, uncertain, failed, refused or not run: a fixed sentence,
               // never the provider's words and never "executed successfully".
               //
-              assistantMessage = `${approved.message}\nAction: ${pendingAction.action}.`;
+              // A FAILED action also says why, in the tool's own words, when those words read as
+              // a sentence written for a person (`isSafeToSurface`: no payload, id, URL or
+              // credential shape). That restores what the person was told before UEE-4.2A ("That
+              // memory changed after you chose it…"); anything unsafe is simply not added. A tool
+              // that does not exist says nothing of its internals.
+              const reasonSource = executionResult.result?.error ?? executionResult.error;
+              const safeReason =
+                approved.state === "failed" &&
+                approved.outcome?.status === "failed" &&
+                approved.outcome.failure.kind !== "tool_not_found" &&
+                typeof reasonSource === "string" &&
+                isSafeToSurface(reasonSource)
+                  ? reasonSource.trim()
+                  : null;
+              assistantMessage = `${approved.message}${safeReason && !approved.message.includes(safeReason) ? ` ${safeReason}` : ""}\nAction: ${pendingAction.action}.`;
             } else {
               // UEE-4.2A.1 — only the fields a client may read (`message`, `outcome`,
               // `status`, `verified`), never the tool's whole payload.

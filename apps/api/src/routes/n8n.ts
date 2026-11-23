@@ -41,8 +41,24 @@ import {
   type N8nConfig,
 } from "@jarvis/n8n";
 
+/** UEE-4.2B — a signed callback settled a run. Ids only: nothing the workflow said. */
+export interface N8nRunSettledInfo {
+  userId: string;
+  /** The executor call that triggered the run, when it had one. */
+  toolExecutionId: string | null;
+  status: "SUCCEEDED" | "FAILED";
+  /** Present when the run had been timed out and this late callback reconciled it. */
+  reconciledFrom?: "TIMED_OUT";
+}
+
 export interface N8nRouterDeps {
   repo: IN8nRepository;
+  /**
+   * UEE-4.2B — told AFTER a callback was durably applied, so the task that was
+   * waiting on the run can be resolved. Swallowed: a hook failure never turns a
+   * delivered result into a retry.
+   */
+  onRunSettled?: (info: N8nRunSettledInfo) => Promise<void>;
   config: N8nConfig;
   /** Optional: callbacks are recorded to the shared audit log when present. */
   auditLogger?: Pick<AuditLogger, "log">;
@@ -76,6 +92,7 @@ function serializeExecution(e: {
   traceId: string;
   triggeredAt: Date;
   completedAt: Date | null;
+  timedOutAt?: Date | null;
 }) {
   return {
     id: e.id,
@@ -87,6 +104,8 @@ function serializeExecution(e: {
     traceId: e.traceId,
     triggeredAt: e.triggeredAt.toISOString(),
     completedAt: e.completedAt ? e.completedAt.toISOString() : null,
+    // UEE-4.2B — when the 30-minute sweep timed the run out; kept after a late callback settles it.
+    timedOutAt: e.timedOutAt ? e.timedOutAt.toISOString() : null,
   };
 }
 
@@ -151,6 +170,12 @@ export function createN8nRouter(container: Container, deps: N8nRouterDeps): Rout
       logEvent("n8n_callback_duplicate", { eventId: event.eventId });
       return ok(res, { applied: false, reason: "duplicate" });
     }
+    if (result.ineligible) {
+      // Authentic, names a real run, but the run already SUCCEEDED or FAILED: a
+      // callback never rewrites a settled run. 200 stops a retry that could not succeed.
+      logEvent("n8n_callback_not_eligible", { eventId: event.eventId, executionId: event.executionId, status: result.status });
+      return ok(res, { applied: false, reason: "not_eligible" });
+    }
 
     // Audit trail. Attribution comes from the execution row the repository
     // resolved, NOT from the callback payload — an inbound event must never be
@@ -167,6 +192,9 @@ export function createN8nRouter(container: Container, deps: N8nRouterDeps): Rout
             executionId: event.executionId,
             eventId: event.eventId,
             remoteExecutionId: event.remoteExecutionId,
+            // UEE-4.2B — a late callback that reconciled a timed-out run says so.
+            // The timeout itself is already in the audit log (n8n.execution.timed_out).
+            ...(result.reconciledFrom ? { reconciledFrom: result.reconciledFrom } : {}),
           },
         } as never)
         .catch(() => {
@@ -178,7 +206,23 @@ export function createN8nRouter(container: Container, deps: N8nRouterDeps): Rout
       eventId: event.eventId,
       executionId: event.executionId,
       status: event.status,
+      ...(result.reconciledFrom ? { reconciledFrom: result.reconciledFrom } : {}),
     });
+
+    // UEE-4.2B — the run is settled: resolve the task that was waiting on it.
+    // Attribution comes from the row, never from the payload.
+    if (deps.onRunSettled && result.userId) {
+      await deps
+        .onRunSettled({
+          userId: result.userId,
+          toolExecutionId: result.toolExecutionId ?? null,
+          status: event.status === "success" ? "SUCCEEDED" : "FAILED",
+          ...(result.reconciledFrom ? { reconciledFrom: result.reconciledFrom } : {}),
+        })
+        .catch(() => {
+          // The result is stored. A task that cannot be moved now is not a failed callback.
+        });
+    }
     ok(res, { applied: true, status: event.status });
   }));
 

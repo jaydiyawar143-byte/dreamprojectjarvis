@@ -2,7 +2,7 @@ import type { IOrchestrator, IToolExecutor, ITool, AIToolDefinition, ShutdownLif
 import { ExecutionOutcomeService } from "./execution-outcome-service.js";
 import { ObjectiveEvaluationService } from "./objective-evaluation-service.js";
 import type { TokenService } from "@jarvis/security";
-import type { IMemoryExtractor } from "@jarvis/core";
+import type { IMemoryExtractor, WorkflowRunReader } from "@jarvis/core";
 import {
   Orchestrator,
   AgentRegistry,
@@ -306,6 +306,11 @@ export interface Container {
    * tools then report NOT_CONFIGURED with the reason rather than 404ing.
    */
   googleWrites: GoogleWriteService | null;
+  /**
+   * UEE-4.2B — the one narrow read of an n8n run's recorded status, by the
+   * caller's own user id. Undefined where n8n is not configured.
+   */
+  workflowRuns?: WorkflowRunReader;
   /**
    * UI V2 — the agent registry, exposed so `GET /api/v1/agents` can report which
    * agents ACTUALLY registered rather than which ones have a policy.
@@ -2273,6 +2278,7 @@ export function getContainer(options?: {
     executor: toolExecutor,
     allowedToolIds: taskToolAllowlist,
     assignAgent: assignTaskAgent,
+    ...(isN8nConfigured() ? { workflowRuns: new PrismaN8nRepository(prisma) } : {}),
   });
 
   // Task Planner V1 — proposes, never runs.
@@ -2314,6 +2320,8 @@ export function getContainer(options?: {
       : {}),
     // V2.3 — the evidence read side, narrowed to one method.
     audit: { findExecutionOutcome: (u, e, s) => auditRepo.findExecutionOutcome(u, e, s) },
+    // UEE-4.2C — a workflow trigger's task is settled from the persisted run, never the audit row.
+    ...(isN8nConfigured() ? { workflowRuns: new PrismaN8nRepository(prisma) } : {}),
     ...(options?.runningRecoveryGraceMs !== undefined
       ? { runningRecoveryGraceMs: options.runningRecoveryGraceMs }
       : {}),
@@ -2586,6 +2594,7 @@ export function getContainer(options?: {
     capabilities: capabilityService,
     googleWorkspace: googleWorkspaceService,
     googleWrites: googleWriteService,
+    workflowRuns: isN8nConfigured() ? new PrismaN8nRepository(prisma) : undefined,
     executor: toolExecutor,
     recommendationRepo,
     analysisService,
