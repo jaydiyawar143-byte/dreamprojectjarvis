@@ -64,7 +64,14 @@ export interface TaskPort {
     userId: string,
     taskId: string,
     status: TaskStatus,
-    error?: string
+    error?: string,
+    /**
+     * The id of the execution that runs the task's work, when the caller is that
+     * run. Stored atomically with PENDING -> RUNNING so RUNNING recovery can find
+     * the matching `tool.execute` audit evidence. `task.updateStatus` never
+     * passes one: its own id is evidence of a status change, not of the work.
+     */
+    executionId?: string
   ): Promise<{ ok: true; task: TaskView } | { ok: false; message: string }>;
 }
 
@@ -258,6 +265,10 @@ export class TaskUpdateStatusTool extends TaskWriteTool {
 
     const error = typeof params.error === "string" ? params.error.trim() : undefined;
 
+    // No execution id. `context.executionId` is THIS status call's id, and its
+    // audit row records that the status changed — not that the task's work ran.
+    // Stored as the task's id, stale-RUNNING recovery would read that row's
+    // success as the task's outcome and mark work COMPLETED that nobody did.
     const result = await this.tasks.updateStatus(
       context.userId,
       taskId,

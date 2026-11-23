@@ -365,6 +365,14 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: pnpm --filter @jarvis/core exec vitest run execution-report-uee41.test.ts approved-execution-report
 
+      # Execution id — ToolContext.executionId and the adapter that hands the
+      # executor's id to a tool. @jarvis/tools is not gated as a whole, so the
+      # handoff's test is selected by name. The task-claim half runs in
+      # "Test @jarvis/api", which is gated as a whole.
+      - name: Test execution-id handoff (@jarvis/tools)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: pnpm --filter @jarvis/tools exec vitest run tool-pipeline
+
       # From here on, the PostgreSQL-backed tests. DATABASE_URL is set on these
       # steps only, so nothing above ever sees a database. Applying every
       # migration to the empty database first fails the run if it is unreachable

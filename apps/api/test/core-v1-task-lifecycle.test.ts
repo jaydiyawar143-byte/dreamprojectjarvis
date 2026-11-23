@@ -15,12 +15,21 @@ import { describe, it, expect, beforeEach } from "vitest";
 import {
   canTransitionTask,
   allowedTaskTransitions,
+  JARVIS_TASK_CREATOR,
+  type AuditLogger,
   type TaskStatus,
   type ToolContext,
 } from "@jarvis/core";
 import { createTaskTools, TASK_TOOL_IDS, type TaskPort, type TaskView } from "@jarvis/tools";
-import { ToolRegistry } from "@jarvis/tools";
+import {
+  DEFAULT_TOOL_EXECUTION_TIMEOUT_MS,
+  ToolExecutor,
+  ToolRegistry,
+  exposeToolExecutionId,
+  withToolExecutionId,
+} from "@jarvis/tools";
 import { TaskService } from "../src/services/tasks/task-service.js";
+import { TaskSchedulerService } from "../src/services/tasks/task-scheduler-service.js";
 import { SelfKnowledgeService } from "../src/services/self-knowledge/self-knowledge-service.js";
 import { readBuildMetadata } from "../src/services/self-knowledge/build-metadata.js";
 import type { TaskRecord } from "@jarvis/db";
@@ -85,7 +94,7 @@ function makeStore() {
       taskId: string,
       expectedFrom: TaskStatus,
       to: TaskStatus,
-      options: { error?: string | null } = {}
+      options: { error?: string | null; executionId?: string } = {}
     ) {
       const row = rows.get(taskId);
       if (!row || row.userId !== userId) {
@@ -96,7 +105,10 @@ function makeStore() {
         return { ok: false as const, reason: "state_changed" as const, current: row.status };
       }
       row.status = to;
-      if (to === "RUNNING") row.startedAt = new Date();
+      if (to === "RUNNING" && expectedFrom === "PENDING") {
+        row.startedAt = new Date();
+        row.executionId = options.executionId ?? null;
+      }
       if (to === "COMPLETED") {
         row.completedAt = new Date();
         row.error = null;
@@ -324,10 +336,10 @@ function makeTaskPort(service: TaskService): TaskPort {
       const r = await service.getTask(userId, id);
       return r.ok ? { ok: true as const, task: view(r.task) } : { ok: false as const, message: r.message };
     },
-    updateStatus: async (userId, id, status, error) => {
+    updateStatus: async (userId, id, status, error, executionId) => {
       const r =
         status === "RUNNING"
-          ? await service.startTask(userId, id)
+          ? await service.startTask(userId, id, { executionId })
           : status === "COMPLETED"
             ? await service.completeTask(userId, id)
             : await service.failTask(userId, id, error);
@@ -437,6 +449,115 @@ describe("Core V1 — the task tools", () => {
     const again = await update.execute({ taskId: id, status: "RUNNING" }, CONTEXT);
     expect(again.success).toBe(false);
     expect(again.error).toMatch(/already completed/i);
+  });
+
+  it("10c2. task.updateStatus never stores its own executor id as the task's run", async () => {
+    const { service, store } = makeService();
+    const tools = createTaskTools(makeTaskPort(service));
+    const create = tools.find((t) => t.id === "task.create")!;
+    const update = tools.find((t) => t.id === "task.updateStatus")!;
+
+    const created = await create.execute({ title: "Linked work" }, CONTEXT);
+    const id = (created.data as { task: TaskView }).task.id;
+
+    // The id in the context is the STATUS CALL's. Its audit row says the status
+    // changed, not that the task's work ran, so it is never the task's id.
+    const started = await update.execute(
+      { taskId: id, status: "RUNNING" },
+      { ...CONTEXT, executionId: "exec-status-call" }
+    );
+    expect(started.success).toBe(true);
+    expect(store.rows.get(id)!.status).toBe("RUNNING");
+    expect(store.rows.get(id)!.executionId).toBeNull();
+  });
+
+  it("10c3. a run that claims the task itself still stores its id, and keeps it through completion", async () => {
+    const { service, store } = makeService();
+    const created = await service.createTask(ALICE, { title: "Scheduled work", createdBy: JARVIS_TASK_CREATOR });
+    if (!created.ok) throw new Error("setup");
+    const id = created.task.id;
+
+    // The scheduler's path (TaskExecutionService) names the execution it is
+    // about to start, in the same statement as PENDING -> RUNNING.
+    const started = await service.startTask(ALICE, id, { executionId: "exec-scheduler-run" });
+    expect(started.ok).toBe(true);
+    expect(store.rows.get(id)!.executionId).toBe("exec-scheduler-run");
+
+    const done = await service.completeTask(ALICE, id);
+    expect(done.ok).toBe(true);
+    expect(store.rows.get(id)!.executionId).toBe("exec-scheduler-run");
+  });
+
+  it("10c4. a task moved to RUNNING by task.updateStatus is never recovered as COMPLETED from that call's own audit row", async () => {
+    const { service, store } = makeService();
+    const registry = new ToolRegistry();
+    for (const tool of createTaskTools(makeTaskPort(service))) registry.register(tool);
+
+    // The executor exactly as the container builds it: the id adapter around a
+    // real ToolExecutor, so the status call's id IS in its context and audit row.
+    const auditRows: Array<Parameters<AuditLogger["log"]>[0] & { createdAt: Date }> = [];
+    const audit: AuditLogger = {
+      log: async (entry) => {
+        auditRows.push({ ...entry, createdAt: new Date() });
+      },
+    } as AuditLogger;
+    const executor = withToolExecutionId(
+      new ToolExecutor(
+        exposeToolExecutionId(registry),
+        { hasPermission: () => true },
+        { requestApproval: async () => { throw new Error("no approval expected"); }, findExistingForTool: async () => null } as never,
+        audit
+      )
+    );
+    const call = (toolId: string, params: Record<string, unknown>) =>
+      executor.execute({ toolId, params, userId: ALICE, role: "owner", traceId: "00000000-0000-0000-0000-000000000004" });
+
+    // task.create makes a JARVIS task — the kind stale-RUNNING recovery sweeps.
+    const created = await call("task.create", { title: "Write the report" });
+    const id = (created.result!.data as { task: TaskView }).task.id;
+    expect(store.rows.get(id)!.createdBy).toBe(JARVIS_TASK_CREATOR);
+
+    // "I've started on the report."
+    const started = await call("task.updateStatus", { taskId: id, status: "RUNNING" });
+    expect(started.status).toBe("completed");
+    const statusCallRow = auditRows.find((r) => r.toolId === "task.updateStatus");
+    expect(statusCallRow?.result).toBe("success");
+    expect((statusCallRow?.metadata as { executionId?: string }).executionId).toBe(started.executionId);
+    expect(store.rows.get(id)!.executionId).toBeNull();
+
+    // Past the stale window, the recovery the scheduler loop runs.
+    const later = new Date(Date.now() + DEFAULT_TOOL_EXECUTION_TIMEOUT_MS + 120_000 + 1_000);
+    const scheduler = new TaskSchedulerService({
+      tasks: {
+        ...store,
+        async findStaleRunning(createdBy: string, startedBefore: Date) {
+          return [...store.rows.values()].filter(
+            (r) => r.createdBy === createdBy && r.status === "RUNNING" && r.startedAt !== null && r.startedAt < startedBefore
+          );
+        },
+      } as never,
+      taskService: service,
+      planner: { planTask: async () => { throw new Error("unused"); } } as never,
+      execution: { executeTask: async () => { throw new Error("unused"); } } as never,
+      // The repository's lookup: a tool.execute row for this user and id, since the start.
+      audit: {
+        findExecutionOutcome: async (userId: string, executionId: string, since: Date) =>
+          auditRows.find(
+            (r) =>
+              r.userId === userId &&
+              r.action === "tool.execute" &&
+              (r.metadata as { executionId?: string }).executionId === executionId &&
+              r.createdAt >= since
+          ) ?? null,
+      },
+      now: () => later,
+      log: () => undefined,
+    });
+
+    const outcome = await scheduler.recoverStaleRunning();
+    expect(outcome).toEqual([{ taskId: id, outcome: "unresolved", newStatus: "UNRESOLVED" }]);
+    expect(store.rows.get(id)!.status).not.toBe("COMPLETED");
+    expect(store.rows.get(id)!.completedAt).toBeNull();
   });
 
   it("10d. rejects a status the lifecycle does not have, instead of ignoring it", async () => {

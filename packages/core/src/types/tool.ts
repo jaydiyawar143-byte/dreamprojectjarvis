@@ -88,6 +88,12 @@ export interface ToolContext {
    */
   approvalId?: string;
   /**
+   * The executor's id for THIS call. Set by ToolExecutor from the same value it
+   * writes into the `tool.execute` audit row. A tool that durably claims work
+   * can store it so later recovery can correlate the claim with that evidence.
+   */
+  executionId?: string;
+  /**
    * Cancellation signal for THIS execution (Phase 10.4). Owned by the
    * ToolExecutor's single authoritative deadline controller; fires when the
    * execution deadline expires or the caller aborts. Tools MUST forward it

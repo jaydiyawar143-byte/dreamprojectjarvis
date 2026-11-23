@@ -36,6 +36,8 @@ import { OpenAIAdapter, OpenAIEmbeddingProvider, NotConfiguredAIProvider } from 
 import { isOpenAIConfigured } from "@jarvis/config";
 import {
   ToolExecutor,
+  exposeToolExecutionId,
+  withToolExecutionId,
   ToolRegistry,
   AnalysisGenerator,
   MetaAnalyzeTool,
@@ -1253,11 +1255,13 @@ function createMetaToolRegistry(
         ? { ok: true as const, task: toTaskView(result.task) }
         : { ok: false as const, message: result.message };
     },
-    updateStatus: async (userId, taskId, status, error) => {
+    updateStatus: async (userId, taskId, status, error, executionId) => {
       // V2.3 - UNRESOLVED routed explicitly; see the note in routes/tasks.ts.
+      // The executor id is written in the SAME statement as PENDING -> RUNNING,
+      // so recovery can correlate this claim with its tool.execute audit row.
       const result =
         status === "RUNNING"
-          ? await tasks.startTask(userId, taskId)
+          ? await tasks.startTask(userId, taskId, { executionId })
           : status === "COMPLETED"
             ? await tasks.completeTask(userId, taskId)
             : status === "UNRESOLVED"
@@ -2213,15 +2217,17 @@ export function getContainer(options?: {
       }
     : toolRegistry;
 
-  const toolExecutor = new ToolExecutor(
-    resolvingRegistry,
-    permissionService,
-    approvalService,
-    auditLogger,
-    // Phase 17 — a tool that acts through a shared connection is refused,
-    // before any approval exists, to anyone its Organization role does not
-    // allow. The tool itself checks again as it runs.
-    { lifecycle: options?.lifecycle, accessGate: sharedToolGate }
+  const toolExecutor = withToolExecutionId(
+    new ToolExecutor(
+      exposeToolExecutionId(resolvingRegistry),
+      permissionService,
+      approvalService,
+      auditLogger,
+      // Phase 17 — a tool that acts through a shared connection is refused,
+      // before any approval exists, to anyone its Organization role does not
+      // allow. The tool itself checks again as it runs.
+      { lifecycle: options?.lifecycle, accessGate: sharedToolGate }
+    )
   );
 
   // Phase 15 — the marketing service reads the ad account through this
