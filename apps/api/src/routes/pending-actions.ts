@@ -25,14 +25,14 @@ import { Router } from "express";
 import type { Response } from "express";
 import { randomUUID } from "crypto";
 import { PendingActionConflictError, type PendingActionRefusal } from "@jarvis/agents";
-import { DESKTOP_CHAT_EXECUTION_TIMEOUT_MS, VOICE_TOOL_REFUSED_CODE, isDesktopChatTool, voiceConfirmationRefusal } from "@jarvis/core";
+import { DESKTOP_CHAT_EXECUTION_TIMEOUT_MS, VOICE_TOOL_REFUSED_CODE, isDesktopChatTool, reportApprovedExecution, voiceConfirmationRefusal } from "@jarvis/core";
 import { createAuthMiddleware, type AuthenticatedRequest } from "../middleware/auth.js";
 import type { Container } from "../services/container.js";
 import {
   executeApprovedGoogleWrite,
   isGoogleWriteApprovalAction,
 } from "../services/google/execute-approved-action.js";
-import { clientPendingAction } from "../services/client-views.js";
+import { clientExecutionResult, clientPendingAction } from "../services/client-views.js";
 
 /**
  * How a refused answer is reported: a different action waiting, or an action
@@ -236,15 +236,27 @@ export function createPendingActionsRouter(container: Container): Router {
                 ...(isDesktopChatTool(result.pendingAction.toolId) ? { timeoutMs: DESKTOP_CHAT_EXECUTION_TIMEOUT_MS } : {}),
               });
 
+          // UEE-4.2A — what was done, from the executor's own result, by the one
+          // helper the chat CONFIRM branch uses. `executionResult` above stays
+          // as it was (the tool's own return, for the callers that read it); the
+          // report beside it is what says whether the action is CONFIRMED. An
+          // accepted workflow trigger is `completed` there and `pending` here.
+          const reportedTool = {
+            id: isGoogleWrite ? result.pendingAction.action : result.pendingAction.toolId,
+            risk: result.pendingAction.riskLevel,
+          };
+          const approved = reportApprovedExecution(executionResult, reportedTool);
+
           res.status(200).json({
             success: true,
             data: {
               pendingAction: clientPendingAction(result.pendingAction),
-              executionResult: {
-                status: executionResult.status,
-                result: executionResult.result,
-                error: executionResult.error,
-              },
+              // UEE-4.2A.1 — projected, not the executor's result: no provider
+              // sentence, payload or metadata goes to the browser.
+              executionResult: clientExecutionResult(executionResult, result.pendingAction.toolId),
+              executionState: approved.state,
+              executionVerified: approved.verified,
+              executionReport: { ...approved.report, message: approved.message },
             },
             traceId,
             timestamp: new Date().toISOString(),

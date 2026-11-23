@@ -139,6 +139,9 @@ export * from "./execution-capability.js";
 // the fixed sentence a client may show. It never reads a payload or a model
 // message, and it changes no execution.
 export * from "./execution-report.js";
+// UEE-4.2A — the one result-to-report helper for an APPROVED action, used by the
+// chat CONFIRM branch and the Confirm endpoint alike.
+export * from "./approved-execution-report.js";
 // S6 — Objective Evaluation, Phase 1: objective extraction. A fixed-rule
 // reader of the user's own request, for a READ-ONLY evaluation after the fact.
 // No model, no I/O; it decides, authorizes and plans nothing.

@@ -134,3 +134,8 @@ export interface IN8nRepository {
 
   findExecutionForUser(userId: string, executionId: string): Promise<N8nExecutionRecord | null>;
 }
+
+/** Shared contract: what JARVIS recorded about a workflow run, scoped by user. */
+export interface WorkflowRunReader {
+  findRun(userId: string, runId: string): Promise<{ status: string } | null>;
+}

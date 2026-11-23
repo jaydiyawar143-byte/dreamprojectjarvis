@@ -2,7 +2,7 @@ import { Router } from "express";
 import type { Response } from "express";
 import { randomUUID } from "crypto";
 import { DESKTOP_CHAT_EXECUTION_TIMEOUT_MS, JarvisRequestSchema, JarvisError, isDesktopChatTool, looksLikeDesktopRequest, voiceConfirmationRefusal } from "@jarvis/core";
-import { maskIdentifiersInText } from "@jarvis/core";
+import { maskIdentifiersInText, reportApprovedExecution } from "@jarvis/core";
 import type { SessionContext, AuthContext } from "@jarvis/core";
 import { createAuthMiddleware, type AuthenticatedRequest } from "../middleware/auth.js";
 import { detectIntent, detectMemoryCommand, detectWorkRequest, looksLikeBrowsingRequest, PendingActionConflictError, type PendingActionService } from "@jarvis/agents";
@@ -21,7 +21,7 @@ import {
   executeApprovedGoogleWrite,
   isGoogleWriteApprovalAction,
 } from "../services/google/execute-approved-action.js";
-import { clientMessageMetadata, clientPendingActionRecord } from "../services/client-views.js";
+import { clientExecutionResult, clientMessageMetadata, clientPendingActionRecord } from "../services/client-views.js";
 import {
   guardMemoryConfirmation,
   handleMemoryCommand,
@@ -431,14 +431,41 @@ export function createChatRouter(container: ChatRouterDeps): Router {
               ? (executionResult.result?.data as { message?: unknown } | undefined)?.message
               : undefined;
 
+            // UEE-4.2A — what was done is decided from the executor's own result
+            // by the one shared helper, never from `result.success` alone: an
+            // accepted workflow trigger is `completed` with `success: true` and
+            // has completed nothing. The risk is the pending action's, which the
+            // server holds; nothing a model wrote is read.
+            const reportedTool = {
+              id: isGoogleWriteApprovalAction(pendingAction.action) ? pendingAction.action : pendingAction.toolId,
+              risk: pendingAction.riskLevel,
+            };
+            const approved = reportApprovedExecution(executionResult, reportedTool);
+
             let assistantMessage: string;
             if (typeof desktopReport === "string") {
+              // Phase 19.7 — the computer's own fixed sentence stands, as before.
               assistantMessage = desktopReport;
-            } else if (executionResult.status === "completed" && executionResult.result?.success) {
-              assistantMessage = `Action executed successfully: ${pendingAction.action}.\nResult: ${JSON.stringify(executionResult.result.data, null, 2)}`;
+            } else if (approved.message !== null) {
+              // Pending, uncertain, failed, refused or not run: a fixed sentence,
+              // never the provider's words and never "executed successfully".
+              //
+              assistantMessage = `${approved.message}\nAction: ${pendingAction.action}.`;
             } else {
-              assistantMessage = `Action failed: ${pendingAction.action}.\nError: ${executionResult.error ?? "Unknown error"}`;
+              // UEE-4.2A.1 — only the fields a client may read (`message`, `outcome`,
+              // `status`, `verified`), never the tool's whole payload.
+              const shown = clientExecutionResult(executionResult, pendingAction.toolId).result?.data;
+              assistantMessage = `Action executed successfully: ${pendingAction.action}.${shown ? `\nResult: ${JSON.stringify(shown, null, 2)}` : ""}`;
             }
+
+            // The same fields on the stored message and the response: counts and
+            // a state, derived here. Never an outcome object (it carries ids).
+            const executionMetadata = {
+              executionStatus: executionResult.status,
+              executionState: approved.state,
+              executionVerified: approved.verified,
+              executionReport: approved.report,
+            };
 
             await container.conversationRepo.addMessage({
               conversationId,
@@ -447,7 +474,7 @@ export function createChatRouter(container: ChatRouterDeps): Router {
               metadata: {
                 traceId,
                 pendingActionId: pendingAction.id,
-                executionStatus: executionResult.status,
+                ...executionMetadata,
               },
             });
 
@@ -459,7 +486,7 @@ export function createChatRouter(container: ChatRouterDeps): Router {
                 metadata: {
                   traceId,
                   pendingActionId: pendingAction.id,
-                  executionStatus: executionResult.status,
+                  ...executionMetadata,
                 },
               },
               traceId,

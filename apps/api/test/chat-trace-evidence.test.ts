@@ -533,10 +533,15 @@ describe("E. the assistant message keeps its existing traceId behaviour", () => 
 
     const reply = store.of(conversationId).at(-1)!;
     expect(reply.role).toBe("assistant");
+    // UEE-4.2A: the stored message also carries the server-derived verdict, so a
+    // reloaded transcript says what a live one did. The trace link is unchanged.
     expect(reply.metadata).toEqual({
       traceId: res.body.traceId,
       pendingActionId: "pa-1",
       executionStatus: "completed",
+      executionState: expect.any(String),
+      executionVerified: expect.any(Boolean),
+      executionReport: expect.objectContaining({ state: expect.any(String) }),
     });
   });
 });

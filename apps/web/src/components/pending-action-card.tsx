@@ -14,6 +14,7 @@ import {
   confirmPendingAction,
   rejectPendingActionApi,
 } from "@/lib/api";
+import { EXECUTION_STATE_FALLBACK, readExecutionVerdict } from "@/lib/execution-verdict";
 
 export interface PendingActionData {
   id: string;
@@ -42,6 +43,10 @@ type UiState =
   | "idle"
   | "executing"
   | "completed"
+  // UEE-4.2A.1 — the server ran it and could not confirm it: accepted and still
+  // open, or an outcome nobody knows. Neither is success and neither is retried.
+  | "pending"
+  | "uncertain"
   | "failed"
   | "rejected";
 
@@ -134,24 +139,48 @@ export function PendingActionCard({
       if (res.success) {
         // Audit F2 — success only when the server ran THIS action and it
         // succeeded. Approved but not run, or run and failed, is not success.
+        //
+        // UEE-4.2A.1 — and the server's own report decides what "succeeded"
+        // means: a tool that was only ACCEPTED returns a completed result with
+        // success true. The report is read first; a response without one (an
+        // older server) keeps the reading below, minus the one shape that is
+        // known to be accepted-only.
         const execution = res.data?.executionResult as
-          | { status?: string; error?: unknown; result?: { success?: boolean; error?: unknown; data?: { message?: unknown } } }
+          | { status?: string; error?: unknown; result?: { success?: boolean; error?: unknown; data?: { message?: unknown; status?: unknown } } }
           | undefined;
-        if (execution?.status === "completed" && execution.result?.success !== false) {
+        const verdict = readExecutionVerdict(res.data);
+        const reason = execution?.result?.error ?? execution?.error;
+        const reasonText = typeof reason === "string" && reason.length > 0 ? reason : null;
+        const resultOk = execution?.status === "completed" && execution.result?.success !== false;
+
+        if (verdict.kind === "invalid") {
+          // A report that cannot be read is not evidence of anything.
+          setUi("uncertain");
+          setMessage(EXECUTION_STATE_FALLBACK.uncertain);
+        } else if (verdict.kind === "report" && verdict.state === "pending") {
+          setUi("pending");
+          setMessage(verdict.message ?? EXECUTION_STATE_FALLBACK.pending);
+        } else if (verdict.kind === "report" && (verdict.state === "uncertain" || (verdict.state === "succeeded" && !verdict.confirmed))) {
+          setUi("uncertain");
+          setMessage(verdict.message ?? EXECUTION_STATE_FALLBACK.uncertain);
+        } else if (verdict.kind === "report" && verdict.state !== "succeeded") {
+          // failed, denied, prevented, mixed, not_run: the server's sentence,
+          // then the tool's own reason when it gave a safe one.
+          setUi("failed");
+          const base = verdict.message ?? EXECUTION_STATE_FALLBACK[verdict.state];
+          setMessage(reasonText && verdict.state === "failed" && !base.includes(reasonText) ? `${base} ${reasonText}` : base);
+        } else if (verdict.kind === "absent" && resultOk && execution?.result?.data?.status === "TRIGGERED") {
+          // No report, and the one result shape known to mean "accepted".
+          setUi("pending");
+          setMessage(EXECUTION_STATE_FALLBACK.pending);
+        } else if (resultOk && (verdict.kind === "absent" || verdict.confirmed)) {
           setUi("completed");
           // Phase 19.7 — a desktop action says what the computer reported.
-          const report = execution.result?.data?.message;
+          const report = execution?.result?.data?.message;
           setMessage(typeof report === "string" ? report : "Executed successfully!");
         } else {
           setUi("failed");
-          const reason = execution?.result?.error ?? execution?.error;
-          setMessage(
-            typeof reason === "string" && reason.length > 0
-              ? reason
-              : execution
-                ? "It did not complete."
-                : "Approved, but nothing was run."
-          );
+          setMessage(reasonText ?? (execution ? "It did not complete." : "Approved, but nothing was run."));
         }
         onConfirmed?.();
         return;
@@ -208,7 +237,7 @@ export function PendingActionCard({
   return (
     <div
       data-testid="pending-action-card"
-      data-state={ui === "idle" ? (expired ? "expired" : "PENDING_APPROVAL") : ui === "completed" ? "EXECUTED" : ui === "rejected" ? "CANCELLED" : ui === "executing" ? "EXECUTING" : ui === "failed" ? "FAILED" : ui}
+      data-state={ui === "idle" ? (expired ? "expired" : "PENDING_APPROVAL") : ui === "completed" ? "EXECUTED" : ui === "pending" ? "ACCEPTED" : ui === "uncertain" ? "UNCERTAIN" : ui === "rejected" ? "CANCELLED" : ui === "executing" ? "EXECUTING" : ui === "failed" ? "FAILED" : ui}
       data-risk={pendingAction.riskLevel}
       className={`mt-2 rounded-lg border p-3 space-y-2 ${
         isHighRisk
@@ -224,6 +253,8 @@ export function PendingActionCard({
       <div className="flex items-center gap-2">
         {ui === "completed" ? (
           <CheckCircle2 size={14} className="text-green-400 shrink-0" />
+        ) : ui === "pending" || ui === "uncertain" ? (
+          <Clock size={14} className="text-amber-400 shrink-0" />
         ) : ui === "rejected" ? (
           <XCircle size={14} className="text-gray-400 shrink-0" />
         ) : isHighRisk ? (
