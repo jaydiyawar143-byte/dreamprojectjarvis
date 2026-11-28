@@ -333,6 +333,32 @@ service:
 The matching criteria, draft representation, checks and limits are in
 `docs/phases/phase-18.md`, Stage 18.4.
 
+### How an n8n run is confirmed
+
+**The Confirm button on its approval card is the only thing that can start a workflow.** An approved approval is not enough, and neither is any typed or spoken word. The `n8n.trigger` tool itself requires the card's confirmation (`packages/tools/src/n8n-card-confirmation.ts`), which only the card's route opens, for one send.
+
+**The card.**
+
+- It shows the server's record: workflow name, id, version, connection and payload field names.
+- Confirm sends the approval id the server issued, and the run starts in that request. A missing, stale, replayed, expired or mismatched id is refused, as is another account's or another conversation's.
+- A waiting run cannot be changed. Cancel it and ask again.
+- **It is the only thing waiting** in its conversation. Nothing else is set up beside it, and it is not set up beside anything.
+- While it waits, the assistant's own words are not shown. If what is waiting cannot be read, that is said.
+- "yes", "ok", "done", "confirm" and the like show the card again and change nothing.
+- An answer that never arrives is shown as unknown, never as failed, and is not offered again.
+
+**Every other route is refused.**
+
+| Route | What happens |
+|---|---|
+| Approvals page | Approve is refused (`APPROVAL_CARD_ONLY`); Reject still works |
+| Tasks page run, chat work requests, scheduled tasks | `n8n.trigger` is not a task tool |
+| Integration action | Refused before the executor |
+| A direct executor or tool call | The tool refuses and leaves the approval unspent |
+| MCP | No MCP tool reaches a workflow |
+
+The executor can still record an approval for such a request before the tool refuses; it can never run anything.
+
 ### n8n MCP (optional — the second n8n surface)
 
 | Variable | Purpose |

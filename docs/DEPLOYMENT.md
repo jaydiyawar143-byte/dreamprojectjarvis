@@ -1172,6 +1172,20 @@ Once assigned, the Organization's membership role decides — never the account-
 
 **Connection tests are budgeted.** Each account may start 10 connection tests in 10 minutes, and each Organization 30 per integration per hour. Both are slots in the audit table, taken before the provider is called (`integration.test_slot`, `integration.test_budget.<tenant id>.<integration>`); while PostgreSQL cannot be reached, tests are refused. A test of the caller's **own** Meta credentials (Credentials page) takes their slot too.
 
+#### Capability diagnostics: the `deployment` connection (UEE Phase 1D)
+
+`GET /api/v1/capabilities/diagnostics` is the operator's read-only view of how this deployment's tools, agents and policies fit together: tool ids, the agents that hold them (those running, and those whose policy merely names them), execution kind, risk, approval rule, structural availability, the requesting operator's own availability, and the ids a policy names that no tool registered. It reads and runs nothing.
+
+**It answers nobody until an operator assigns the `deployment` connection to an Organization.** Then only that Organization's owners and admins are answered (`shared:diagnostics`); a member, a viewer, an account outside it, an account-wide owner who is not a member, and an unassigned connection all get the same `403 NOT_AVAILABLE`, and a failed lookup gets `503 AUTHORIZATION_UNAVAILABLE`. Nothing in the request can name an Organization. It is never assigned automatically, and `auth.role` decides nothing here.
+
+Assign it with the same command and `$T` as above, once, to the Organization that operates this installation (an operator step — it is not run by any deploy):
+
+```bash
+npx tsx scripts/tenant-admin/run.ts assign-connector --provider=deployment --connector=capabilities --tenant=<tenant id> $T --execute
+```
+
+Without `--execute` it is a dry run. `unassign-connector` with the same `--provider`/`--connector` undoes it. Each authorized call writes one audit row (`capabilities.diagnostics`, with the request's trace id and the summary counts only — never the response); if that row cannot be written nothing is shown (`503 AUDIT_UNAVAILABLE`). No migration: the connection is recorded in the existing `AutomationConnectorOwner` table.
+
 #### The n8n workflow library (Phase 18, Stage 18.1)
 
 Since Phase 18 the server can keep a catalog of the n8n instance's workflows. After a deploy, check that the migration arrived — `20261019120000_phase18_automation_library` adds one enum and three tables (`AutomationLibraryEntry`, `AutomationLibrarySync`, `AutomationLibrarySyncRun`). It alters no existing table and writes no row:
@@ -1251,7 +1265,63 @@ What to look for:
 
 No new environment variable was added.
 
-**Still decided per account, not by Organization:** sending a WhatsApp message (only the account the phone number is assigned to), triggering an n8n workflow (only the account's own registered workflows), the read-only Maps tools (any account, within `GOOGLE_MAPS_MONTHLY_LIMIT`) and the reviewed MCP servers. Publishing to a Facebook Page is off unless `MARKETING_PUBLISH_ENABLED=true`, and is not Organization-checked: leave it off on a deployment that serves more than one business.
+#### Workflow metadata and execution permission (n8n Phase B.1)
+
+**A migration must be applied.** `20261126120000_phaseb1_n8n_workflow_metadata` adds two nullable columns to `N8nWorkflow` (`description`, `input_contract`). It rewrites no row. The API container applies it at start as usual; the new code does not run against a database without it.
+
+**Check the n8n owner before deploying.** Seeing and running registered workflows requires the n8n REST connection (`n8n`/`rest`) to be assigned to an Organization. While it is unassigned, and for anyone outside that Organization, listing and `n8n.trigger` are refused.
+
+#### Workflow grants, connection identity and version checks (n8n Phase B.2)
+
+**Apply two migrations, in this order:** `20261126120000_phaseb1_n8n_workflow_metadata`, then `20261126180000_phaseb2_n8n_grants_and_binding`. Both are additive: nullable columns and one new table, no row rewritten, no grant created.
+
+Deployment sequence:
+
+1. Back up the database, and apply both migrations to a test database first.
+2. Make sure `n8n`/`rest` has an owning Organization with at least two owners or admins (an allow-list proposal needs a second approver).
+3. Deploy. The API applies the migrations at start.
+4. **Every workflow registered before this release stops running** until it is approved again: it records no Organization or instance. Synchronize the Automation Library, then propose each one and have another owner or admin approve it.
+5. Owners and admins grant members what they need. No member has anything by default, including members who could list their workflows before.
+
+`GET /api/v1/n8n/permissions` shows each member's permissions and the connection; `PUT` and `DELETE /api/v1/n8n/permissions/members/<userId>/<workflow_read|workflow_execute>` grant and revoke. There is no page for it yet.
+
+**Each run now reads the workflow's version from n8n before sending.** If n8n cannot be read or reports no version, nothing is sent. Any save of the workflow in n8n changes its version, so it has to be approved again, and a declared contract declared again.
+
+**Pointing `N8N_BASE_URL` at another instance** unbinds every workflow and every grant. Where an old row already holds the same webhook path under another library entry, the new proposal is refused as a conflict; an operator has to remove the old row.
+
+**How a workflow gets onto a list** is Phase B.3, below.
+
+**Rolling back** keeps the new columns and table, which older releases ignore — but an older release does not enforce grants, bindings or version checks.
+
+#### Transport hardening (n8n Phase B.4-1)
+
+No migration and no new variable. Check these before deploying:
+
+- **Webhook triggers no longer send `X-N8N-API-KEY`.** A workflow whose Webhook node used Header Auth on that header with the API key will now answer 401 or 403. Give the node authentication "None" and approve the workflow again. (Workflows added from the Automation Library already require "None".) JARVIS sends no webhook authentication of any kind.
+- **Redirects are not followed.** `N8N_BASE_URL` must be n8n's final address: an `http` to `https` redirect, or a proxy that moves the path, now fails. A webhook that answers with a redirect is recorded as an unconfirmed outcome, to be settled by the callback.
+- **Replies are bounded:** 32 MiB for one REST reply, 1 MiB for a webhook's answer. A library synchronization fails if one page of workflows is larger than that.
+
+#### Outbound destination policy (n8n Phase B.4-1.1)
+
+No migration, no new variable, and **nothing changes for the operator's own connection** (`N8N_BASE_URL`): it may still be `http` or a private address.
+
+The policy applies to a **customer-configured** connection, built with `createCustomerN8nConfig`. Nothing in this release creates one yet. It requires HTTPS on port 443, 5678 or 8443, a public host name or canonical public IP address, and every DNS answer public; the socket is opened only to the address that was checked, with TLS verified against the host name. No environment proxy is used for such a connection.
+
+#### Workflow self-service, requests and assignments (n8n Phase B.3)
+
+**Apply `20261126240000_phaseb3_n8n_access_requests` after the two B migrations.** It adds one table and touches no existing row.
+
+- The organization **owner** adds their own workflows: `POST /api/v1/n8n/access/workflows/<workflowId>`, or by asking JARVIS. This also re-approves an owner's workflow that stopped running under B.2.
+- A **member** needs `workflow_read` to see and request workflows, and `workflow_execute` to run them. An owner or admin approves the request (`POST /api/v1/n8n/access/requests/<id>/approve`), which assigns the workflow and grants nothing.
+- Owners and admins remove one with `DELETE /api/v1/n8n/access/assignments/<id>`.
+- Synchronize the Automation Library first: only workflows it has seen can be added or requested.
+- **Members and viewers without `workflow_read` can no longer browse the Automation Library**, its matches or its drafts.
+- There is no page for any of this yet, and nobody is notified of a new request.
+- A workflow assigned to a member has no declared inputs, and there is no way yet for an admin to declare them on the member's row.
+
+`GET|PUT /api/v1/n8n/library/allowlist/<workflowId>/metadata` reads and sets a registered workflow's description and declared input contract. There is no page for it yet. `PUT` takes `description`, `inputContract`, or both; `null` clears.
+
+**Still decided per account, not by Organization:** sending a WhatsApp message (only the account the phone number is assigned to), the read-only Maps tools (any account, within `GOOGLE_MAPS_MONTHLY_LIMIT`) and the reviewed MCP servers. Publishing to a Facebook Page is off unless `MARKETING_PUBLISH_ENABLED=true`, and is not Organization-checked: leave it off on a deployment that serves more than one business.
 
 ### n8n Sandbox Service (optional; built, not exposed)
 
@@ -1339,7 +1409,7 @@ Where n8n is configured, a triggered workflow is **pending** until it reports ba
 
 - **Two migrations, both before the API starts:** `20261120120000_uee42b_n8n_execution_lifecycle` and `20261120180000_uee42c_n8n_lifecycle_version`. The second adds one `NOT NULL DEFAULT 0` column and rewrites nothing.
 - **What the version means.** `0`: written before the lifecycle existed, or by a release that does not know it (every existing row, and anything an older API inserts, including after a rollback: it never names the column, so the database default applies). `1`: written by lifecycle-aware code, set explicitly.
-- **Why it exists.** An older release never records `transmitted_at`, so a run it already sent looks "never sent". Only version `1` may be retried after a failure that never left, or marked `NOT_SENT` by the sweep. Version `0` is never retried and never marked `NOT_SENT`, so a rollback, or an old and a new API running together, cannot start a workflow twice. A version-0 run that stays `TRIGGERED` with no send time stays so until a callback settles it; the sweep only times out a run that has a recorded send.
+- **Why it exists.** An older release never records `transmitted_at`, so a run it already sent looks "never sent". Only version `1` may be retried after a failure that never left, or marked `NOT_SENT` by the sweep. Version `0` is never retried and never marked `NOT_SENT`, so a run an older release wrote cannot be retried by this one. This does **not** protect the other direction for releases with the sorted run key: see [Rolling back past the one-approval n8n changes](#rolling-back-past-the-one-approval-n8n-changes). A version-0 run that stays `TRIGGERED` with no send time stays so until a callback settles it; the sweep only times out a run that has a recorded send.
 - **Tasks.** A task running a workflow trigger is settled from the run's own recorded status, found by the task's owner and the executor's id, and never from the trigger's audit row (which only says it was accepted). `SUCCEEDED` completes it, `FAILED` fails it, `TRIGGERED` and `TIMED_OUT` leave it `RUNNING` (a late signed callback can still settle it), and no run at all leaves it `UNRESOLVED` as before. A timed-out run never turns its task terminal by age; a person resolves it if no callback ever comes.
 
 ---
@@ -1356,7 +1426,53 @@ Roll back when a deployment has made things worse and the cause is not obvious w
 - an external write is refused with a message about having nowhere to record a confirmation, or answers `INTERNAL_ERROR` at the confirmation step;
 - a migration failed, and the API therefore never started.
 
-Rolling back is always safe to try first. It changes which code runs and nothing else.
+Rolling back changes which code runs and nothing else. **That is not the same as safe.** Where n8n is configured, an older release can start a workflow a second time. Complete [the n8n gate](#rolling-back-past-the-one-approval-n8n-changes) **before any command below.** Some releases also reopen other fixes on the way back; see [The database stays where it is](#the-database-stays-where-it-is).
+
+### Rolling back past the one-approval n8n changes
+
+**The n8n gate. Required where n8n is configured, before any rollback command. An older release must run with n8n switched off.**
+
+What an older release does wrong with n8n on:
+
+- **It can send a workflow again.** Newer releases key a run by the payload with its object keys sorted; older ones by the payload as written. The two match only when the payload happened to be written in sorted order. Otherwise the older release does not see the newer run and sends it again, including a run whose outcome is unknown.
+- **One approval can be used more than once.** The older release does not spend an n8n approval when it runs one.
+- **Several runs can wait in one conversation,** and a typed "yes" can start one that was never shown.
+
+Nothing in the newer release can prevent any of these: the older code reads nothing that would stop it.
+
+**In this order:**
+
+1. **Look at unresolved runs** while the database is up (read-only), and check each in the n8n execution log:
+
+   ```sql
+   SELECT id, user_id, workflow_id, status, triggered_at, transmitted_at
+   FROM "N8nExecution"
+   WHERE status IN ('TRIGGERED', 'TIMED_OUT')
+   ORDER BY triggered_at;
+   ```
+
+   These are **unknown**: the workflow may have run. JARVIS has no way to mark one resolved by hand. Do not edit or delete these rows: they are what stops the newer release from sending them again. If the workflow did not run and it must, run it in n8n itself.
+2. **Stop every newer API instance.** An old and a new release must **never** run at the same time with n8n enabled, not even briefly and not on separate hosts that share the database.
+3. **Empty `N8N_API_KEY`** in the environment the older API will start with, before starting it. Keep `N8N_MCP_ENABLED` off too; that surface does not use these run records.
+4. Roll back ([How](#how)).
+5. **Check:** the older API's log must have no `n8n_execution_sweep_started` line since it started, and `POST /api/v1/n8n/callback` must answer `404`. If either differs, stop it again: n8n is still on.
+
+An empty result in step 1 does **not** permit step 3 to be skipped. An older release can also repeat a run that succeeded, or one that failed after sending, once somebody approves the same request again.
+
+**While n8n is off**
+
+- Workflows cannot be triggered. A confirmation of an n8n action that was waiting fails: there is no tool.
+- **Callbacks are not received.** The callback route is not mounted, so n8n gets `404`. A callback n8n does not send again is lost.
+- No sweep runs, so a run stays `TRIGGERED` or `TIMED_OUT` exactly as it was.
+
+**Coming forward again**
+
+1. Stop the older API, then restore `N8N_API_KEY`, then start the newer one.
+2. A `TRIGGERED` run older than 30 minutes is marked `TIMED_OUT` by the sweep. It stays unknown.
+3. To settle one, have n8n send its signed callback again (re-run only the callback step of that execution, never the workflow). A late callback still settles a timed-out run. Without it, the run stays on record as unknown.
+4. The newer release finds runs made by either release, in any key order within its search limits, and sends nothing where it cannot compare.
+
+**What this was checked against.** Release `b15f604`, by reading its source: the trigger tool, the callback route and the sweep are each registered only when `N8N_BASE_URL`, `N8N_API_KEY` and `N8N_CALLBACK_SECRET` are all set. It was **not** started or exercised. **Releases older than `b15f604` have not been inspected:** do not rely on this gate for one until its own registration code has been read. A release from before the run sweep existed logs no sweep line either way, so only the `404` check means anything there.
 
 ### How
 

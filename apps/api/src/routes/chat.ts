@@ -2,7 +2,7 @@ import { Router } from "express";
 import type { Response } from "express";
 import { randomUUID } from "crypto";
 import { DESKTOP_CHAT_EXECUTION_TIMEOUT_MS, JarvisRequestSchema, JarvisError, isDesktopChatTool, looksLikeDesktopRequest, voiceConfirmationRefusal } from "@jarvis/core";
-import { isSafeToSurface, maskIdentifiersInText, readWorkflowRunConfirmation, reportApprovedExecution } from "@jarvis/core";
+import { N8N_TRIGGER_TOOL_ID, isSafeToSurface, maskIdentifiersInText, readWorkflowRunConfirmation, reportApprovedExecution } from "@jarvis/core";
 import type { SessionContext, AuthContext } from "@jarvis/core";
 import { createAuthMiddleware, type AuthenticatedRequest } from "../middleware/auth.js";
 import { detectIntent, detectMemoryCommand, detectWorkRequest, looksLikeBrowsingRequest, PendingActionConflictError, type PendingActionService } from "@jarvis/agents";
@@ -47,6 +47,9 @@ export type PendingActionPort = Pick<
   | "modifyPendingAction"
   // S7.2 L5 — a memory deletion is proposed as an ordinary pending action.
   | "createPendingAction"
+  // A3 — the waiting n8n run, and the server's own words for it.
+  | "getWaitingWorkflowRun"
+  | "buildPendingActionMessage"
 >;
 
 /**
@@ -91,6 +94,8 @@ export interface TaskConversationPort {
     taskId: string;
     plan?: unknown;
     execution?: unknown;
+    /** A confirmed read-only tool's result, already sanitized by the service. */
+    result?: unknown;
     /** Present when the turn scheduled the task instead of running it. */
     scheduledAt?: string;
   } | null>;
@@ -281,6 +286,45 @@ export function createChatRouter(container: ChatRouterDeps): Router {
         }
       }
 
+      // -----------------------------------------------------------------------
+      // A3 — WHILE AN n8n RUN WAITS, ONLY THE SERVER SPEAKS ABOUT IT, AND ONLY
+      // ITS CARD RUNS IT.
+      //
+      // No typed or spoken word confirms a workflow run: the one way is the
+      // Confirm button of its card, which carries the approval's id. So the
+      // reply is the server's record, never a model's words beside it, and the
+      // card goes with every reminder. The record is this turn's own when the
+      // turn created it, whether or not the turn then failed. Where it cannot
+      // be known whether a run waits, that is said and no model's words are
+      // shown.
+      // -----------------------------------------------------------------------
+      const turnId = conversationId;
+      const UNKNOWN_WAITING = "I could not check whether an approval is waiting, so nothing was confirmed or run, and the assistant's reply is not shown. Try again.";
+      const cardFor = (run: PendingAction, record: string) =>
+        clientPendingActionRecord({ ...run, summary: record }) as unknown as Record<string, unknown>;
+      const sayWhatWaits = async () => {
+        const service = container.pendingActionService;
+        if (!service) return null;
+        const created = sessionContext.n8nPendingAction;
+        let stored: PendingAction | null = null;
+        let known = true;
+        try {
+          stored = await service.getWaitingWorkflowRun(turnId, authContext.userId);
+        } catch {
+          known = false;
+        }
+        const waiting = created ?? (known ? stored : null);
+        if (!waiting) return known ? null : { fresh: false, unknown: true as const, message: UNKNOWN_WAITING, card: undefined };
+        const fresh = created !== undefined;
+        const record = service.buildPendingActionMessage(waiting);
+        const lines = [
+          ...(fresh ? [] : ["A workflow run is still waiting for you. The assistant's own words are not shown while it waits."]),
+          record,
+          ...(sessionContext.n8nSecondRunRefused ? ["Another action was asked for and was not set up. Resolve this workflow run first."] : []),
+        ];
+        return { fresh, unknown: false as const, message: lines.join("\n\n"), card: cardFor(waiting, record) };
+      };
+
       sessionContext.conversationId = conversationId;
       // Server-set, like the traceId: from the conversation row, never the body.
       if (projectId) sessionContext.projectId = projectId;
@@ -379,6 +423,36 @@ export function createChatRouter(container: ChatRouterDeps): Router {
             traceId,
             timestamp: new Date().toISOString(),
           });
+          return;
+        }
+      }
+
+      // A3 — "yes", "ok", "done" or "confirm" never runs a workflow, and while
+      // one waits they answer nothing else either. The run is shown, with its
+      // card.
+      if (intent.type === "CONFIRM" && pendingAction && container.pendingActionService) {
+        let run: PendingAction | null = null;
+        let known = true;
+        try {
+          run = await container.pendingActionService.getWaitingWorkflowRun(conversationId, authContext.userId);
+        } catch {
+          known = false;
+        }
+        if (known && !run && pendingAction.toolId === N8N_TRIGGER_TOOL_ID) run = pendingAction;
+        if (run || !known) {
+          await saveUserMessage();
+          const record = run ? container.pendingActionService.buildPendingActionMessage(run) : null;
+          const reply = record
+            ? `Nothing was run. A workflow run is confirmed only with the Confirm button on its card.\n\n${record}`
+            : UNKNOWN_WAITING;
+          const view = run && record ? cardFor(run, record) : undefined;
+          await container.conversationRepo.addMessage({
+            conversationId,
+            role: "assistant",
+            content: reply,
+            metadata: { traceId, ...(view ? { pendingAction: view } : {}) },
+          });
+          res.status(200).json({ success: true, data: { message: reply, conversationId, ...(view ? { pendingAction: view } : {}) }, traceId, timestamp: new Date().toISOString() });
           return;
         }
       }
@@ -599,6 +673,7 @@ export function createChatRouter(container: ChatRouterDeps): Router {
           state: modified.state,
           approvalId: modified.approvalId,
           expiresAt: modified.expiresAt,
+          ...(modified.n8nRun ? { n8nRun: modified.n8nRun } : {}),
         })!;
         await container.conversationRepo.addMessage({
           conversationId,
@@ -752,21 +827,26 @@ export function createChatRouter(container: ChatRouterDeps): Router {
         });
 
         if (result) {
+          const waits = await sayWhatWaits();
+          const taskMessage = waits && !waits.unknown ? `${result.message}\n\n${waits.message}` : result.message;
           await container.conversationRepo.addMessage({
             conversationId,
             role: "assistant",
-            content: result.message,
-            metadata: { traceId, taskId: result.taskId },
+            content: taskMessage,
+            metadata: { traceId, taskId: result.taskId, ...(waits?.card ? { pendingAction: waits.card } : {}) },
           });
 
           res.status(200).json({
             success: true,
             data: {
-              message: result.message,
+              message: taskMessage,
+              ...(waits?.card ? { pendingAction: waits.card } : {}),
               conversationId,
               taskId: result.taskId,
               ...(result.plan ? { plan: result.plan } : {}),
               ...(result.execution ? { execution: result.execution } : {}),
+              // A confirmed read-only result, already sanitized by the service.
+              ...(result.result ? { result: result.result } : {}),
               ...(result.scheduledAt ? { scheduledAt: result.scheduledAt } : {}),
             },
             traceId,
@@ -786,7 +866,7 @@ export function createChatRouter(container: ChatRouterDeps): Router {
       // this saved message. Server-set, like the traceId; never from the body.
       sessionContext.userMessageId = savedUserMessage.id;
 
-      const response = await container.orchestrator.process(
+      let response = await container.orchestrator.process(
         { ...jarvisRequest, conversationId, conversationHistory },
         sessionContext
       );
@@ -806,6 +886,31 @@ export function createChatRouter(container: ChatRouterDeps): Router {
         if (response.success && meta.pendingAction) {
           pendingActionData = meta.pendingAction as Record<string, unknown>;
         }
+      }
+
+      // A3 — before masking and persistence, so both hold what was shown.
+      const waits = await sayWhatWaits();
+      if (waits && (response.success || waits.fresh)) {
+        const metadata = response.data?.metadata as
+          | { executionReport?: { message?: unknown }; toolExecution?: { executions?: Array<{ toolId: string; status: string }> } }
+          | undefined;
+        // What other tools did is the server's to say: its report, or their
+        // names and states. A model's account of them is not shown.
+        const report = metadata?.executionReport?.message;
+        const others = (metadata?.toolExecution?.executions ?? []).filter((e) => e.toolId !== N8N_TRIGGER_TOOL_ID);
+        const message = [
+          // A run left waiting by a turn that then failed must still be seen.
+          ...(response.success ? [] : ["Something went wrong after this was prepared. It is still waiting for your answer."]),
+          ...(typeof report === "string" && report === response.data?.message ? [report] : []),
+          waits.message,
+          ...(others.length > 0 ? [`Other tools in this turn: ${others.map((e) => `${e.toolId} (${e.status})`).join(", ")}.`] : []),
+        ].join("\n\n");
+        response = response.success
+          ? { ...response, data: { ...response.data!, message } }
+          : ({ success: true, data: { message, conversationId }, traceId: response.traceId, timestamp: response.timestamp } as typeof response);
+        // The one card beside this reply is the run's, or none.
+        pendingActionData = waits.card;
+        if (response.data && !waits.card) delete (response.data as Record<string, unknown>).pendingAction;
       }
 
       // -----------------------------------------------------------------

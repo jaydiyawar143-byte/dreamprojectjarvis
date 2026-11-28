@@ -32,7 +32,9 @@
 // it can only choose words for what the registry already reported.
 // ---------------------------------------------------------------------------
 
+import { getGoogleService } from "./integration-catalog.js";
 import {
+  CAPABILITY_AVAILABILITY_ORDER,
   isUsable,
   type CapabilityAvailability,
   type CapabilityReport,
@@ -400,7 +402,7 @@ const MIN_GROUPS = 4;
 const MAX_EXAMPLES = 6;
 const MIN_EXAMPLES = 3;
 const MAX_PHRASES_PER_GROUP = 4;
-const MAX_UNAVAILABLE = 4;
+const MAX_UNAVAILABLE = 8;
 
 /**
  * Does this label read as something written for a person?
@@ -518,15 +520,28 @@ export function buildCapabilityBriefing(report: CapabilityReport): CapabilityBri
 
   // --- unavailable --------------------------------------------------------
   //
-  // Collapsed per integration. Four separate Google rows saying "connect
-  // Google" is four times the noise for one action.
+  // Collapsed per integration AND per distinct problem. Four Google rows that
+  // all say "connect Google" are one thing to fix; but Gmail, Drive and
+  // Calendar each missing their own permission are three, and folding them into
+  // one generic line hid which services were actually blocked. A permission gap
+  // is therefore kept apart by service, access level and reason.
   const unavailableByRemedy = new Map<string, UnavailableBrief>();
   for (const cap of report.capabilities) {
     if (isUsable(cap.availability) || cap.availability === "PLANNED") continue;
-    const key = cap.integration ?? cap.id;
+    const permissionGap = cap.availability === "PERMISSION_MISSING";
+    const key = cap.integration
+      ? permissionGap
+        ? `${cap.integration}|${cap.service ?? ""}|${cap.access}|${cap.reason ?? ""}`
+        : cap.integration
+      : cap.id;
     if (unavailableByRemedy.has(key)) continue;
+    const service = permissionGap && cap.service ? getGoogleService(cap.service)?.label : undefined;
     unavailableByRemedy.set(key, {
-      what: cap.integration ? integrationLabel(report, cap.integration) : cap.label,
+      what: cap.integration
+        ? service
+          ? `${integrationLabel(report, cap.integration)} — ${service}`
+          : integrationLabel(report, cap.integration)
+        : cap.label,
       why: cap.reason ?? "Not available on this deployment.",
       toFix: cap.requiredAction ?? "No action available.",
     });
@@ -575,16 +590,7 @@ export function buildCapabilityBriefing(report: CapabilityReport): CapabilityBri
  * here as data rather than re-judged, so a skill's headline state and a sorted
  * capability list can never disagree about which of two states is better.
  */
-const AVAILABILITY_ORDER: readonly CapabilityAvailability[] = [
-  "EXECUTABLE",
-  "REQUIRES_CONFIRMATION",
-  "NOT_CONNECTED",
-  "PERMISSION_MISSING",
-  "NOT_CONFIGURED",
-  "NEEDS_REAUTH",
-  "DISABLED",
-  "PLANNED",
-];
+const AVAILABILITY_ORDER = CAPABILITY_AVAILABILITY_ORDER;
 
 function rankOf(availability: CapabilityAvailability): number {
   const i = AVAILABILITY_ORDER.indexOf(availability);

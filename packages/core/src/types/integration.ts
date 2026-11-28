@@ -292,6 +292,28 @@ export interface IntegrationAccount {
  * leak a token without adding a field on purpose, in a file whose header says
  * not to.
  */
+/**
+ * What the last connection check actually reached. A check that only read the
+ * stored row is NOT a provider check, and nothing may report it as one.
+ */
+export type IntegrationVerificationBasis = "provider" | "stored_state";
+
+/** The classified result of the last check, independent of the display words. */
+export type IntegrationVerificationOutcome =
+  | "verified"
+  | "permission_missing"
+  | "reauthorization_required"
+  | "verification_unavailable"
+  | "failed"
+  | "not_connected"
+  | "not_configured";
+
+export interface IntegrationVerification {
+  basis: IntegrationVerificationBasis;
+  outcome: IntegrationVerificationOutcome;
+  checkedAt: string;
+}
+
 export interface IntegrationView {
   id: IntegrationId;
   name: string;
@@ -324,6 +346,13 @@ export interface IntegrationView {
   lastTestedAt: string | null;
   lastSuccessfulSyncAt: string | null;
   lastError: string | null;
+
+  /**
+   * What the most recent check reached and concluded. Absent when nothing has
+   * been checked recently (the check cache expires), which is "not recently
+   * verified" and never "verified".
+   */
+  verification?: IntegrationVerification | null;
 
   /** Where the running system actually reads this integration's config from. */
   effectiveSource: string;

@@ -31,10 +31,19 @@
 //    control; a future edit cannot leak one without adding a field on purpose.
 // ---------------------------------------------------------------------------
 
-import { mcpFailure, type McpConnectResult, type McpDriftKind, type McpFailureCode } from "@jarvis/core";
+import {
+  mcpFailure,
+  type IntegrationHealthSnapshot,
+  type IntegrationVerification,
+  type IntegrationVerificationBasis,
+  type IntegrationVerificationOutcome,
+  type McpConnectResult,
+  type McpDriftKind,
+  type McpFailureCode,
+} from "@jarvis/core";
 import { createMetaGraphProvider } from "@jarvis/meta-graph";
 import { createWhatsAppConfig, isWhatsAppConfigured } from "@jarvis/whatsapp";
-import { createN8nConfig, createN8nProvider, isN8nConfigured, type N8nConfig } from "@jarvis/n8n";
+import { createN8nConfigFromEnv, createN8nProvider, inspectN8nConfig, type N8nConfig } from "@jarvis/n8n";
 import {
   checkOmniRouteConnection,
   createOmniRouteConfig,
@@ -130,6 +139,8 @@ export interface IntegrationView {
   usage: IntegrationUsage | null;
   lastCheckedAt: string | null;
   lastError: string | null;
+  /** What the last check actually reached. Absent when nothing was checked recently. */
+  verification?: IntegrationVerification | null;
   /** Where the running system reads this integration's configuration from. */
   effectiveSource: string;
   actions: {
@@ -145,6 +156,13 @@ export interface CheckResult {
   health: IntegrationHealth;
   detail: string;
   checkedAt: string;
+  /**
+   * What the check reached: the provider, or only the stored connection. Filled
+   * in by runCheck when a check does not say, so every remembered verdict
+   * carries one.
+   */
+  basis?: IntegrationVerificationBasis;
+  outcome?: IntegrationVerificationOutcome;
 }
 
 // ---------------------------------------------------------------------------
@@ -160,6 +178,15 @@ interface CheckRecord {
   health: IntegrationHealth;
   detail: string;
   checkedAt: number;
+  basis: IntegrationVerificationBasis;
+  outcome: IntegrationVerificationOutcome;
+  /**
+   * WHOSE authority and WHICH configuration the verdict was observed under, for
+   * an integration whose connection belongs to an Organization (n8n). Null for
+   * a verdict with no such context. A verdict is only ever shown again under
+   * the same authority: see `recallCheck`.
+   */
+  authority: string | null;
 }
 
 const CHECK_TTL_MS = 10 * 60 * 1000;
@@ -169,7 +196,7 @@ const checks = new Map<string, CheckRecord>();
 
 const checkKey = (userId: string, integration: string) => `${userId}:${integration}`;
 
-function rememberCheck(userId: string, integration: string, result: CheckResult): void {
+function rememberCheck(userId: string, integration: string, result: CheckResult, authority: string | null = null): void {
   if (checks.size >= MAX_CHECK_ENTRIES) {
     const oldest = checks.keys().next().value;
     if (oldest !== undefined) checks.delete(oldest);
@@ -178,17 +205,66 @@ function rememberCheck(userId: string, integration: string, result: CheckResult)
     health: result.health,
     detail: result.detail,
     checkedAt: Date.parse(result.checkedAt),
+    basis: result.basis ?? "provider",
+    outcome: result.outcome ?? outcomeOfHealth(result.health),
+    authority,
   });
 }
 
-function recallCheck(userId: string, integration: string): CheckRecord | null {
+/** What a health verdict means as a classified outcome, when the check did not say. */
+function outcomeOfHealth(health: IntegrationHealth): IntegrationVerificationOutcome {
+  switch (health) {
+    case "CONNECTED":
+    case "DEGRADED":
+      return "verified";
+    case "NEEDS_REAUTH":
+      return "reauthorization_required";
+    case "CONFIG_REQUIRED":
+      return "not_configured";
+    case "NOT_CONNECTED":
+    case "DISABLED":
+      return "not_connected";
+    default:
+      return "failed";
+  }
+}
+
+/**
+ * The cached verdict for this user and integration, or null.
+ *
+ * `authority` is what the CALLER holds right now, read afresh by the caller:
+ * for a connection an Organization owns, the Organization that owns it at this
+ * moment plus the configuration in force. A verdict observed under a different
+ * authority — the connection was reassigned to another Organization, or the
+ * server's n8n configuration changed — is DROPPED, not shown and not kept: the
+ * evidence was about something that is no longer the case, and the integration
+ * reads as not yet verified until it is tested again. `undefined` means this
+ * integration's verdicts carry no authority and nothing is compared.
+ */
+function recallCheck(userId: string, integration: string, authority?: string | null): CheckRecord | null {
   const hit = checks.get(checkKey(userId, integration));
   if (!hit) return null;
   if (Date.now() - hit.checkedAt >= CHECK_TTL_MS) {
     checks.delete(checkKey(userId, integration));
     return null;
   }
+  if (authority !== undefined && hit.authority !== authority) {
+    checks.delete(checkKey(userId, integration));
+    return null;
+  }
   return hit;
+}
+
+/**
+ * What an n8n verdict is only valid under: the Organization that owns the
+ * connection (null when none is established for this caller) and the n8n
+ * configuration in force. Carries no value of any variable — the base URL's
+ * ORIGIN is operator configuration the page already shows, and nothing secret.
+ */
+function n8nAuthority(owner: string | null | undefined): string {
+  const inspection = inspectN8nConfig();
+  const origin = inspection.state === "VALID" ? (readN8nBaseUrl() ?? "") : "";
+  return `${owner ?? "-"}|${inspection.state}|${origin}`;
 }
 
 /** Drops a user's cached verdict — called after connect, configure or disconnect. */
@@ -212,6 +288,12 @@ export function __resetIntegrationChecks(): void {
 // ---------------------------------------------------------------------------
 
 export interface IntegrationDeps {
+  /**
+   * For an integration whose connection belongs to an Organization: the owner
+   * the CALLER'S standing was just read against, by integration id. A cached
+   * health verdict is shown only under the owner it was observed under.
+   */
+  authority?: Partial<Record<string, string | null>>;
   /** Reads the user's Google OAuth connection. Null when the route is unmounted. */
   googleConnections: {
     findByUser(userId: string): Promise<{
@@ -229,6 +311,12 @@ export interface IntegrationDeps {
   ): Promise<{ accessToken?: string; adAccountId?: string } | null>;
   /** Whether the Google OAuth routes are mounted at all. */
   googleOAuthMounted: boolean;
+  /**
+   * Phase 2A: the provider-backed Google health check (checkGoogleHealth,
+   * through the cached, single-flight IntegrationHealthService). Absent: the
+   * test reads the stored connection only, and says so.
+   */
+  googleHealth?: { check(userId: string): Promise<IntegrationHealthSnapshot> };
   /** S8.5 — MCP as the container built it. Absent: reported as switched off. */
   mcp?: McpIntegrationRuntime;
   /**
@@ -267,11 +355,11 @@ export interface McpIntegrationRuntime {
 function withCheck(
   base: { health: IntegrationHealth; detail: string },
   remembered: CheckRecord | null
-): Pick<IntegrationView, "health" | "detail" | "lastCheckedAt" | "lastError"> {
+): Pick<IntegrationView, "health" | "detail" | "lastCheckedAt" | "lastError" | "verification"> {
   // Not configured beats everything: a check from before the credentials were
   // removed must not keep claiming success.
   if (base.health === "NOT_CONNECTED" || base.health === "CONFIG_REQUIRED" || base.health === "DISABLED") {
-    return { ...base, lastCheckedAt: null, lastError: null };
+    return { ...base, lastCheckedAt: null, lastError: null, verification: null };
   }
 
   if (!remembered) {
@@ -280,6 +368,7 @@ function withCheck(
       detail: base.detail,
       lastCheckedAt: null,
       lastError: null,
+      verification: null,
     };
   }
 
@@ -291,6 +380,11 @@ function withCheck(
       remembered.health === "ERROR" || remembered.health === "DEGRADED"
         ? remembered.detail
         : null,
+    verification: {
+      basis: remembered.basis,
+      outcome: remembered.outcome,
+      checkedAt: new Date(remembered.checkedAt).toISOString(),
+    },
   };
 }
 
@@ -443,19 +537,21 @@ function describeWhatsApp(userId: string): IntegrationView {
  *
  * `isN8nConfigured()` answers "are the variables present"; this answers "can
  * the values actually be used". A base URL with no scheme is present but
- * unparseable, and `createN8nConfig()` throws on it — which must not take down
+ * unparseable, and `createN8nConfigFromEnv()` throws on it — which must not take down
  * the integrations page. Never throws, never returns a credential.
  */
 function readN8nBaseUrl(): string | null {
-  if (!isN8nConfigured()) return null;
+  // The one inspection every surface asks (see `inspectN8nConfig`): only a
+  // complete, valid configuration has a base URL worth showing.
+  if (inspectN8nConfig().state !== "VALID") return null;
   try {
-    return createN8nConfig().baseUrl;
+    return createN8nConfigFromEnv().baseUrl;
   } catch {
     return null;
   }
 }
 
-function describeN8n(userId: string): IntegrationView {
+function describeN8n(userId: string, deps?: IntegrationDeps): IntegrationView {
   const baseUrl = readN8nBaseUrl();
   const configured = baseUrl !== null;
 
@@ -479,7 +575,16 @@ function describeN8n(userId: string): IntegrationView {
     name: "n8n Automations",
     subtitle: "Workflow triggers behind the approval boundary",
     category: "automation",
-    ...withCheck(base, recallCheck(userId, "n8n")),
+    // A verdict is recalled only for a caller who said which owner it is acting
+    // under. When describing some OTHER integration this view is built too, with
+    // no n8n owner in hand: that shows no verdict, and — importantly — does not
+    // evict one, which is still true for the caller it belongs to.
+    ...withCheck(
+      base,
+      deps?.authority && Object.prototype.hasOwnProperty.call(deps.authority, "n8n")
+        ? recallCheck(userId, "n8n", n8nAuthority(deps.authority.n8n))
+        : null
+    ),
     capabilities,
     // The base URL is operator configuration, not a secret — the API key is the
     // secret and never appears here.
@@ -658,7 +763,7 @@ export async function listIntegrations(
     google,
     describeGoogleMapsIntegration(userId, usage),
     describeWhatsApp(userId),
-    describeN8n(userId),
+    describeN8n(userId, deps),
     meta,
     describeMcp(userId, deps),
     describeOmniRoute(userId),
@@ -697,7 +802,18 @@ async function testGoogle(userId: string, deps: IntegrationDeps): Promise<CheckR
 
   const connection = await deps.googleConnections.findByUser(userId);
   if (!connection) {
-    return { health: "NOT_CONNECTED", detail: "No Google account is connected.", checkedAt: now };
+    return { health: "NOT_CONNECTED", detail: "No Google account is connected.", checkedAt: now, basis: "stored_state", outcome: "not_connected" };
+  }
+
+  // Phase 2A: when the provider-backed check is wired, it answers. It reads the
+  // grant's scopes and obtains a token (contacting Google only to refresh a
+  // stale one). Whether Google was contacted is decided by the stored expiry,
+  // never assumed: a still-valid token is not re-verified, and the verdict says
+  // so instead of calling itself provider-verified.
+  if (deps.googleHealth) {
+    const contactedGoogle = connection.expiresAt.getTime() <= Date.now();
+    const snapshot = await deps.googleHealth.check(userId);
+    return fromGoogleSnapshot(snapshot, contactedGoogle ? "provider" : "stored_state", now);
   }
 
   // An expired access token is not a failure — the refresh token is what the
@@ -709,6 +825,8 @@ async function testGoogle(userId: string, deps: IntegrationDeps): Promise<CheckR
       health: "DEGRADED",
       detail: `Access token expired at ${connection.expiresAt.toISOString()}. It will be refreshed on the next Ads call; if that fails, reconnect.`,
       checkedAt: now,
+      basis: "stored_state",
+      outcome: "verification_unavailable",
     };
   }
 
@@ -720,6 +838,8 @@ async function testGoogle(userId: string, deps: IntegrationDeps): Promise<CheckR
       health: "NEEDS_REAUTH",
       detail: "The Google grant has been revoked. Reconnect to authorize again.",
       checkedAt: now,
+      basis: "stored_state",
+      outcome: "reauthorization_required",
     };
   }
 
@@ -727,7 +847,36 @@ async function testGoogle(userId: string, deps: IntegrationDeps): Promise<CheckR
     health: "CONNECTED",
     detail: `Connected as ${connection.googleAccountEmail} with ${connection.scopes.length} scope(s).`,
     checkedAt: now,
+    // Only the stored connection was read: Google was not contacted.
+    basis: "stored_state",
+    outcome: "verified",
   };
+}
+
+/** The Google health snapshot as a connection-test result. The words are the snapshot's own. */
+function fromGoogleSnapshot(
+  snapshot: IntegrationHealthSnapshot,
+  basis: IntegrationVerificationBasis,
+  checkedAt: string
+): CheckResult {
+  const notContacted = basis === "stored_state" ? " Google was not contacted: the stored access token is still valid." : "";
+  const base = { checkedAt, basis } as const;
+  switch (snapshot.status) {
+    case "connected":
+      return { ...base, health: "CONNECTED", outcome: "verified", detail: snapshot.summary + notContacted };
+    case "needs_reauth":
+      return { ...base, health: "NEEDS_REAUTH", outcome: "reauthorization_required", detail: snapshot.summary };
+    case "permission_missing":
+      // Working, but not for everything: degraded, and named as a permission problem.
+      return { ...base, health: "DEGRADED", outcome: "permission_missing", detail: snapshot.summary + notContacted };
+    case "configuration_missing":
+      return { ...base, health: "CONFIG_REQUIRED", outcome: "not_configured", detail: snapshot.summary };
+    case "not_configured":
+      return { ...base, health: "NOT_CONNECTED", outcome: "not_connected", detail: snapshot.summary };
+    default:
+      // The check could not be completed: not a verdict about the grant.
+      return { ...base, health: "ERROR", outcome: "verification_unavailable", detail: snapshot.summary };
+  }
 }
 
 async function testGoogleMaps(): Promise<CheckResult> {
@@ -814,13 +963,17 @@ async function testWhatsApp(): Promise<CheckResult> {
 
 async function testN8n(): Promise<CheckResult> {
   const now = new Date().toISOString();
-  if (!isN8nConfigured()) {
+  // Nothing set, or only some of it: not configured. A configuration that is
+  // complete but invalid falls through to the validator below, which names the
+  // fields — "configured wrongly" is a different fix from "not configured".
+  const inspection = inspectN8nConfig();
+  if (inspection.state === "NOT_CONFIGURED" || inspection.state === "PARTIAL") {
     return { health: "CONFIG_REQUIRED", detail: "n8n is not configured on the server.", checkedAt: now };
   }
 
   let config: N8nConfig;
   try {
-    config = createN8nConfig();
+    config = createN8nConfigFromEnv();
   } catch (error) {
     // Present but unusable — most often a base URL with no scheme. The thrown
     // message names FIELDS only, never values, so it is safe to surface. This
@@ -1128,8 +1281,15 @@ export async function runCheck(
       return null;
   }
 
-  rememberCheck(userId, id, result);
-  return result;
+  // A verdict that did not say what it reached is a provider check: every test
+  // other than Google's reads the provider itself.
+  const classified: CheckResult = {
+    ...result,
+    basis: result.basis ?? "provider",
+    outcome: result.outcome ?? outcomeOfHealth(result.health),
+  };
+  rememberCheck(userId, id, classified, id === "n8n" ? n8nAuthority(deps.authority?.n8n) : null);
+  return classified;
 }
 
 /** The ids this registry knows. Used to reject unknown paths early. */

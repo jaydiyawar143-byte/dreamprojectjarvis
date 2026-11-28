@@ -13,7 +13,7 @@
 // ---------------------------------------------------------------------------
 
 import {
-  createN8nSandboxConfig,
+  createN8nSandboxConfigFromEnv,
   describeN8nSandboxStatus,
   type N8nSandboxConfig,
 } from "@jarvis/n8n";
@@ -29,7 +29,7 @@ export function loadN8nSandboxConfig(
   if (!status.configured) return { enabled: false, reason: status.reason };
 
   try {
-    return { enabled: true, config: createN8nSandboxConfig({}, env) };
+    return { enabled: true, config: createN8nSandboxConfigFromEnv(env) };
   } catch (error) {
     // The package's configuration error names FIELDS, never values, so this
     // reason is safe to log. It still stays a stable sentence rather than the

@@ -43,6 +43,7 @@
 
 import type {
   AuthContext,
+  N8nPermission,
   SharedConnectionScope,
   SharedConnectorKey,
   TenantMembershipContext,
@@ -139,6 +140,27 @@ export function sharedWriteScope(tenantId: string, connector: SharedConnectorKey
     requesterRoles: rolesHoldingSharedPermission("shared:write"),
     approverRoles: rolesHoldingSharedPermission("shared:approve"),
   };
+}
+
+// ---------------------------------------------------------------------------
+// n8n Phase B.2 — workflow permissions. Owners and admins hold both through the
+// table above. Anyone else holds only what an owner or admin granted them, for
+// this Organization's connection: membership alone gives nothing, a viewer can
+// never execute, and executing also needs reading.
+// ---------------------------------------------------------------------------
+
+/** What may be granted to a role that does not already hold it. */
+export const N8N_GRANTABLE_BY_ROLE: Readonly<Record<string, readonly N8nPermission[]>> = Object.freeze({
+  member: Object.freeze(["workflow_read", "workflow_execute"] as const),
+  viewer: Object.freeze(["workflow_read"] as const),
+});
+
+export function n8nWorkflowPermissions(role: string, grants: readonly string[]): { read: boolean; execute: boolean } {
+  if (sharedConnectionGrantsFor(role).includes("shared:write")) return { read: true, execute: true };
+  const grantable: readonly string[] = Object.prototype.hasOwnProperty.call(N8N_GRANTABLE_BY_ROLE, role) ? N8N_GRANTABLE_BY_ROLE[role]! : [];
+  const has = (permission: string) => grantable.includes(permission) && grants.includes(permission);
+  const read = has("workflow_read");
+  return { read, execute: read && has("workflow_execute") };
 }
 
 // ---------------------------------------------------------------------------

@@ -255,6 +255,29 @@ export const AMBIENT_TOOLS = [
 ] as const;
 
 /**
+ * Creating a to-do on the user's own list ("create three high-priority tasks").
+ *
+ * Granted to the GENERAL assistant only, for the reason `TASK_TOOLS` is: writing
+ * to a person's list is a conversation with the assistant, not something a
+ * specialist does mid-run. The router sends a task-management request there
+ * (`TASK_MANAGEMENT_SIGNALS`) even when it also mentions marketing words, so a
+ * specialist that has no such tool is never left to improvise with the nearest
+ * one it does have. LOW_IMPACT, own store, no approval — like `task.create`.
+ */
+export const TODO_WRITE_TOOLS = ["tasks.create", "tasks.update"] as const;
+
+/**
+ * Phase B — which n8n workflows can run for this person, and whether n8n can be
+ * used at all. Read-only and about the CALLER's own registered workflows, so it
+ * is granted to the general assistant as well as the automation agent: a
+ * question like "can you run my report workflow?" must get an honest answer
+ * ("n8n is not set up", "you have no workflows") even where the automation
+ * agent is not registered. It runs nothing — `n8n.trigger` stays with the
+ * automation agent alone, behind approval.
+ */
+export const N8N_DISCOVERY_TOOLS = ["n8n.workflows.list"] as const;
+
+/**
  * Core V1 — managing the work JARVIS has been asked to hold on to.
  *
  * Granted to the GENERAL assistant only, deliberately. "Remember this as a
@@ -374,6 +397,8 @@ const GENERAL_POLICY = policy({
     // Core V1 — only the general assistant may record work. "Remember this as
     // a task" is a conversation with the assistant, not a domain request.
     ...TASK_TOOLS,
+    ...TODO_WRITE_TOOLS,
+    ...N8N_DISCOVERY_TOOLS,
     ...GOOGLE_WORKSPACE_TOOLS,
     ...GOOGLE_WRITE_PLAN_TOOLS,
     // S7.2 L5 — read-only. Deleting a memory is never an agent's tool.
@@ -484,6 +509,17 @@ const AUTOMATION_POLICY = policy({
   domain: "automation",
   allowedTools: [
     "n8n.trigger",
+    ...N8N_DISCOVERY_TOOLS,
+    // n8n B.3 — who may use which workflow. The changes (add, review, revoke)
+    // each wait for the actor's own confirmation.
+    "n8n.access.available",
+    "n8n.access.add",
+    "n8n.access.request",
+    "n8n.access.mine",
+    "n8n.access.requests",
+    "n8n.access.review",
+    "n8n.access.assignments",
+    "n8n.access.revoke",
     // Phase 18.2 — the workflow library, through the one AutomationLibraryService.
     // Observations only: none of them activates, edits or runs a workflow.
     "automation.library.search",
@@ -650,6 +686,9 @@ export const AGENT_POLICIES: Readonly<Record<string, AgentPolicy>> = Object.free
   [AGENT_IDS.desktop]: DESKTOP_POLICY,
 });
 
+/** A3 — tools only a person's Confirm on an approval card may start. */
+const CARD_ONLY_TOOLS: ReadonlySet<string> = new Set(["n8n.trigger"]);
+
 /**
  * S8.4 — the tools a background task may plan and run: everything any agent
  * may call, except the MCP group. An MCP tool is granted for a conversation
@@ -663,12 +702,14 @@ export const AGENT_POLICIES: Readonly<Record<string, AgentPolicy>> = Object.free
  * reachable from their own surfaces, where the mode is present.
  */
 export function schedulableToolIds(): ReadonlySet<string> {
+  // A3 — a workflow runs only from its approval card's Confirm, so it is no
+  // task's work: not planned, not run from the Tasks page, not scheduled.
   const mcp = new Set(MCP_READ_TOOLS);
   const spokenNever = new Set(Object.keys(VOICE_REFUSED_TOOLS));
   return new Set(
     Object.values(AGENT_POLICIES)
       .flatMap((policy) => [...policy.allowedTools])
-      .filter((id) => !mcp.has(id) && !spokenNever.has(id))
+      .filter((id) => !mcp.has(id) && !spokenNever.has(id) && !CARD_ONLY_TOOLS.has(id))
   );
 }
 

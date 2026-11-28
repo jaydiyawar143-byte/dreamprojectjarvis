@@ -382,7 +382,7 @@ jobs:
       # callback route, the sweep and the task rules run in "Test @jarvis/api".
       - name: Test n8n lifecycle contracts (@jarvis/tools)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: pnpm --filter @jarvis/tools exec vitest run n8n-lifecycle-uee42b n8n-tools
+        run: pnpm --filter @jarvis/tools exec vitest run n8n-lifecycle-uee42b n8n-tools n8n-approval-binding-a3
 
       # UEE-4.2C — a tool that does not exist is a FAILED execution, never a prevented
       # one, while a real permission, policy or approval prevention stays what it was.

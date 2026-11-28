@@ -27,6 +27,7 @@
 // ---------------------------------------------------------------------------
 
 import {
+  CAPABILITY_AVAILABILITY_ORDER,
   describeCapability,
   groupForToolId,
   plannedCapabilities,
@@ -46,6 +47,7 @@ import {
   type PermissionView,
   type ITool,
 } from "@jarvis/core";
+import { policiesOfRegisteredAgents } from "./capability-registry.js";
 
 /** The subset of ToolRegistry this service needs. Narrow, so tests can fake it. */
 export interface ToolRegistryPort {
@@ -69,11 +71,13 @@ export interface CapabilityDeps {
   toolRegistry: ToolRegistryPort;
   integrations: IntegrationStateReader;
   /**
-   * Tool ids any agent is allowed to call. A registered tool no policy grants
-   * is unreachable, and reporting it as a capability would promise something
-   * no conversation can actually trigger.
+   * Tool ids an agent REGISTERED in this process is allowed to call. A
+   * registered tool no registered agent grants is unreachable, and reporting it
+   * as a capability would promise something no conversation can actually
+   * trigger. A function is read each time a report is built, because agents
+   * register after this service is constructed (`allowedToolIdsOfRegisteredAgents`).
    */
-  allowedToolIds: ReadonlySet<string>;
+  allowedToolIds: ReadonlySet<string> | (() => ReadonlySet<string>);
   /**
    * S8.7 — what a tool's runtime has observed since it was registered, read
    * only: fixed wording for a tool that is unavailable right now, or null. It
@@ -81,6 +85,20 @@ export interface CapabilityDeps {
    * one. Absent: presentation is exactly as before.
    */
   runtimeUnavailable?: (toolId: string) => { reason: string; requiredAction: string } | null;
+}
+
+/**
+ * The tool ids the agents registered in this process may call: the union of
+ * their policies' allowlists. An agent with a compiled-in policy and no
+ * registration holds nothing, and an agent registered with no policy grants
+ * nothing (`policiesOfRegisteredAgents`, the same reading the UEE-2 catalogue
+ * uses). Null — no agent registry yet — is no agents.
+ */
+export function allowedToolIdsOfRegisteredAgents(
+  agents: Parameters<typeof policiesOfRegisteredAgents>[0] | null
+): ReadonlySet<string> {
+  if (!agents) return new Set();
+  return new Set(policiesOfRegisteredAgents(agents).flatMap((policy) => [...policy.allowedTools]));
 }
 
 // ---------------------------------------------------------------------------
@@ -210,8 +228,46 @@ function googleServiceGap(
   return {
     reason: `Your Google account is connected, but ${access} access to ${label} was not granted.`,
     // Explicit about the mechanism: this system never widens a grant silently.
-    requiredAction: `Reconnect Google and approve ${access} access for ${label}.`,
+    // And explicit that this is a PERMISSION, not an action approval: approving
+    // a request later does not grant a scope Google never gave.
+    requiredAction: `Reconnect Google and approve ${access} access for ${label} on Google's consent screen. This is a permission to grant, not an action approval.`,
   };
+}
+
+/** A label that says "needs approval" is wrong for a capability blocked by a missing permission. */
+function withoutApprovalSuffix(label: string): string {
+  return label.replace(/\s*\(needs approval\)\s*$/i, "");
+}
+
+/**
+ * Which advertising sources a marketing report could draw figures from right
+ * now, said in one sentence. Generating the report is an internal JARVIS
+ * operation either way; what varies is whether it contains advertising data.
+ * Derived from the same integration state as everything else here: a source is
+ * named only if its provider is connected AND its read tool is registered (Meta)
+ * or its read scope was granted (Google Ads).
+ */
+function reportSourcesSentence(
+  byId: Map<string, IntegrationView>,
+  registeredIds: ReadonlySet<string>,
+  stateUnavailable: boolean
+): string {
+  if (stateUnavailable) {
+    return "Saves a report inside JARVIS; which advertising sources are connected could not be checked just now, so advertising figures are not guaranteed.";
+  }
+  const sources: string[] = [];
+  if (byId.get("meta")?.connection === "CONNECTED" && registeredIds.has("meta.insights")) sources.push("Meta Ads");
+  const google = byId.get("google");
+  if (google?.connection === "CONNECTED" && google.permissions.some((p) => p.granted && p.service === "ads" && p.access === "read")) {
+    sources.push("Google Ads");
+  }
+  if (sources.length === 0) {
+    return "Saves a report inside JARVIS; no advertising source is connected, so it would not include advertising figures.";
+  }
+  const missing = ["Meta Ads", "Google Ads"].filter((s) => !sources.includes(s));
+  return missing.length === 0
+    ? `Saves a report inside JARVIS with advertising figures from ${sources.join(" and ")}.`
+    : `Saves a report inside JARVIS with advertising figures from ${sources.join(" and ")} only; ${missing.join(" and ")} would not be included.`;
 }
 
 export class CapabilityService {
@@ -227,16 +283,24 @@ export class CapabilityService {
    * available would be the one unacceptable outcome.
    */
   async report(userId: string): Promise<CapabilityReport> {
-    const integrations = (await this.deps.integrations.listIntegrations(userId)) ?? [];
+    const read = await this.deps.integrations.listIntegrations(userId);
+    const stateUnavailable = read === null || read === undefined;
+    const integrations = read ?? [];
     const byId = new Map<string, IntegrationView>(integrations.map((i) => [i.id, i]));
 
     const capabilities: CapabilityView[] = [];
+    const allowedToolIds =
+      typeof this.deps.allowedToolIds === "function" ? this.deps.allowedToolIds() : this.deps.allowedToolIds;
 
     // --- registered tools ---------------------------------------------------
-    for (const tool of this.deps.toolRegistry.getAll()) {
+    const registeredTools = this.deps.toolRegistry.getAll();
+    const registeredToolIds: ReadonlySet<string> = new Set(
+      registeredTools.filter((t) => allowedToolIds.has(t.id)).map((t) => t.id)
+    );
+    for (const tool of registeredTools) {
       // A registered tool no agent may call cannot be triggered by any
       // conversation, so listing it would promise something unreachable.
-      if (!this.deps.allowedToolIds.has(tool.id)) continue;
+      if (!allowedToolIds.has(tool.id)) continue;
 
       // Integration management is how you FIX a disconnected provider. Listing
       // it as a capability is correct and useful, but it is never gated on the
@@ -258,7 +322,13 @@ export class CapabilityService {
         tool.risk === "EXTERNAL_SIDE_EFFECT" ||
         tool.risk === "HIGH_IMPACT" ||
         tool.risk === "FINANCIAL";
-      const access: "read" | "write" = writesExternally ? "write" : "read";
+      // A write that lands only in JARVIS's own store (a campaign workspace, a
+      // content item, a task) is still a write — it must not be reported as a
+      // read — but it reaches no provider and needs no approval. Kept apart from
+      // `writesExternally`, which alone drives approval and permission gating.
+      const internalWrite = !writesExternally && tool.requiredPermissions.includes("write");
+      const access: "read" | "write" = writesExternally ? "write" : internalWrite ? "write" : "read";
+      const gateAccess: "read" | "write" = writesExternally ? "write" : "read";
 
       let availability: CapabilityAvailability;
       let reason: string | null;
@@ -292,11 +362,11 @@ export class CapabilityService {
             reason = serviceGap.reason;
             requiredAction = serviceGap.requiredAction;
           } else {
-            const gap = permissionGap(integration, access);
+            const gap = permissionGap(integration, gateAccess);
             if (gap) {
               availability = "PERMISSION_MISSING";
               reason = gap;
-              requiredAction = `Grant the required ${access} permission for ${integration?.name ?? meta.integration}.`;
+              requiredAction = `Grant the required ${gateAccess} permission for ${integration?.name ?? meta.integration}.`;
             }
           }
         }
@@ -311,15 +381,29 @@ export class CapabilityService {
         requiredAction = unavailable.requiredAction;
       }
 
+      // A label that promises "needs approval" is wrong once the real blocker
+      // is a permission that was never granted: approval cannot fix that.
+      const label = availability === "PERMISSION_MISSING" ? withoutApprovalSuffix(meta.label) : meta.label;
+
+      // The marketing report is an internal operation whose CONTENT depends on
+      // which advertising sources are connected. Said from live state, never
+      // from the tool's static text.
+      const description =
+        tool.id === "marketing.report.generate"
+          ? reportSourcesSentence(byId, registeredToolIds, stateUnavailable)
+          : meta.description;
+
       capabilities.push({
         id: tool.id,
-        label: meta.label,
-        description: meta.description,
+        label,
+        description,
         group: meta.group,
         integration: isManagement ? null : meta.integration,
         registered: true,
         availability,
         access,
+        ...(internalWrite ? { internalWrite: true as const } : {}),
+        ...(meta.googleService && !isManagement ? { service: meta.googleService } : {}),
         reason,
         requiredAction,
       });
@@ -394,6 +478,7 @@ export class CapabilityService {
       capabilities,
       integrations: this.groupByIntegration(capabilities, integrations),
       general: capabilities.filter((c) => c.integration === null),
+      ...(stateUnavailable ? { stateUnavailable: true } : {}),
     };
   }
 
@@ -439,7 +524,10 @@ export class CapabilityService {
           registered: true,
           granted,
           access: permission.access,
-          requiresConfirmation: permission.access === "write",
+          // Approval applies only to a write that is actually granted. A write
+          // permission the provider never gave is a MISSING permission, and
+          // saying it "requires confirmation" suggests an approval could fix it.
+          requiresConfirmation: granted && permission.access === "write",
           reason: granted
             ? null
             : disconnected
@@ -504,16 +592,8 @@ export class CapabilityService {
 
 // ---------------------------------------------------------------------------
 
-const AVAILABILITY_ORDER: CapabilityAvailability[] = [
-  "EXECUTABLE",
-  "REQUIRES_CONFIRMATION",
-  "PERMISSION_MISSING",
-  "NEEDS_REAUTH",
-  "DISABLED",
-  "NOT_CONNECTED",
-  "NOT_CONFIGURED",
-  "PLANNED",
-];
+// One ordering, shared with the presentation layer (`@jarvis/core`).
+const AVAILABILITY_ORDER = CAPABILITY_AVAILABILITY_ORDER;
 
 /** Most usable first, then alphabetical, so the order is stable across calls. */
 function byUsefulness(a: CapabilityView, b: CapabilityView): number {

@@ -1826,7 +1826,15 @@ export type CredentialStatus =
   | "CONFIGURED"
   | "NOT_CONNECTED"
   | "CONFIGURATION_REQUIRED"
-  | "INVALID";
+  | "INVALID"
+  // Phase 2A: states the older vocabulary had to hide. The same classification
+  // the Integration Center uses; the server decides, this only names them.
+  | "PERMISSION_MISSING"
+  | "NEEDS_REAUTH"
+  | "VERIFICATION_UNAVAILABLE";
+
+/** What the last check reached: the provider, or only the stored connection. */
+export type VerificationBasis = "provider" | "stored_state";
 
 export interface CredentialField {
   name: string;
@@ -1851,12 +1859,18 @@ export interface CredentialProvider {
   effectiveSource: string;
   values?: Record<string, string>;
   connectUrl?: string;
+  /** The shared classification of this integration's state, and its plain words. */
+  statusKind?: string;
+  statusLabel?: string;
+  /** Null when nothing has been checked recently: "not recently verified". */
+  verifiedBy?: VerificationBasis | null;
 }
 
 export interface CredentialTestResult {
   status: CredentialStatus;
   detail: string;
   checkedAt: string;
+  verifiedBy?: VerificationBasis | null;
 }
 
 export async function listCredentials(): Promise<
@@ -2515,6 +2529,9 @@ export interface Integration {
   lastTestedAt: string | null;
   lastSuccessfulSyncAt: string | null;
   lastError: string | null;
+
+  /** What the most recent check reached. Absent: not recently verified. */
+  verification?: { basis: VerificationBasis; outcome: string; checkedAt: string } | null;
 
   effectiveSource: string;
   supportedCommands: IntegrationCommand[];

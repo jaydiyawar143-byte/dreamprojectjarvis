@@ -20,7 +20,7 @@ export {
 } from "@jarvis/config";
 
 export { isWhatsAppConfigured, createWhatsAppConfig } from "@jarvis/whatsapp";
-export { isN8nConfigured, createN8nConfig } from "@jarvis/n8n";
+export { isN8nConfigured, createN8nConfigFromEnv } from "@jarvis/n8n";
 export { isOmniRouteConfigured } from "@jarvis/omniroute";
 
 /**

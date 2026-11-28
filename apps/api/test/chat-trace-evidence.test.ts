@@ -205,6 +205,9 @@ function pendingActions(options: { confirmSucceeds?: boolean } = {}): PendingAct
     async getActivePendingAction(conversationId: string) {
       return pendingActionFor(conversationId);
     },
+    async getWaitingWorkflowRun() {
+      return null;
+    },
     async confirmPendingAction(conversationId: string) {
       return confirmSucceeds
         ? { success: true, pendingAction: pendingActionFor(conversationId), message: "Approved." }

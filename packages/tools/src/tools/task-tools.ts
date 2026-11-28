@@ -111,6 +111,8 @@ export class TaskCreateTool extends TaskWriteTool {
       "Save a piece of work the user asked you to track or manage, so it survives this conversation. " +
         "Use it ONLY when they explicitly ask you to remember, track, manage or create a task — " +
         "not for ordinary questions, and not to take notes on your own initiative. " +
+        "This records work for JARVIS to hold on to; it has no priority or due date. " +
+        "For a to-do on the USER'S OWN list — anything with a priority such as HIGH, or a due date, or 'add to my tasks' — use tasks.create instead. " +
         "The task is recorded as pending; creating it does not start it and nothing runs it yet.",
       [
         { name: "title", type: "string", description: "Short name for the work, in the user's own words.", required: true },
@@ -234,7 +236,8 @@ export class TaskUpdateStatusTool extends TaskWriteTool {
     super(
       "task.updateStatus",
       "Update Task Status",
-      "Move a task through its lifecycle: pending to running, then running to completed or failed. " +
+      "Move a piece of JARVIS WORK through its lifecycle: pending to running, then running to completed or failed. " +
+        "This is NOT the user's to-do list: to complete, reopen or edit a to-do on their task list, use tasks.update. " +
         "Use it when the user says work has started, finished or failed. " +
         "A completed or failed task is final and cannot be moved again.",
       [

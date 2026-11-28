@@ -13,6 +13,8 @@
 // directions (see packages/n8n/src/config.ts).
 // ---------------------------------------------------------------------------
 
+import type { N8nWorkflowMetadataPatch } from "../n8n-workflow-discovery.js";
+
 /**
  * Lifecycle of one workflow run.
  *
@@ -52,6 +54,38 @@ export interface N8nWorkflowRecord {
   webhookPath: string;
   isActive: boolean;
   createdAt: Date;
+  /** Phase B.1 — written by an owner or admin; null when nobody has. */
+  description?: string | null;
+  /** Phase B.1 — the stored declared contract, UNPARSED: validate before use. Null means unknown. */
+  inputContract?: unknown;
+  /** Phase B.2 — the connection an approved proposal bound the row to. Null means bound to nothing. */
+  tenantId?: string | null;
+  instanceKey?: string | null;
+  /** "<instance key>:<n8n id>" and the n8n versionId that was approved. */
+  libraryEntryRef?: string | null;
+  libraryVersionId?: string | null;
+  /** The approved version the metadata was written against. */
+  metadataVersionId?: string | null;
+  /** Another version seen in n8n when a run was checked; null when none was. */
+  observedVersionId?: string | null;
+}
+
+/** Phase B.2 — records what a run's version check saw. Never changes what is approved. */
+export interface N8nVersionObserver {
+  recordObservedVersion(userId: string, workflowId: string, versionId: string | null): Promise<void>;
+}
+
+/** Phase B.1 — the narrow surface that reads and writes a workflow's metadata, always by owner. */
+export interface N8nWorkflowMetadataStore {
+  findWorkflowForUser(userId: string, workflowId: string): Promise<N8nWorkflowRecord | null>;
+  /** False when no row of this user's has that id. */
+  updateWorkflowMetadata(
+    userId: string,
+    workflowId: string,
+    patch: N8nWorkflowMetadataPatch,
+    /** Phase B.2 — the approved version this write confirms the metadata against, when it does. */
+    stamp?: { metadataVersionId: string | null }
+  ): Promise<boolean>;
 }
 
 export interface N8nExecutionRecord {
@@ -85,6 +119,9 @@ export interface N8nExecutionRecord {
   /** UEE-4.2C — 0 for a legacy / older-release run, `N8N_LIFECYCLE_VERSION` for one written by lifecycle-aware code. */
   lifecycleVersion: number;
 }
+
+/** A3 — one run as an idempotency check needs it: its keys and how far it got. */
+export type N8nRunKey = Pick<N8nExecutionRecord, "id" | "idempotencyKey" | "payloadHash" | "status" | "transmittedAt" | "lifecycleVersion">;
 
 export interface N8nTriggerResult {
   /** n8n execution id when the instance returns one; null for fire-and-forget. */
@@ -169,6 +206,12 @@ export interface IN8nRepository {
   findWorkflowForUser(userId: string, workflowId: string): Promise<N8nWorkflowRecord | null>;
 
   listWorkflowsForUser(userId: string): Promise<N8nWorkflowRecord[]>;
+
+  /**
+   * A3 — every run of one of the user's workflows. All of them: a run left out
+   * could be sent a second time.
+   */
+  listRunKeys(userId: string, workflowId: string): Promise<N8nRunKey[]>;
 
   /**
    * Claims an execution slot. A repeated idempotencyKey returns the EXISTING

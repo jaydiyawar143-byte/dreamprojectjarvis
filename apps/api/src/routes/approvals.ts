@@ -183,7 +183,7 @@ export function createApprovalsRouter(container: Container): Router {
           success: true,
           data: items.map((item) => ({
             ...publicApproval(item.approval, "approver"),
-            ...buildApprovalSummary(item.approval.toolId, item.approval.params),
+            ...buildApprovalSummary(item.approval.toolId, item.approval.params, item.approval.binding),
             risk: riskOf(item.approval.toolId),
             requestedBy: item.requesterName,
           })),
@@ -211,7 +211,7 @@ export function createApprovalsRouter(container: Container): Router {
         success: true,
         data: items.map((a) => ({
           ...publicApproval(a, "requester"),
-          ...buildApprovalSummary(a.toolId, a.params),
+          ...buildApprovalSummary(a.toolId, a.params, a.binding),
           risk: riskOf(a.toolId),
         })),
         pagination: {
@@ -281,7 +281,7 @@ export function createApprovalsRouter(container: Container): Router {
         proposedByAi: false, // values may originate from AI; representation is server-generated
         executionId,
         executionStatus,
-        ...buildApprovalSummary(approval.toolId, approval.params),
+        ...buildApprovalSummary(approval.toolId, approval.params, approval.binding),
         risk: riskOf(approval.toolId),
         needsIndependentApproval: shown.needsIndependentApproval,
         canApprove: shown.canApprove,
@@ -352,6 +352,20 @@ export function createApprovalsRouter(container: Container): Router {
       });
       return fail(res, 403, "APPROVAL_SELF_APPROVAL_FORBIDDEN",
         "A change to your organization's connection must be approved by another owner or admin of your organization.");
+    }
+
+    // A3 — approving a workflow run here would authorize nothing (only its card's
+    // Confirm runs it) and would take it away from that card, so it is refused
+    // and left waiting. Rejecting it here stays possible. An approval another
+    // person must give first is that step, not an execution, and stays.
+    if (approval.toolId === "n8n.trigger" && !needsIndependentApproval(approval)) {
+      await auditAttempt("rejected", {
+        toolId: approval.toolId,
+        paramsHash: approval.paramsHash,
+        reason: "APPROVAL_CARD_ONLY",
+      });
+      return fail(res, 409, "APPROVAL_CARD_ONLY",
+        "A workflow runs only from the Confirm button on its approval card in the chat that asked for it. Approving it here would not run it.");
     }
 
     // Integrity: stored hash must match a recomputation over durable params.

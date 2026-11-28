@@ -1,10 +1,11 @@
 import { describe, it, expect, vi } from "vitest";
 import type { Router } from "express";
 import { createN8nConfig, signCallback, type N8nConfig } from "@jarvis/n8n";
-import { N8nTriggerWorkflowTool, MockN8nProvider, InMemoryN8nRepository, mockKeyDeriver } from "@jarvis/tools";
+import { MockN8nProvider, InMemoryN8nRepository, mockKeyDeriver } from "@jarvis/tools";
 import { ToolApprovalService, PermissionService } from "@jarvis/security";
 import type { ITool } from "@jarvis/core";
 import { createN8nRouter } from "../src/routes/n8n.js";
+import { preApprovedN8nTool } from "./helpers/preapproved-n8n.js";
 
 // ---------------------------------------------------------------------------
 // Sprint 5.4 — n8n API tests
@@ -35,8 +36,8 @@ class MemoryN8nRepo extends InMemoryN8nRepository {
   constructor() {
     super();
     this.workflows = [
-      { id: "wf-1", userId: "user-1", name: "Daily report", webhookPath: "daily", isActive: true, createdAt: NOW },
-      { id: "wf-2", userId: "user-2", name: "Theirs", webhookPath: "theirs", isActive: true, createdAt: NOW },
+      { id: "wf-1", userId: "user-1", name: "Daily report", webhookPath: "daily", isActive: true, createdAt: NOW, tenantId: "org", instanceKey: "inst1" },
+      { id: "wf-2", userId: "user-2", name: "Theirs", webhookPath: "theirs", isActive: true, createdAt: NOW, tenantId: "org", instanceKey: "inst1" },
     ];
     this.executions = [
     {
@@ -191,6 +192,7 @@ function makeHarness() {
   };
   const router = createN8nRouter({ tokenService } as never, {
     repo,
+    access: { standing: async () => ({ read: true, scope: { tenantId: "org", instanceKey: "inst1" } }) },
     config,
     auditLogger: auditLogger as never,
     now: () => NOW,
@@ -505,7 +507,7 @@ describe("Sprint 5.4 — approval boundary", () => {
   }
 
   const triggerTool = (): ITool =>
-    new N8nTriggerWorkflowTool(
+    preApprovedN8nTool(
       new MockN8nProvider(),
       new MemoryN8nRepo(),
       mockKeyDeriver

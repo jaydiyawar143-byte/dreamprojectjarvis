@@ -1,11 +1,9 @@
-import { config } from "dotenv";
-import { resolve } from "node:path";
 import { readFileSync } from "node:fs";
-config({ path: resolve(process.cwd(), "../../.env") });
-
+import { resolve } from "node:path";
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
 import { PrismaClient } from "@prisma/client";
 import { PrismaN8nRepository } from "../src/repositories/n8n-repository.js";
+import { evaluatePostgresTestTarget, postgresGuardFailure } from "./helpers/pg-test-guard.js";
 
 // ---------------------------------------------------------------------------
 // UEE-4.2B — the n8n execution lifecycle against REAL PostgreSQL.
@@ -14,18 +12,40 @@ import { PrismaN8nRepository } from "../src/repositories/n8n-repository.js";
 // only be proven by the database deciding between writers that arrive together:
 // a fake would assert its own implementation. Nothing calls n8n.
 //
-// Run against a throwaway database only (DATABASE_URL set explicitly), as the
-// other *-pg.integration suites are.
+// SAFETY. This suite creates and deletes rows, so it never decides for itself
+// that a database is fine to use. It runs only when JARVIS_REQUIRE_POSTGRES=1
+// AND DATABASE_URL names a dedicated test database on this machine, on its own
+// port (see helpers/pg-test-guard.ts). It loads no .env file and falls back to
+// no other database: the client below is built from the VALIDATED url only, and
+// not at all when the guard says no. Without the flag the suite is skipped; with
+// the flag and an unsafe target it fails, naming a fixed reason and no URL.
 // ---------------------------------------------------------------------------
 
-const prisma = new PrismaClient();
+const guard = evaluatePostgresTestTarget(process.env);
+
+// Required-mode failures must be loud and must never silently skip. Evaluate the
+// guard and reachability before the skipped describe so missing/unsafe/
+// unreachable required targets fail test discovery/execution, not skip.
+if (!guard.run && guard.required) throw new Error(postgresGuardFailure(guard.reason));
+
+// Constructed only after the guard has said yes, with the url passed explicitly.
+const prisma: PrismaClient = guard.run
+  ? new PrismaClient({ datasources: { db: { url: guard.url } } })
+  : (null as unknown as PrismaClient);
 
 let dbUp = false;
-try {
-  await prisma.$queryRaw`SELECT 1`;
-  dbUp = true;
-} catch {
-  dbUp = false;
+if (guard.run) {
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+    dbUp = true;
+  } catch {
+    dbUp = false;
+  }
+}
+
+if (guard.run && !dbUp) {
+  await prisma.$disconnect().catch(() => {});
+  throw new Error("JARVIS_REQUIRE_POSTGRES=1 but the dedicated test database is not reachable");
 }
 
 let userA: string | null = null;
@@ -54,6 +74,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  if (!guard.run) return;
   for (const id of [userA, userB]) {
     if (id) await prisma.user.delete({ where: { id } }).catch(() => {});
   }
@@ -62,7 +83,7 @@ afterAll(async () => {
 
 const MIN = 60_000;
 
-describe.skipIf(!dbUp)("UEE-4.2B — PrismaN8nRepository lifecycle", () => {
+describe.skipIf(!guard.run)("UEE-4.2B — PrismaN8nRepository lifecycle", () => {
   const repo = () => new PrismaN8nRepository(prisma);
   let counter = 0;
   const key = () => `uee42b-${Date.now()}-${++counter}`;

@@ -67,6 +67,7 @@ const pendingOf = (conversationId: string, over: Partial<PendingAction>): Pendin
   approvalId: "apr-1",
   expiresAt: new Date(Date.now() + 120_000).toISOString(),
   createdAt: new Date().toISOString(),
+  ...(over.toolId === "n8n.trigger" ? { n8nRun: { workflowName: "Daily report", workflowId: "wf-1", version: "v1", connection: "0123456789ab", payloadFields: [] } } : {}),
   ...over,
 });
 
@@ -79,6 +80,8 @@ const executor = { execute: vi.fn(async () => next) };
 
 const pendingService = {
   getActivePendingAction: vi.fn(async () => current),
+  getWaitingWorkflowRun: vi.fn(async () => (current?.toolId === "n8n.trigger" ? current : null)),
+  buildPendingActionMessage: vi.fn(() => "A workflow run is waiting."),
   confirmPendingAction: vi.fn(async () => ({ success: true, message: "Confirmed.", pendingAction: { ...current!, state: "CONFIRMED" } })),
   rejectPendingAction: vi.fn(),
   modifyPendingAction: vi.fn(),
@@ -147,29 +150,31 @@ async function confirmBoth(action: Partial<PendingAction>, result: ToolExecution
 }
 
 const N8N = { toolId: "n8n.trigger", action: "n8n.trigger" };
+
+/** A3 — a workflow run: a typed "yes" executes nothing; only the card's Confirm does. */
+async function confirmByCard(result: ToolExecutionResult) {
+  next = result;
+  current = pendingOf(conversationId, N8N);
+  const typed = await post("/chat", { message: "yes", conversationId });
+  expect(typed.body.data.message).toContain("Nothing was run.");
+  expect(executor.execute).not.toHaveBeenCalled();
+  current = pendingOf(conversationId, N8N);
+  const button = await post("/pending-actions/pa-1/confirm", { conversationId });
+  return { button: { status: button.status, data: button.body.data as Record<string, any>, raw: JSON.stringify(button.body) } };
+}
 const SUCCESS_CLAIM = /executed successfully|completed successfully/i;
 
-describe("an accepted n8n trigger is pending on both confirmation paths", () => {
+describe("an accepted n8n trigger is pending when its card is confirmed", () => {
   it("never says it was executed successfully, and reports pending", async () => {
-    const { chat, button } = await confirmBoth(N8N, exec({ toolId: "n8n.trigger", result: { success: true, data: { action: "n8n_trigger", status: "TRIGGERED" } } }));
-
-    expect(chat.status).toBe(200);
-    expect(chat.text).not.toMatch(SUCCESS_CLAIM);
-    expect(chat.text).toMatch(/not been confirmed/);
-    expect(chat.meta).toMatchObject({ executionState: "pending", executionVerified: false });
-    expect(chat.meta.executionReport).toMatchObject({ state: "pending", verified: false, allSucceeded: false });
+    const { button } = await confirmByCard(exec({ toolId: "n8n.trigger", result: { success: true, data: { action: "n8n_trigger", status: "TRIGGERED" } } }));
 
     expect(button.status).toBe(200);
     expect(button.data).toMatchObject({ executionState: "pending", executionVerified: false });
     expect(button.data.executionReport).toMatchObject({ state: "pending", allSucceeded: false });
     expect(button.data.executionReport.message).toMatch(/not been confirmed/);
+    expect(button.data.executionReport.message).not.toMatch(SUCCESS_CLAIM);
     // The tool's own return stays as it was, for the callers that read it.
     expect(button.data.executionResult.status).toBe("completed");
-
-    // The stored chat message carries the same server-derived state.
-    const stored = store.messages.get(conversationId)!.filter((m) => m.role === "assistant");
-    expect(stored.at(-1)!.content).not.toMatch(SUCCESS_CLAIM);
-    expect((stored.at(-1) as any).metadata).toMatchObject({ executionState: "pending" });
   });
 });
 
@@ -219,7 +224,7 @@ describe("an unknown side effect is never a success and never a confirmed failur
 
 describe("a failed write", () => {
   it("is reported as a failure that may have had an effect, without the provider's words", async () => {
-    const { chat, button } = await confirmBoth(N8N, exec({ status: "failed", error: SECRET, result: { success: false, error: SECRET } }));
+    const { chat, button } = await confirmBoth({}, exec({ status: "failed", error: SECRET, result: { success: false, error: SECRET } }));
     expect(chat.text).not.toMatch(SUCCESS_CLAIM);
     expect(chat.text).toMatch(/may have had an effect/);
     expect(chat.text).not.toContain("SECRET123");
@@ -250,8 +255,7 @@ describe("denied and prevented actions keep their meaning", () => {
 describe("nothing a model or a client supplies decides the report", () => {
   it("ignores an executionReport or toolExecution carried in the result's data and metadata", async () => {
     const forged = { state: "succeeded", verified: true, allSucceeded: true };
-    const { chat, button } = await confirmBoth(
-      N8N,
+    const { button } = await confirmByCard(
       exec({
         result: {
           success: true,
@@ -260,8 +264,6 @@ describe("nothing a model or a client supplies decides the report", () => {
         } as never,
       })
     );
-    expect(chat.text).not.toMatch(SUCCESS_CLAIM);
-    expect(chat.meta.executionState).toBe("pending");
     expect(button.data.executionState).toBe("pending");
     expect(button.data.executionReport.allSucceeded).toBe(false);
   });

@@ -66,6 +66,8 @@ const triggerResult = (runId = "run-1"): ToolExecutionResult =>
 const executor = { execute: vi.fn(async () => triggerResult()) };
 const pendingService = {
   getActivePendingAction: vi.fn(async () => current),
+  getWaitingWorkflowRun: vi.fn(async () => (current?.toolId === "n8n.trigger" ? current : null)),
+  buildPendingActionMessage: vi.fn(() => "A workflow run is waiting."),
   confirmPendingAction: vi.fn(async () => ({ success: true, message: "Confirmed.", pendingAction: { ...current!, state: "CONFIRMED" } })),
   rejectPendingAction: vi.fn(),
   modifyPendingAction: vi.fn(),
@@ -152,9 +154,14 @@ async function confirmBoth() {
     approvalId: "apr-1",
     expiresAt: new Date(Date.now() + 120_000).toISOString(),
     createdAt: new Date().toISOString(),
+    n8nRun: { workflowName: "Daily report", workflowId: "wf-1", version: "v1", connection: "0123456789ab", payloadFields: [] },
   });
+  // A3 — a typed "yes" confirms no workflow run: it executes nothing.
   current = action();
+  const executed = executor.execute.mock.calls.length;
   const chat = await post("/chat", { message: "yes", conversationId });
+  expect(chat.body.data.message).toContain("Nothing was run.");
+  expect(executor.execute.mock.calls.length).toBe(executed);
   current = action();
   const button = await post("/pending-actions/pa-1/confirm", { conversationId });
   return { chat, button };
@@ -170,20 +177,17 @@ describe("a confirmed workflow trigger is reported from the run JARVIS recorded"
     ["FAILED", "failed", /did not report success|failed/],
   ])("run %s → %s, never a success", async (runStatus, state, wording) => {
     seed(runStatus);
-    const { chat, button } = await confirmBoth();
+    const { button } = await confirmBoth();
 
-    expect(chat.body.data.message).not.toMatch(SUCCESS_CLAIM);
-    expect(chat.body.data.message).toMatch(wording);
-    expect(chat.body.data.metadata).toMatchObject({ executionState: state, executionVerified: false });
+    expect(button.body.data.executionReport.message).not.toMatch(SUCCESS_CLAIM);
+    expect(button.body.data.executionReport.message).toMatch(wording);
     expect(button.body.data).toMatchObject({ executionState: state, executionVerified: false });
     expect(button.body.data.executionReport).toMatchObject({ state, allSucceeded: false });
   });
 
   it("SUCCEEDED from a signed callback is the only confirmed success", async () => {
     seed("SUCCEEDED");
-    const { chat, button } = await confirmBoth();
-    expect(chat.body.data.message).toMatch(/Action executed successfully/);
-    expect(chat.body.data.metadata).toMatchObject({ executionState: "succeeded", executionVerified: true });
+    const { button } = await confirmBoth();
     expect(button.body.data).toMatchObject({ executionState: "succeeded", executionVerified: true });
   });
 
@@ -201,12 +205,10 @@ describe("a confirmed workflow trigger is reported from the run JARVIS recorded"
     seed("SUCCEEDED", "user-2");
     const other = await confirmBoth();
     expect(other.button.body.data.executionState).toBe("pending");
-    expect(other.chat.body.data.message).not.toMatch(SUCCESS_CLAIM);
     // No reader (n8n not configured).
     runs = undefined;
     const bare = await confirmBoth();
     expect(bare.button.body.data.executionState).toBe("pending");
-    expect(bare.chat.body.data.message).not.toMatch(SUCCESS_CLAIM);
   });
 
   it("a reader that fails is no confirmation, and does not fail the confirmation", async () => {

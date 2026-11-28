@@ -1,12 +1,11 @@
-import { config } from "dotenv";
 import { resolve } from "node:path";
 import { readFileSync } from "node:fs";
-config({ path: resolve(process.cwd(), "../../.env") });
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from "vitest";
 import { PrismaClient } from "@prisma/client";
 import { N8N_LIFECYCLE_VERSION } from "@jarvis/core";
 import { PrismaN8nRepository } from "../src/repositories/n8n-repository.js";
+import { evaluatePostgresTestTarget, postgresGuardFailure } from "./helpers/pg-test-guard.js";
 
 // ---------------------------------------------------------------------------
 // UEE-4.2C — lifecycle_version, against REAL PostgreSQL.
@@ -18,24 +17,30 @@ import { PrismaN8nRepository } from "../src/repositories/n8n-repository.js";
 // is never retried and never called NOT_SENT, that new runs are written as
 // version 1 explicitly, and that the version is part of the atomic UPDATE.
 //
-// SAFETY. Runs only against an explicitly supplied, separate test database —
-// never the development (5432) or deployment (5433) one.
+// SAFETY. This suite inserts and deletes rows, so it never decides for itself
+// that a database is fine to use. It runs only when JARVIS_REQUIRE_POSTGRES=1
+// AND DATABASE_URL names a dedicated test database on this machine, on its own
+// port (never the development 5432 or deployment 5433 one) — see
+// helpers/pg-test-guard.ts. It loads no .env file and falls back to no other
+// database: the client below is built from the VALIDATED url only, and not at
+// all when the guard says no. Without the flag the suite is skipped; with the
+// flag and an unsafe target it fails, naming a fixed reason and no URL.
 // ---------------------------------------------------------------------------
 
-function isSeparateDatabase(url: string | undefined): boolean {
-  try {
-    const { port } = new URL(url ?? "");
-    return port !== "" && port !== "5432" && port !== "5433";
-  } catch {
-    return false;
-  }
-}
-const SAFE_TARGET = isSeparateDatabase(process.env.DATABASE_URL);
-const REQUIRED = process.env.JARVIS_REQUIRE_POSTGRES === "1";
+const guard = evaluatePostgresTestTarget(process.env);
 
-const prisma = new PrismaClient();
+// Required-mode failures must be loud and must never silently skip. Evaluate the
+// guard and reachability before the skipped describe so missing/unsafe/
+// unreachable required targets fail, not skip.
+if (!guard.run && guard.required) throw new Error(postgresGuardFailure(guard.reason));
+
+// Constructed only after the guard has said yes, with the url passed explicitly.
+const prisma: PrismaClient = guard.run
+  ? new PrismaClient({ datasources: { db: { url: guard.url } } })
+  : (null as unknown as PrismaClient);
+
 let dbUp = false;
-if (SAFE_TARGET) {
+if (guard.run) {
   try {
     await prisma.$queryRaw`SELECT 1`;
     dbUp = true;
@@ -43,13 +48,18 @@ if (SAFE_TARGET) {
     dbUp = false;
   }
 }
-const run = SAFE_TARGET && dbUp;
+
+if (guard.run && !dbUp) {
+  await prisma.$disconnect().catch(() => {});
+  throw new Error("JARVIS_REQUIRE_POSTGRES=1 but the dedicated test database is not reachable");
+}
+
+const run = guard.run && dbUp;
 
 let userA = "";
 let workflowA = "";
 
 beforeAll(async () => {
-  if (REQUIRED && !run) throw new Error("JARVIS_REQUIRE_POSTGRES=1 but no separate test database is reachable");
   if (!run) return;
   userA = (
     await prisma.user.create({
@@ -60,6 +70,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  if (!guard.run) return;
   if (userA) await prisma.user.delete({ where: { id: userA } }).catch(() => {});
   await prisma.$disconnect();
 });

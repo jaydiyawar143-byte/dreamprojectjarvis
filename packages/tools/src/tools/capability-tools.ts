@@ -24,8 +24,11 @@
 import { BaseTool } from "../base-tool.js";
 import type { ToolContext, ToolResult } from "@jarvis/core";
 import {
+  CAPABILITY_ANSWER_STATUSES,
+  answerCapabilityQuestion,
   buildCapabilityBriefing,
   resolveIntegrationAlias,
+  type CapabilityAnswerStatus,
   type CapabilityReport,
   type IntegrationCapabilityView,
   type PermissionReport,
@@ -109,17 +112,60 @@ export class GetAvailableCapabilitiesTool extends BaseTool {
         "NEVER answer a capability question from memory or from your own prompt: only this tool knows what is registered and connected on this deployment.",
         "Relay it as flowing prose grouped by area. Do NOT enumerate every item, do NOT print counts, and do NOT invent anything the briefing does not contain.",
         "Do NOT describe anything in 'notAvailableYet' or 'plannedNotBuilt' as something you can do.",
+        "FOR A SPECIFIC QUESTION pass 'topic' and/or 'status' and the result is a focused answer instead of the briefing: 'can you create a Meta Ads campaign' -> topic 'create Meta Ads campaign'; 'which tools need my approval' -> status 'needs_approval'; 'what do I need to connect for Google Sheets' -> topic 'Google Sheets'; 'what is not available' -> status 'unavailable'.",
+        "A focused answer lists matches with a status of ready, needs_approval, unavailable or planned, why something is not ready (not connected versus permission missing), the next step, and the real connection state of its integration. Say only what 'matches' says; if it is empty, say you found nothing for that and do not guess.",
+        "Counts are the person's own and may be stated when they ask how many: 'usable' is ready plus needsApproval, and needsApproval is already inside it — never add them together.",
       ].join(" "),
       "system",
-      [],
+      [
+        {
+          name: "topic",
+          type: "string",
+          description: "What the person asked about, in their own words — e.g. 'create a Meta Ads campaign', 'Google Sheets', 'send email'. Only filters THEIR OWN report; it is not an identity or a scope.",
+          required: false,
+        },
+        {
+          name: "status",
+          type: "string",
+          description: "Only items in this state: ready, needs_approval, unavailable or planned.",
+          required: false,
+        },
+      ],
       false,
       ["read"],
       "READ_ONLY"
     );
   }
 
-  async execute(_params: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
-    const report = await this.port.report(context.userId);
+  async execute(params: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
+    // Only the session's own user id is read: `topic` and `status` narrow what
+    // is SHOWN from this person's report and decide nothing about whose it is.
+    const topic = typeof params.topic === "string" ? params.topic : null;
+    const rawStatus = typeof params.status === "string" ? params.status.trim().toLowerCase() : null;
+    if (rawStatus !== null && rawStatus !== "" && !(CAPABILITY_ANSWER_STATUSES as readonly string[]).includes(rawStatus)) {
+      return this.failure(`status must be one of: ${CAPABILITY_ANSWER_STATUSES.join(", ")}.`);
+    }
+    const status = rawStatus ? (rawStatus as CapabilityAnswerStatus) : null;
+
+    let report: CapabilityReport;
+    try {
+      report = await this.port.report(context.userId);
+    } catch {
+      // The words of a failure are not for the person, and a guess is worse.
+      return this.failure("Capability information could not be read right now, so I cannot say what is available. Please try again.");
+    }
+
+    if ((topic && topic.trim().length > 0) || status) {
+      const answer = answerCapabilityQuestion(report, { topic, status });
+      return this.success(answer, {
+        message:
+          answer.matches.length === 0
+            ? "Nothing in your capabilities matched that."
+            : `${answer.matchCount} match(es) in your own capabilities.`,
+        rule: "Say only what 'matches' and 'notConnected' say. Never call a 'not_connected' or 'permission_missing' item ready, and say which of the two it is. A 'planned' item cannot be done even once connected. Never print ids, tool names, JSON or enum values. If 'caveat' is set, say so. If 'matches' is empty, say nothing matched and do not guess.",
+      });
+    }
+
     const data = summariseReport(report);
 
     // Phase — structured capability log. Counts and group ids only: no tool
@@ -291,7 +337,7 @@ export class GetPermissionsOverviewTool extends BaseTool {
         "Reports every permission across all integrations, keeping REGISTERED (this build can request it) separate from GRANTED (the provider has actually given it).",
         "USE THIS for 'mere permissions batao', 'what permissions do you have', 'kaunse permissions active hain'.",
         "A permission on a disconnected integration is NEVER granted — report it as missing with its reason, and say that connecting comes first.",
-        "Write permissions are approval-gated: exercising one always stops for explicit confirmation.",
+        "A GRANTED write permission is approval-gated: using it stops for explicit confirmation. A write permission that is NOT granted is a missing permission, which is a different thing: it needs the account reconnected with that access, and approving an action cannot supply it. Never say a missing permission 'requires approval'.",
       ].join(" "),
       "system",
       [],

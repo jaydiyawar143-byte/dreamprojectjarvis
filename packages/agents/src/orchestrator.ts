@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type {
   IOrchestrator,
   OrchestratorConfig,
@@ -6,6 +7,7 @@ import type {
   SessionContext,
   IAgent,
   AgentInput,
+  AgentOutput,
   ToolExecutionRequest,
   IToolExecutor,
   AuditLogger,
@@ -28,7 +30,7 @@ import type {
   ToolAccessGate,
 } from "@jarvis/core";
 import { JarvisError, decideSurface, classifyToolFailures, toClientErrorDetails, rankMemories, scoreMemoryRelevance, MEMORY_SIMILARITY_FLOOR } from "@jarvis/core";
-import { DESKTOP_CHAT_REFUSALS, DESKTOP_CHAT_TOOL_IDS, VOICE_TOOL_REFUSED_CODE, voiceToolRefusal } from "@jarvis/core";
+import { DESKTOP_CHAT_REFUSALS, DESKTOP_CHAT_TOOL_IDS, VOICE_TOOL_REFUSED_CODE, voiceToolRefusal, N8N_TRIGGER_TOOL_ID, N8nApprovalAlreadyWaitingError } from "@jarvis/core";
 import type { DesktopChatPort, DesktopChatProposal } from "@jarvis/core";
 import type { SurfaceDecision, UnifiedExecutionOutcome } from "@jarvis/core";
 import type { AgentPolicy, AgentResolution, ISkillContextProvider } from "@jarvis/core";
@@ -102,6 +104,74 @@ const DEFAULT_CONTEXT_BUDGET_CHARS = 2000;
  */
 const MEMORY_AVAILABILITY_TTL_MS = 60_000;
 const MEMORY_UNAVAILABILITY_TTL_MS = 10_000;
+
+// ---------------------------------------------------------------------------
+// Bounded rejection recovery.
+//
+// THE DEFECT. A refusal (the write-intent gate, a permission, a switched-off
+// tool) is handed back to the model as an ordinary tool result, and a non-empty
+// action list always schedules another model turn. A model that ignores the
+// refusal and proposes the same call again therefore looped until the fixed
+// depth of 5 and the turn ended as an HTTP 500, having executed nothing.
+//
+// THE RULE. Within ONE request, after a round in which every call was refused:
+//   - the model gets at most one more turn;
+//   - if that turn proposes only calls already refused with the same effective
+//     arguments, nothing is dispatched and the turn ends with a fixed server
+//     sentence — the model is not trusted to obey the refusal;
+//   - a call that differs materially is a new call and goes through every
+//     existing check again; a second all-refused round ends the turn too.
+// Nothing here widens a gate: it only stops asking for the same refused thing.
+// The memory of what was refused lives in the request and is never kept.
+// ---------------------------------------------------------------------------
+
+/** Outcomes that mean "this was not done, and asking again will not change that". */
+const REFUSAL_STATUSES: ReadonlySet<ToolExecutionStatus> = new Set<ToolExecutionStatus>([
+  "not_requested",
+  "clarification_required",
+  "permission_denied",
+  "unavailable",
+]);
+
+function isRefusalStatus(status: ToolExecutionStatus): boolean {
+  return REFUSAL_STATUSES.has(status);
+}
+
+/** What the person is told when the turn is ended because refusals kept repeating. Fixed, never model text. */
+export const REFUSAL_RECOVERY_MESSAGE =
+  "I could not carry that out, and nothing was changed. The action I tried was not clearly asked for in your message, is not permitted, or is not available here. " +
+  "If you want it done, tell me directly what to do — for example, \"create the campaign workspace named …\" — or ask me a question and I will answer it.";
+
+/** Stable JSON: keys sorted, `undefined` dropped, depth bounded. Never logged. */
+function canonicalJson(value: unknown, depth = 0): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
+  if (depth >= 8) return '"[deep]"';
+  if (Array.isArray(value)) return `[${value.map((v) => canonicalJson(v, depth + 1)).join(",")}]`;
+  const record = value as Record<string, unknown>;
+  const body = Object.keys(record)
+    .filter((k) => record[k] !== undefined)
+    .sort()
+    .map((k) => `${JSON.stringify(k)}:${canonicalJson(record[k], depth + 1)}`);
+  return `{${body.join(",")}}`;
+}
+
+/**
+ * Identity of a call for the duration of one request: the tool and its
+ * normalized arguments, hashed. The hash is compared in memory and is never
+ * written to a log or an audit row, so argument values cannot leave through it.
+ */
+function callFingerprint(toolId: string, params: Record<string, unknown> | undefined): string {
+  return createHash("sha256").update(`${toolId}\n${canonicalJson(params ?? {})}`).digest("hex");
+}
+
+/** Parameter NAMES only, and only well-formed ones. Values and odd keys never reach an audit row. */
+function safeParameterKeys(params: Record<string, unknown> | undefined): string[] {
+  return Object.keys(params ?? {})
+    .map((k) => (/^[A-Za-z][A-Za-z0-9_.-]{0,63}$/.test(k) ? k : "(unrecognised)"))
+    .filter((k, i, all) => all.indexOf(k) === i)
+    .sort()
+    .slice(0, 20);
+}
 
 /**
  * S7 — an error's machine code, only when it looks like one (e.g. Prisma's
@@ -298,8 +368,37 @@ export class Orchestrator implements IOrchestrator {
       let depth = 0;
       let pendingActionData: Record<string, unknown> | undefined;
 
-      while (depth < this.maxOrchestrationDepth) {
-        const output = await agent.process(currentInput);
+      // Bounded rejection recovery — see the block above `REFUSAL_STATUSES`.
+      // What was refused in THIS request, by call fingerprint. Local to the
+      // request: nothing is remembered for the next one.
+      const refusedCalls = new Map<string, { status: ToolExecutionStatus; error: string | undefined }>();
+      let consecutiveRefusalRounds = 0;
+      // Set when the turn must end with the fixed sentence instead of asking the
+      // model again. The loop then runs once more WITHOUT a model call, so the
+      // normal response path builds the answer and the depth limit is untouched.
+      let recoveryStop: AgentOutput | null = null;
+
+      while (depth < this.maxOrchestrationDepth || recoveryStop !== null) {
+        let output: AgentOutput = recoveryStop ?? (await agent.process(currentInput));
+
+        if (!recoveryStop && output.actions && output.actions.length > 0 && refusedCalls.size > 0) {
+          // The model was told no and is asking for exactly the same things.
+          const allRepeats = output.actions.every((a) =>
+            refusedCalls.has(callFingerprint(this.canonicalToolId(a.toolId, policy), a.params))
+          );
+          if (allRepeats) {
+            await this.auditLogger.log({
+              userId: context.auth.userId,
+              agentId: policy?.agentId ?? context.agentId,
+              action: "agent.refusal_recovery_stopped",
+              result: "rejected",
+              traceId: context.traceId,
+              ipAddress: context.ipAddress,
+              metadata: { reason: "repeated_refused_call", refusedCalls: refusedCalls.size, rounds: depth + 1, domain: policy?.domain },
+            });
+            output = { ...output, message: REFUSAL_RECOVERY_MESSAGE, actions: [] };
+          }
+        }
 
         if (!output.actions || output.actions.length === 0) {
           const toolSummary = this.buildToolExecutionSummary(allToolResults);
@@ -398,6 +497,8 @@ export class Orchestrator implements IOrchestrator {
           // a turn with no tools has neither.
           delete responseMetadata.toolExecution;
           delete responseMetadata.executionReport;
+          // A3 — nor a card: only one the server made may be shown.
+          delete responseMetadata.pendingAction;
           if (executionReport) {
             responseMetadata.toolExecution = toolSummary;
             responseMetadata.executionReport = executionReport;
@@ -466,25 +567,96 @@ export class Orchestrator implements IOrchestrator {
           );
         }
 
-        if (totalToolExecutions + output.actions.length > this.maxToolExecutions) {
+        // A call refused earlier in this request, with the same effective
+        // arguments, is answered with that refusal and NOT sent through the
+        // gates again. Every other call in the round — including one that
+        // merely sits beside a repeat — is dispatched exactly as before.
+        const proposed = output.actions;
+        const fingerprints = proposed.map((a) => callFingerprint(this.canonicalToolId(a.toolId, policy), a.params));
+        const freshIndexes = proposed.map((_, i) => i).filter((i) => !refusedCalls.has(fingerprints[i]!));
+        const freshActions = freshIndexes.map((i) => proposed[i]!);
+
+        if (totalToolExecutions + freshActions.length > this.maxToolExecutions) {
           throw new JarvisError(
             "INTERNAL_ERROR",
             "Tool execution limit exceeded",
-            { maxToolExecutions: this.maxToolExecutions, requested: output.actions.length }
+            { maxToolExecutions: this.maxToolExecutions, requested: freshActions.length }
           );
         }
 
-        const { results: toolResults, pendingAction } = await this.executeTools(
-          output.actions,
-          context,
-          policy,
-          request.message
-        );
+        const executed =
+          freshActions.length > 0
+            ? await this.executeTools(freshActions, context, policy, request.message)
+            : { results: [] as ToolExecutionResult[], pendingAction: undefined, dispatched: [] as boolean[] };
+        const pendingAction = executed.pendingAction;
+
+        // Back into the model's own order, which is the order its call ids
+        // appear in. A repeat gets its recorded refusal; nothing is run for it.
+        const toolResults: ToolExecutionResult[] = [];
+        for (let i = 0; i < proposed.length; i++) {
+          const freshAt = freshIndexes.indexOf(i);
+          if (freshAt >= 0) {
+            toolResults.push(executed.results[freshAt]!);
+            continue;
+          }
+          const earlier = refusedCalls.get(fingerprints[i]!)!;
+          const now = new Date();
+          toolResults.push({
+            executionId: crypto.randomUUID(),
+            toolId: proposed[i]!.toolId,
+            toolCallId: proposed[i]!.toolCallId,
+            status: earlier.status,
+            ...(earlier.error ? { error: earlier.error } : {}),
+            startedAt: now,
+            completedAt: now,
+            durationMs: 0,
+          });
+          await this.auditLogger.log({
+            userId: context.auth.userId,
+            agentId: policy?.agentId ?? context.agentId,
+            toolId: proposed[i]!.toolId,
+            action: "agent.tool_refusal_repeated",
+            result: "rejected",
+            traceId: context.traceId,
+            ipAddress: context.ipAddress,
+            metadata: { status: earlier.status, parameterKeys: safeParameterKeys(proposed[i]!.params), domain: policy?.domain, stepIndex: i },
+          });
+        }
+
+        // Remember what was refused this time.
+        freshIndexes.forEach((original, k) => {
+          const r = executed.results[k];
+          if (r && isRefusalStatus(r.status)) {
+            refusedCalls.set(fingerprints[original]!, { status: r.status, error: r.error });
+          }
+        });
+
         allToolResults.push(...toolResults);
         if (pendingAction) {
           pendingActionData = pendingAction;
         }
-        totalToolExecutions += output.actions.length;
+
+        // The execution budget is for work that was DISPATCHED. A call the
+        // orchestrator refused before the executor ran nothing and spent nothing;
+        // a call that reached the executor, or that created a pending action or
+        // an approval, counts exactly as it always did.
+        totalToolExecutions += executed.results.filter((r, k) => executed.dispatched[k] === true || !isRefusalStatus(r.status)).length;
+
+        // Progress check: a round in which EVERY call was refused is not progress.
+        const everyCallRefused = toolResults.length > 0 && toolResults.every((r) => isRefusalStatus(r.status));
+        consecutiveRefusalRounds = everyCallRefused ? consecutiveRefusalRounds + 1 : 0;
+        if (consecutiveRefusalRounds >= 2) {
+          await this.auditLogger.log({
+            userId: context.auth.userId,
+            agentId: policy?.agentId ?? context.agentId,
+            action: "agent.refusal_recovery_stopped",
+            result: "rejected",
+            traceId: context.traceId,
+            ipAddress: context.ipAddress,
+            metadata: { reason: "consecutive_refusal_rounds", refusedCalls: refusedCalls.size, rounds: depth + 1, domain: policy?.domain },
+          });
+          recoveryStop = { ...output, message: REFUSAL_RECOVERY_MESSAGE, actions: [] };
+        }
 
         if (process.env.NODE_ENV === "development") {
           console.log(JSON.stringify({
@@ -1153,8 +1325,10 @@ export class Orchestrator implements IOrchestrator {
      * server gathered for the turn and never text the model generated mid-turn.
      */
     userMessage: string
-  ): Promise<{ results: ToolExecutionResult[]; pendingAction?: Record<string, unknown> }> {
+  ): Promise<{ results: ToolExecutionResult[]; pendingAction?: Record<string, unknown> | undefined; dispatched: boolean[] }> {
     const results: ToolExecutionResult[] = [];
+    /** Per action: did it reach `ToolExecutor`? Everything refused earlier did not. */
+    const dispatched: boolean[] = new Array<boolean>(actions.length).fill(false);
     const executionId = crypto.randomUUID();
     let capturedPendingAction: Record<string, unknown> | undefined;
 
@@ -1176,7 +1350,7 @@ export class Orchestrator implements IOrchestrator {
       // instance is ordinary code and could report anything.
       // ---------------------------------------------------------------------
       if (policy && !isToolAllowed(action.toolId, policy.allowedTools)) {
-        const reason = `Agent "${policy.agentId}" is not authorized to use tool "${action.toolId}"`;
+        const reason = `Agent "${policy.agentId}" is not authorized to use tool "${action.toolId}" — that tool is not one this assistant has, so nothing was done. This is not a limit on the user's own permissions.`;
 
         results.push({
           executionId,
@@ -1428,6 +1602,10 @@ export class Orchestrator implements IOrchestrator {
               verdict: verdict.verdict,
               gapReason: verdict.verdict === "AMBIGUOUS" ? verdict.reason : undefined,
               infoReason: verdict.verdict === "INFO" ? verdict.reason : undefined,
+              // NAMES of the parameters the model sent, never their values. The
+              // audit row's own `parameters` column is empty for this event, and
+              // that is not evidence the model sent nothing.
+              parameterKeys: safeParameterKeys(action.params),
               domain: policy?.domain,
               executionId,
               stepIndex: i,
@@ -1603,6 +1781,9 @@ export class Orchestrator implements IOrchestrator {
             durationMs: Date.now() - stepStartedAt.getTime(),
           };
           results.push(pendingResult);
+          // A3 — kept on the turn, so the route can state it even if what
+          // follows fails.
+          if (pendingAction.toolId === N8N_TRIGGER_TOOL_ID) context.n8nPendingAction = pendingAction;
           capturedPendingAction = {
             id: pendingAction.id,
             toolId: pendingAction.toolId,
@@ -1616,11 +1797,57 @@ export class Orchestrator implements IOrchestrator {
             // Phase 17 — so the chat card says it waits for another owner or
             // admin. Presentation only: the approval store enforces it.
             ...(pendingAction.needsIndependentApproval ? { needsIndependentApproval: true } : {}),
+            ...(pendingAction.n8nRun ? { n8nRun: pendingAction.n8nRun } : {}),
           };
           continue;
-        } catch {
+        } catch (error) {
+          // A3 — refused because of what is already waiting, or a workflow run
+          // that could not be set up: neither falls through, since the other
+          // path would record an approval no conversation shows, or run it.
+          const blocked = error instanceof N8nApprovalAlreadyWaitingError ? error : null;
+          if (blocked || action.toolId === N8N_TRIGGER_TOOL_ID) {
+            if (blocked) context.n8nSecondRunRefused = true;
+            results.push({
+              executionId,
+              toolId: action.toolId,
+              toolCallId: action.toolCallId,
+              status: "not_requested",
+              error: blocked ? blocked.message : "The workflow run could not be set up for your confirmation, so nothing was requested or run.",
+              startedAt: stepStartedAt,
+              completedAt: new Date(),
+              durationMs: Date.now() - stepStartedAt.getTime(),
+            });
+            await this.auditLogger.log({
+              userId: context.auth.userId,
+              agentId: policy?.agentId ?? context.agentId,
+              toolId: action.toolId,
+              action: "agent.tool_pending_refused",
+              result: "rejected",
+              traceId: context.traceId,
+              ipAddress: context.ipAddress,
+              metadata: { code: blocked ? "ALREADY_WAITING" : "NOT_SET_UP", domain: policy?.domain, executionId, stepIndex: i },
+            });
+            continue;
+          }
           // Fall through to normal execution if pending action creation fails
         }
+      }
+
+      // A3 — where cards are made (every deployment of the chat), a turn never
+      // runs a workflow itself: it runs from a card's Confirm button, and where
+      // no card can be made, not at all.
+      if (this.pendingActionService && (tool?.id ?? action.toolId) === N8N_TRIGGER_TOOL_ID) {
+        results.push({
+          executionId,
+          toolId: action.toolId,
+          toolCallId: action.toolCallId,
+          status: "not_requested",
+          error: "A workflow runs only from the Confirm button of its approval card, which could not be made here, so nothing was run.",
+          startedAt: stepStartedAt,
+          completedAt: new Date(),
+          durationMs: Date.now() - stepStartedAt.getTime(),
+        });
+        continue;
       }
 
       const request: ToolExecutionRequest = {
@@ -1687,12 +1914,22 @@ export class Orchestrator implements IOrchestrator {
         }
       }
 
+      dispatched[i] = true;
       const result = await this.toolExecutor.execute(request);
       result.toolCallId = action.toolCallId;
       results.push(result);
     }
 
-    return { results, pendingAction: capturedPendingAction };
+    return { results, pendingAction: capturedPendingAction, dispatched };
+  }
+
+  /**
+   * The registry spelling of a tool name, for comparing calls. A model sends
+   * either spelling and `executeTools` resolves it the same way, so a repeat in
+   * the other spelling is still the same call.
+   */
+  private canonicalToolId(toolId: string, policy: AgentPolicy | undefined): string {
+    return policy ? (resolveAllowedToolId(toolId, policy.allowedTools) ?? toolId) : toolId;
   }
 
   // -----------------------------------------------------------------------

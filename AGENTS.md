@@ -170,16 +170,60 @@ may grant fewer than were asked for.
 ### Shared connections
 
 The deployment-wide connections — Meta Ads, n8n (REST and MCP), WhatsApp,
-Google Maps, the MCP servers and OmniRoute — each belong to one Organization.
+Google Maps, the MCP servers and OmniRoute — each belong to one Organization,
+as does the `deployment` record (below).
 The record of which (`AutomationConnectorOwner`) is set only by the operator
 command (`docs/DEPLOYMENT.md`, "Organizations").
 
 - **Unassigned means nobody.** Until a connection has an owner, every account
   is refused its test and its details — and, for Meta Ads, every read and
   write — platform owners and admins included.
-- **Not yet Organization-owned:** sending a WhatsApp message and triggering an
-  n8n workflow — still decided per account (the account the phone number is
-  assigned to; the account's own registered workflows) and approved by that
+- **Two ways onto a list, and no third (Phase B.3).** The OWNER of the
+  Organization that owns n8n adds a workflow to their own list with no second
+  person — the owner's decision, and the one exception to "approved by someone
+  else". Anyone else asks (`N8nWorkflowAccessRequest`), and an owner or admin who
+  is not them assigns it; the older two-person proposal stays for owners and
+  admins. `N8nWorkflowAccessService` is the one implementation behind
+  `/api/v1/n8n/access` and the `n8n.access.*` tools. Both ways make the same
+  live version-and-webhook check (`readUsableWebhook`). A request assigns,
+  grants and approves nothing; an assignment approves no run. A decided request
+  never writes again, so a repeat cannot restore a revoked assignment.
+- **An assignment is an active `N8nWorkflow` row (Phase B.3).** Revoking sets
+  it inactive — never delete it, its runs refer to it — and the run guard reads
+  the row again immediately before sending. In chat, adding, approving,
+  rejecting and removing are HIGH_IMPACT: the actor confirms them, with the
+  workflow and member names in the parameters, which must match the record.
+- **Seeing workflow names needs `workflow_read` (Phase B.3).** That includes the
+  Automation Library's listing, inspection, matching and drafts for members and
+  viewers (`authorizeBrowse`); the sync status names no workflow.
+- **Running an n8n workflow needs both (Phase B.1, B.2).** The workflow must be
+  on the caller's own allow-list, and the caller must hold `workflow_execute` on
+  the Organization's n8n. Owners and admins hold it, and `workflow_read`, by
+  role. A member holds only what an owner or admin granted
+  (`N8nWorkflowGrant`: one member, one Organization, one instance); a viewer can
+  be granted reading only; executing also needs reading; membership alone gives
+  nothing (`n8nWorkflowPermissions`). Nothing is cached. Approval stays the
+  requester's own: a grant approves nothing, and `n8n.trigger` is never added to
+  `SHARED_CONNECTION_TOOLS` without an owner decision.
+- **The grant is asked again at the send (Phase B.2).** The gate asks it, the
+  tool asks it, and the tool asks it again in `beforeSend`, before the run is
+  marked transmitted, with the workflow's binding and review state
+  (`n8nRunGuard`). Never move a check after the mark, and never add a path that
+  sends a workflow without both.
+- **A row belongs to one connection and one version (Phase B.2).** An approved
+  proposal records the Organization, a hash of the instance URL and n8n's
+  `versionId`. A row bound to nothing, or elsewhere, is not listed and not run;
+  it is approved again, never adopted. Before a send the workflow's version is
+  read from n8n (the same narrow `extractWorkflowTriggerTarget` read): a
+  different or unreadable version sends nothing. A contract written for another
+  version is kept but not used until an owner or admin declares it again.
+  Confirming metadata never approves a version.
+- **Workflow metadata is a person's, not a model's (Phase B.1).** A description
+  and declared input contract are written only through the Automation Library's
+  API, validated by `parseWorkflowMetadataPatch`, never by a tool. No contract
+  means UNKNOWN: never infer one, and never call an unknown one validated.
+- **Not yet Organization-owned:** sending a WhatsApp message — still decided per
+  account (the account the phone number is assigned to) and approved by that
   account — and the read-only Maps tools and reviewed MCP servers, which any
   account may use (Maps within the deployment's monthly ceiling). Moving them
   under their Organization is open work (`docs/phases/phase-17.md`, §8).
@@ -196,6 +240,20 @@ command (`docs/DEPLOYMENT.md`, "Organizations").
   as on a deployment without the shared credential — whatever is configured.
   An operator identifier (an ad-account id, a phone-number id, a base URL, an
   MCP server id) reaches the owning Organization's owners and admins only.
+- **The `deployment` connection is the operator's, not a provider's (UEE
+  Phase 1D).** `deployment/capabilities` has no credential and no integration
+  page; it records which Organization operates this installation, and it
+  governs one thing: `GET /api/v1/capabilities/diagnostics`
+  (`CapabilityDiagnosticsService`). Only that Organization's owners and admins
+  (`shared:diagnostics`) are answered; a member, a viewer, a non-member, an
+  account-wide owner who is not a member, an unassigned or invalid owner all
+  get the same fixed `403 NOT_AVAILABLE`, and a failed lookup `503`. Never
+  assign it automatically, never read `auth.role` for it, and never let a
+  request name the Organization. The view reads no n8n workflow (the catalogue
+  is built with no user id), carries no account identifier, credential or
+  other user's state, and records one audit row of counts only — with no row,
+  nothing is shown. Assigned only by the operator command
+  (`docs/DEPLOYMENT.md`, "Capability diagnostics").
 - **One check for every surface.** The tool gate (`ToolAccessGate`) runs in
   `ToolExecutor` and in the orchestrator before a pending action exists; the
   integration command service, the Meta pages and the marketing service ask
@@ -322,6 +380,15 @@ parts a change must not break.
   (`resolveCatalog`). Drafts are scoped by Organization, provider and
   instance. Audit rows hold ids, hashes and statuses — never the goal, an
   answer or a label.
+
+### n8n destinations
+
+- A **customer's** n8n connection is built only with `createCustomerN8nConfig`.
+  Never build one with `createN8nConfig`, never attach another transport, and
+  never export `createGuardedOutbound` or its test seam from `@jarvis/n8n`.
+- Check a destination by what the socket will do, not by a lookup before
+  `fetch`: resolve, judge every answer, connect to those answers only.
+- Address and host-name rules live once, in `packages/core/src/net`.
 
 ### Memory
 

@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
-import { N8N_LIFECYCLE_VERSION } from "@jarvis/core";
+import { N8N_LIFECYCLE_VERSION, computeParamsHash, n8nApprovalBinding } from "@jarvis/core";
+import type { ApprovalConsumptionInput, ApprovalConsumptionResult, N8nApprovalBinding } from "@jarvis/core";
+import { MemoryApprovalConsumer, MemoryExecutionJournal, type MemoryApprovalRecord } from "../execution-journal.js";
 import type {
   IN8nRepository,
   N8nCallbackEvent,
@@ -11,7 +13,7 @@ import type {
   RecordCallbackResult,
   WorkflowRunReader,
 } from "@jarvis/core";
-import type { N8nTriggerProvider, N8nTriggerOptions, N8nKeyDeriver } from "./n8n-tools.js";
+import type { N8nTriggerProvider, N8nTriggerOptions, N8nKeyDeriver, N8nApprovalPort } from "./n8n-tools.js";
 
 // ---------------------------------------------------------------------------
 // MockN8nProvider (Sprint 5.4)
@@ -118,6 +120,13 @@ export class InMemoryN8nRepository implements IN8nRepository, WorkflowRunReader 
   }
   async listWorkflowsForUser(userId: string) {
     return this.workflows.filter((w) => w.userId === userId && w.isActive);
+  }
+
+  async listRunKeys(userId: string, workflowId: string) {
+    // As Prisma: every run of this workflow, retired keys included, as copies.
+    return this.executions
+      .filter((e) => e.userId === userId && e.workflowId === workflowId)
+      .map(({ id, idempotencyKey, payloadHash, status, transmittedAt, lifecycleVersion }) => ({ id, idempotencyKey, payloadHash, status, transmittedAt, lifecycleVersion }));
   }
 
   async beginExecution(input: {
@@ -256,5 +265,45 @@ export class InMemoryN8nRepository implements IN8nRepository, WorkflowRunReader 
   async findRun(userId: string, runId: string) {
     const e = this.executions.find((x) => x.id === runId && x.userId === userId);
     return e ? { status: e.status } : null;
+  }
+}
+
+/**
+ * A3 — n8n.trigger approvals in memory, with the same consume-and-claim rules
+ * as the Prisma store. For tests; production wires PrismaApprovalRepository.
+ */
+export class MemoryN8nApprovals implements N8nApprovalPort {
+  readonly journal = new MemoryExecutionJournal();
+  private readonly consumer = new MemoryApprovalConsumer(this.journal);
+  private readonly bindings = new Map<string, N8nApprovalBinding>();
+
+  /** An approved approval for these parameters, bound to the row as it is now. */
+  approve(userId: string, params: Record<string, unknown>, workflow: N8nWorkflowRecord | null): string {
+    const record = this.consumer.create({
+      userId,
+      toolId: "n8n.trigger",
+      paramsHash: computeParamsHash(params),
+      status: "approved",
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    });
+    if (workflow) this.bindings.set(record.id, n8nApprovalBinding(workflow));
+    return record.id;
+  }
+
+  status(id: string): MemoryApprovalRecord["status"] | undefined {
+    return this.consumer.get(id)?.status;
+  }
+
+  setStatus(id: string, status: MemoryApprovalRecord["status"]): void {
+    this.consumer.setStatus(id, status);
+  }
+
+  async findByIdForUser(id: string, userId: string) {
+    const record = this.consumer.get(id);
+    return record && record.userId === userId ? { toolId: record.toolId, binding: this.bindings.get(id) } : null;
+  }
+
+  consumeForExecution(input: ApprovalConsumptionInput): Promise<ApprovalConsumptionResult> {
+    return this.consumer.consumeForExecution(input);
   }
 }

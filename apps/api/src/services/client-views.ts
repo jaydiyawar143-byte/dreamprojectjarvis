@@ -159,8 +159,9 @@ export function clientWritePlan(toolId: string, params: unknown): ClientWritePla
 /** An approval row minus its raw parameters, plus the displayable plan. */
 export function clientApproval(
   approval: Approval
-): Omit<Approval, "params" | "tenantId" | "decidedById"> & { plan?: ClientWritePlan } {
-  const { params, tenantId: _tenantId, decidedById: _decidedById, ...rest } = approval;
+): Omit<Approval, "params" | "tenantId" | "decidedById" | "binding"> & { plan?: ClientWritePlan } {
+  // A3 — `binding` holds a hash of the webhook path: it stays on the server.
+  const { params, tenantId: _tenantId, decidedById: _decidedById, binding: _binding, ...rest } = approval;
   const plan = clientWritePlan(approval.toolId, params);
   return { ...rest, ...(plan ? { plan } : {}) };
 }
@@ -178,6 +179,9 @@ function pendingPreview(toolId: string, params: Record<string, unknown>): Record
   // selected value, nested submitted fields. Never project any of it, even a
   // key whose name happens to look safe.
   if (isComputerControlAction(toolId)) return {};
+  // A3 — an n8n run is shown from the server's `n8nRun` only: its parameters
+  // are the model's, and a `name` among them is not the workflow's.
+  if (toolId === "n8n.trigger") return {};
 
   if (toolId === MARKETING_TOOL_IDS.contentPublish) {
     const out: Record<string, unknown> = {};
@@ -254,6 +258,11 @@ export function clientPendingActionRecord(value: unknown): Record<string, unknow
     if (value[key] !== undefined) out[key] = value[key];
   }
   const toolId = typeof value.toolId === "string" ? value.toolId : null;
+  const run = toolId === "n8n.trigger" && isRecord(value.n8nRun) ? value.n8nRun : null;
+  if (run) {
+    const { workflowName, workflowId, version, connection, payloadFields } = run;
+    out.n8nRun = { workflowName, workflowId, version, connection, payloadFields };
+  }
   out.params = toolId && isRecord(value.params) ? pendingPreview(toolId, value.params) : {};
   return out;
 }

@@ -471,6 +471,18 @@ model N8nWorkflow {
   libraryEntryRef  String? @map("library_entry_ref")
   /// The n8n versionId the approved proposal was bound to.
   libraryVersionId String? @map("library_version_id")
+  /// Phase B.1 — written by an owner or admin; null when nobody has.
+  description   String?
+  /// Phase B.1 — a validated declared input contract; null means UNKNOWN.
+  inputContract Json?   @map("input_contract")
+  /// Phase B.2 — the connection an approved proposal bound this row to: the
+  /// Organization and a hash of the instance URL. Null: bound to nothing.
+  tenantId          String? @map("tenant_id")
+  instanceKey       String? @map("instance_key")
+  /// The approved n8n versionId the metadata was written against.
+  metadataVersionId String? @map("metadata_version_id")
+  /// Another n8n versionId seen when a run was checked.
+  observedVersionId String? @map("observed_version_id")
 
   user       User            @relation(fields: [userId], references: [id], onDelete: Cascade)
   executions N8nExecution[]
@@ -1303,9 +1315,57 @@ model TenantMembership {
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
+  /// Phase B.2 — what an owner or admin granted this member.
+  n8nGrants N8nWorkflowGrant[]
+  /// Phase B.3 — this member's workflow access requests.
+  n8nAccessRequests N8nWorkflowAccessRequest[]
+
   @@unique([tenantId, userId])
   @@index([userId])
   @@map("TenantMembership")
+}
+
+// Phase B.2 — one n8n workflow permission one member was granted, for one
+// Organization's use of one n8n instance. Owners and admins need none. Deleted
+// with the membership. "permission" is held to two values by the migration.
+model N8nWorkflowGrant {
+  id          String   @id @default(cuid())
+  tenantId    String   @map("tenant_id")
+  userId      String   @map("user_id")
+  instanceKey String   @map("instance_key")
+  permission  String
+  grantedById String   @map("granted_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  membership TenantMembership @relation(fields: [tenantId, userId], references: [tenantId, userId], onDelete: Cascade)
+
+  @@unique([tenantId, userId, instanceKey, permission])
+  @@map("N8nWorkflowGrant")
+}
+
+// Phase B.3 — one member asking for one workflow, at one version, on one
+// Organization's use of one n8n instance. It assigns and approves nothing;
+// an assignment is an "N8nWorkflow" row. "pendingKey" is unique and set only
+// while PENDING, so one request waits at a time. Deleted with the membership.
+model N8nWorkflowAccessRequest {
+  id           String    @id @default(cuid())
+  tenantId     String    @map("tenant_id")
+  requesterId  String    @map("requester_id")
+  instanceKey  String    @map("instance_key")
+  entryId      String    @map("entry_id")
+  versionId    String    @map("version_id")
+  workflowName String    @map("workflow_name")
+  status       String    @default("PENDING")
+  pendingKey   String?   @unique @map("pending_key")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  decidedAt    DateTime? @map("decided_at")
+  decidedById  String?   @map("decided_by_id")
+
+  membership TenantMembership @relation(fields: [tenantId, requesterId], references: [tenantId, userId], onDelete: Cascade)
+
+  @@index([tenantId, instanceKey, status, createdAt])
+  @@index([tenantId, requesterId])
+  @@map("N8nWorkflowAccessRequest")
 }
 
 // Which tenant owns a connection configured for the WHOLE deployment by its
