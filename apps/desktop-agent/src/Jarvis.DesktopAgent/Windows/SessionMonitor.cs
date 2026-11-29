@@ -55,7 +55,7 @@ internal sealed class SessionMonitor : NativeWindow, ISessionState, IDisposable
         base.WndProc(ref m);
     }
 
-    private void OnSessionEnding(object? sender, SessionEndingEventArgs e)
+    internal void OnSessionEnding(object? sender, SessionEndingEventArgs e)
     {
         locked = true;
         grants.End(e.Reason == SessionEndReasons.Logoff ? "sign-out" : "shutdown");

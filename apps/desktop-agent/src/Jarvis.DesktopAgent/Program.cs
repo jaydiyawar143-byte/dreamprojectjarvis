@@ -2,7 +2,8 @@
 // Phase 19.6 — the JARVIS desktop agent.
 //
 // One instance per signed-in person, as that person, never elevated. It refuses
-// to start anywhere but Windows 11 x64, and without its kill switch.
+// to start anywhere but Windows 11 x64, as administrator, and without its kill
+// switch.
 // ---------------------------------------------------------------------------
 
 using Jarvis.DesktopAgent.UI;
@@ -19,7 +20,7 @@ internal static class Program
         if (!first) return 0;
 
         ApplicationConfiguration.Initialize();
-        if (Platform.Unsupported() is { } reason)
+        if ((Platform.Unsupported() ?? Platform.PrivilegeRefusal(DesktopInspector.IntegrityOf((uint)Environment.ProcessId))) is { } reason)
         {
             MessageBox.Show(reason, "JARVIS", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return 1;

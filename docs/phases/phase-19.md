@@ -2991,3 +2991,68 @@ marked done by P0.
     call ends, a slow form post may not leave the browser before the session
     is closed. The E2E reads the site's side to observe this.
   - `browser.upload` sets the file and returns. It does not submit the form.
+
+---
+
+## 22. Stage 19.6 and 19.7 follow-up — fail-closed rights, Windows tests, HTTPS (2026-11-29)
+
+On top of `2c27584`. **Neither stage is complete:** no required real-device proof
+was added by this work.
+
+### 22.1 Changed
+
+| Change | Where |
+|---|---|
+| **Fixed:** an agent that could not read its own integrity level treated no readable window as elevated (`?? int.MaxValue`). Unreadable or negative levels, the window's or the agent's, now refuse. A window at administrator level or above is refused whatever the agent's level | `DesktopInspector.Classify` |
+| **Fixed:** "never elevated" was stated and not enforced. Run as administrator, administrator windows were not "above" the agent and an opened application inherited its rights. The agent now says so and exits, as it does when it cannot read its rights | `Platform.PrivilegeRefusal`, `Program.cs` |
+| The hooks' decisions and the inspector's two refusals became pure code, so they are tested without input or hooks. Same behaviour | `InputClassifier`, `DesktopInspector.Classify`; `SessionMonitor.OnSessionEnding` is `internal` |
+| 87 Windows tests: Win32 constants (1), kill switch and physical/injected input (27), lock, sign-out and shutdown (12), protected, elevated and privilege refusals (47) | `InputSessionInspectorTests.cs` |
+| `/api/*` to the API, everything else to the web app, no redirect, held by 5 tests | `Caddyfile`, `desktop-agent-caddy-p19.test.ts` |
+| A test race: control ended 30 ms into a 120 ms wait, and on a loaded machine the wait could end first (2 failures in 6 runs). The wait in the test is 600 ms; no assertion changed | `TypingFocusTests.cs` |
+| The elevation refusal and the HTTPS and certificate steps | `docs/DEPLOYMENT.md` |
+
+### 22.2 Evidence (on Windows 11 build 26300, from the working tree)
+
+| Gate | Result |
+|---|---|
+| `build`, `typecheck`, `typecheck:tests`, `lint`, per workspace | All exit 0 |
+| .NET Core and Windows test projects, 0 warnings, three runs each on the final tree | 282/282 and 141/141. Core also 8/8 runs after the race fix |
+| Full TypeScript suite, no database, 22 workspaces | 12,686 passed, 1 failed, 796 skipped |
+| `no-listener-evidence.tests.ps1` | 43 passed, 0 failed |
+| `check-no-listener.ps1` with no agent | Refused, exit 1, as it must |
+| `dotnet publish`, self-contained win-x64 | Succeeded |
+| CI's database steps, fresh throwaway database, 39 migrations, 0 not run | `@jarvis/db` 482/482, `@jarvis/memory` 93/93, `@jarvis/api` 319/319, evaluation 13/13 |
+| `caddy validate` (Caddy 2.11.9) and `caddy fmt` | Valid, no change |
+| Live HTTPS, isolated stack built from this tree, feature off | 12/12: `/poll` 404 and unsigned; web `/`, `/healthz`, API live and ready 200; no redirect, `http://` on 3102 included (400); TLS refused without Caddy's CA |
+| The same, feature on | 17/17: unsigned `/poll` 401 `UNAUTHENTICATED`, without the version header 400; both signatures verified with the test key, and failed for a changed status, body or nonce |
+
+- The one failure is `office-ambient-occupancy-vo311` in `@jarvis/web`, a
+  15-second timeout. It also fails alone on this 2-core machine. Nothing here
+  touches `apps/web`.
+- Smart App Control was ON throughout. On 2026-11-22 it blocked the Windows test
+  assembly (`0x800711C7`); on 2026-11-29 it did not. Do not rely on either.
+- In the live checks Caddy ran from a copy of the `Caddyfile` whose two upstreams
+  were the compose service names; nothing else differed. No certificate was added
+  to any Windows store, and no Windows agent took part.
+- The new refusal to run as administrator is tested as a decision only. No
+  elevated agent was started.
+
+### 22.3 Not run, and why
+
+| Not run | Why |
+|---|---|
+| MSIX build, signature and publisher check | No PowerShell 7 or Windows SDK on this machine; the CI job does it on a push |
+| CI | Had not run when this was written |
+| Pairing, fingerprint confirmation, consent, Windows Hello, input, application launch, kill switch, lock, sign-out, shutdown, revocation, no-inbound-port on a paired agent, MSIX install and update | Need a dedicated Windows 11 test machine (§18.10, §19.6) |
+
+### 22.4 Risks found in review, not fixed
+
+| Risk | Note |
+|---|---|
+| Windows can remove a low-level hook that answers too slowly, without telling the program | The keyboard kill switch would be dead, and "the last input was physical" would keep its last value, so consent's check could pass on a stale answer. The Stop button and lock still end control. Not observed here |
+| A window message (`BM_CLICK`) from another program of the same person does not pass the hooks | It could press Allow just after a real click. Such a program can already act as the person, but it should not be able to start a grant |
+| Grant and command expiry on the agent use the wall clock | A clock set back stretches them on that computer. The server's expiry is its own |
+| `https://localhost:3102` sends only `/api/*` to the API | Socket.IO (`/socket.io`) goes to the web app there, where before every path went to the API. The web app calls the API on 3101 directly, so nothing configured today uses 3102 for sockets |
+
+The first two touch how consent is proved. A change there is a design decision
+for the owner.
