@@ -4,8 +4,8 @@
 
 | | |
 |---|---|
-| Status | Owner-approved architecture. **Stage 19.1 implemented and merged** (PR #14, merge commit `473bda0`, 2026-10-28). **Stage 19.2 merged** (PR #15, `863e4d3`) — see §14. **Stage 19.3 (browser egress) merged** (PR #16, `1592764`, merge `b4d3209`), **not verified in a container** — see §15. **Stage 19.4 (durable, scoped artifact storage) merged** (PR #17, merge `3707e09`), verified in a container on 2026-10-30 — see §16. **Stage 19.5 (value-free approval records, meaningful approval summaries, `UNKNOWN` answers) merged** (PR #18, merge `cc7b7f9`) — see §17. **Stage 19.6 (the Windows desktop agent) implemented in the working tree on `feat/desktop-agent-phase-19-6`, not committed and not complete: the Windows-only proofs are outstanding** — see §18.10. The headings of §14, §15 and §16 record each stage's state when it was written. |
-| Date | 2026-10-23 (architecture); §13 added 2026-10-28; §14 added 2026-10-28; §14.11 (audit remediation) added 2026-10-28; §15 added 2026-10-29; §16 added 2026-10-29; §17 added 2026-10-30; §18 added 2026-10-31 |
+| Status | Owner-approved architecture. **Stage 19.1 implemented and merged** (PR #14, merge commit `473bda0`, 2026-10-28). **Stage 19.2 merged** (PR #15, `863e4d3`) — see §14. **Stage 19.3 (browser egress) merged** (PR #16, `1592764`, merge `b4d3209`), **not verified in a container** — see §15. **Stage 19.4 (durable, scoped artifact storage) merged** (PR #17, merge `3707e09`), verified in a container on 2026-10-30 — see §16. **Stage 19.5 (value-free approval records, meaningful approval summaries, `UNKNOWN` answers) merged** (PR #18, merge `cc7b7f9`) — see §17. **Stage 19.6 (the Windows desktop agent) merged** (PR #19, `cea3f6c`; remediation PR #20, `30fde22`; follow-up PR #27, `f785616`) **and not complete: the real-device acceptance tests are outstanding** — see §18.10 and §22. **Stage 19.7 (application launch and controlled typing, §19) merged** (PR #20) and not complete. The headings of §14, §15 and §16 record each stage's state when it was written. |
+| Date | 2026-10-23 (architecture); §13 added 2026-10-28; §14 added 2026-10-28; §14.11 (audit remediation) added 2026-10-28; §15 added 2026-10-29; §16 added 2026-10-29; §17 added 2026-10-30; §18 added 2026-10-31; §22 added 2026-11-29 |
 | Branch inspected | `feat/automation-engine-phase-18` @ `435c39f8` |
 | Phase 18 merge state | **Not merged** at the time of writing (`main` was `1fd1bb0e`, the Phase 17 merge). **Merged since:** PR #12 (2026-10-21) and PR #13 (2026-10-22), read from GitHub on 2026-10-28. |
 | Scope of this stage | Documentation and validation only |
@@ -1618,15 +1618,17 @@ Risks that remain, none introduced by this stage:
 
 ---
 
-## 18. Stage 19.6 implementation record — the Windows desktop agent (working tree, not committed)
+## 18. Stage 19.6 implementation record — the Windows desktop agent (merged, not complete)
 
-**Status: implemented in the working tree on `feat/desktop-agent-phase-19-6`,
-branched from `main` at `cc7b7f9` (the PR #18 merge); NOT committed, and NOT
-complete.** One additive migration. Off unless `DESKTOP_AGENT_ENABLED=true`. The
+**Status: merged (PR #19, with PR #20 and PR #27 after it), and NOT complete.**
+Written in the working tree on `feat/desktop-agent-phase-19-6`, branched from
+`main` at `cc7b7f9` (the PR #18 merge). One additive migration. Off unless
+`DESKTOP_AGENT_ENABLED=true`. The
 Windows-only proofs (the MSIX, its signature, the CNG key, Windows Hello, the
 running agent's sockets) need the `windows-latest` CI job and a Windows 11 test
-machine, never a person's computer. §18.6 says what has run, and §18.10
-assesses the exit criteria.
+machine, never a person's computer. The CI job has since passed (§22.5); the test
+machine has not been used. §18.6 says what had run when this was written, and
+§18.10 assesses the exit criteria.
 
 ### 18.1 The owner's decisions, and where each is held
 
@@ -1834,6 +1836,10 @@ also the only table with no primary key.
 MSIX build and signature, `check-no-listener.ps1` against a real agent (only
 against the stand-in above), and real Windows Hello.
 
+*Update 2026-11-29:* the CI job, which includes the Windows test project and the
+MSIX build and signature check, has since passed (§22.5). The check against a
+real agent and real Windows Hello have still not run.
+
 ### 18.7 Not done, and why
 
 | Not done | Why |
@@ -1842,7 +1848,7 @@ against the stand-in above), and real Windows Hello.
 | Rotating the command-signing key without re-pairing | One key per deployment; changing it means every computer pairs again (documented). Rotation with overlap needs a key-id list in the protocol |
 | Settling an `UNKNOWN` desktop command | As for browser writes (§17.7): a person checks the computer; nothing re-sends |
 | Moving desktop control under the shared-connection rules | A desktop is not a shared connection: it belongs to one person and one Organization (D2) |
-| The Windows-only proofs | They need the `windows-latest` job, which runs on a push, and a Windows 11 test machine (§18.10) |
+| The Windows-only proofs | They need the `windows-latest` job (since passed, §22.5) and a Windows 11 test machine, not yet used (§18.10) |
 | Running `@jarvis/mcp`'s tests in CI | No CI step runs that workspace, which predates this stage, so `boundaries-s8` is checked only by `pnpm test`. Left for the owner |
 
 ### 18.8 Risks that remain
@@ -1906,17 +1912,18 @@ caller, fails a test; §18.6 records the mutation pass that proved it.
 ### 18.10 Exit criteria, assessed
 
 **Stage 19.6 is not complete.** These are the criteria in §8, with what stands
-behind each today.
+behind each (updated 2026-11-29).
 
 | Criterion | State | What is missing |
 |---|---|---|
-| Pairing tests pass | Pass on the final tree: no-database, PostgreSQL and .NET Core suites | The non-exportable device key test (CI job), and a real pairing (test machine) |
-| Consent tests pass | Pass on the final tree, as above | The consent screen on physical input (test machine) |
-| Revocation tests pass | Pass on the final tree, as above | Revoking a running agent (test machine) |
-| No inbound port | **Not proven on a running agent.** The source scan passed | The compiled-reference scan (CI job), and `check-no-listener.ps1` on a paired agent, polling under a grant (test machine) |
-| Sensitive input needs independent approval | Server and agent logic pass with a fake Hello, and the approval and sealed parameters pass on PostgreSQL | Real Windows Hello (test machine) |
+| Pairing tests pass | Pass, locally and in CI, where the Windows step with the non-exportable device key test passed (§22.5) | A real pairing (test machine) |
+| Consent tests pass | Pass, locally and in CI | The consent screen on physical input (test machine) |
+| Revocation tests pass | Pass, locally and in CI | Revoking a running agent (test machine) |
+| No inbound port | **Not proven on a running agent.** The source scan, and in CI the compiled-reference scan and the parser tests, passed | `check-no-listener.ps1` on a paired agent, polling under a grant (test machine) |
+| Sensitive input needs independent approval | Server and agent logic pass with a fake Hello, and the approval and sealed parameters pass on PostgreSQL, locally and in CI | Real Windows Hello (test machine) |
 
-Two different things are still needed, and neither replaces the other:
+Two different things were needed, and neither replaces the other. The first has
+passed (§22.5); the second is still needed:
 
 - **The `desktop-agent` CI job**, which runs on a push: the build on Windows, the
   Windows test project (including the non-exportable key and the compiled-reference
@@ -1931,7 +1938,7 @@ Two different things are still needed, and neither replaces the other:
 
 ---
 
-## 19. Stage 19.7 implementation record — desktop application launch and controlled typing (working tree, not committed)
+## 19. Stage 19.7 implementation record — desktop application launch and controlled typing (merged, not complete)
 
 The owner's brief of 2026-11-01, "Intelligent Desktop Execution". It shares its
 number with the hardening stage in §8, which is a different piece of work and has
@@ -2054,6 +2061,11 @@ and typing on Windows".
   agent is still the build of 2026-10-31. An update in place keeping the pairing is
   expected of Windows and has not been observed here.
 - **CI.** Nothing here is pushed, so neither CI job has run on it.
+
+*Update 2026-11-29:* merged as PR #20, and both CI jobs passed on it and on
+`main`. CI has since packed and test-signed version 1.1.0 (§22.5). Nothing here
+records that package being installed, so the other points above stand as
+written.
 
 The secret check is a heuristic. It recognises shapes and words, and something that
 looks like neither passes it. The person reading the exact text is the real check.
@@ -2994,7 +3006,7 @@ marked done by P0.
 
 ---
 
-## 22. Stage 19.6 and 19.7 follow-up — fail-closed rights, Windows tests, HTTPS (2026-11-29)
+## 22. Stage 19.6 and 19.7 follow-up — fail-closed rights, Windows tests, HTTPS (2026-11-29, merged in PR #27)
 
 On top of `2c27584`. **Neither stage is complete:** no required real-device proof
 was added by this work.
@@ -3011,7 +3023,7 @@ was added by this work.
 | A test race: control ended 30 ms into a 120 ms wait, and on a loaded machine the wait could end first (2 failures in 6 runs). The wait in the test is 600 ms; no assertion changed | `TypingFocusTests.cs` |
 | The elevation refusal and the HTTPS and certificate steps | `docs/DEPLOYMENT.md` |
 
-### 22.2 Evidence (on Windows 11 build 26300, from the working tree)
+### 22.2 Local evidence (on Windows 11 build 26300, from the tree that became `ada5bfc`)
 
 | Gate | Result |
 |---|---|
@@ -3021,10 +3033,11 @@ was added by this work.
 | `no-listener-evidence.tests.ps1` | 43 passed, 0 failed |
 | `check-no-listener.ps1` with no agent | Refused, exit 1, as it must |
 | `dotnet publish`, self-contained win-x64 | Succeeded |
-| CI's database steps, fresh throwaway database, 39 migrations, 0 not run | `@jarvis/db` 482/482, `@jarvis/memory` 93/93, `@jarvis/api` 319/319, evaluation 13/13 |
+| CI's database steps, run locally on a fresh throwaway database, 39 migrations, 0 not run | 907 passed: `@jarvis/db` 482/482, `@jarvis/memory` 93/93, `@jarvis/api` 319/319, evaluation 13/13 |
+| Caddy config tests (`desktop-agent-caddy-p19`) | 5 passed |
 | `caddy validate` (Caddy 2.11.9) and `caddy fmt` | Valid, no change |
 | Live HTTPS, isolated stack built from this tree, feature off | 12/12: `/poll` 404 and unsigned; web `/`, `/healthz`, API live and ready 200; no redirect, `http://` on 3102 included (400); TLS refused without Caddy's CA |
-| The same, feature on | 17/17: unsigned `/poll` 401 `UNAUTHENTICATED`, without the version header 400; both signatures verified with the test key, and failed for a changed status, body or nonce |
+| The same, feature on (29 live HTTPS checks with the row above) | 17/17: unsigned `/poll` 401 `UNAUTHENTICATED`, without the version header 400; both signatures verified with the test key, and failed for a changed status, body or nonce |
 
 - The one failure is `office-ambient-occupancy-vo311` in `@jarvis/web`, a
   15-second timeout. It also fails alone on this 2-core machine. Nothing here
@@ -3041,9 +3054,8 @@ was added by this work.
 
 | Not run | Why |
 |---|---|
-| MSIX build, signature and publisher check | No PowerShell 7 or Windows SDK on this machine; the CI job does it on a push |
-| CI | Had not run when this was written |
-| Pairing, fingerprint confirmation, consent, Windows Hello, input, application launch, kill switch, lock, sign-out, shutdown, revocation, no-inbound-port on a paired agent, MSIX install and update | Need a dedicated Windows 11 test machine (§18.10, §19.6) |
+| MSIX build and signature check on this machine | No PowerShell 7 or Windows SDK here; CI did it instead (§22.5) |
+| Installing on a physical Windows 11 computer, pairing, fingerprint confirmation, physical consent, Windows Hello, real keyboard and mouse input, application launch, kill switch, lock, sign-out, shutdown, device revocation, no-inbound-port on a paired agent, MSIX update | Need a dedicated Windows 11 test machine (§18.10, §19.6) |
 
 ### 22.4 Risks found in review, not fixed
 
@@ -3055,4 +3067,28 @@ was added by this work.
 | `https://localhost:3102` sends only `/api/*` to the API | Socket.IO (`/socket.io`) goes to the web app there, where before every path went to the API. The web app calls the API on 3101 directly, so nothing configured today uses 3102 for sockets |
 
 The first two touch how consent is proved. A change there is a design decision
-for the owner.
+for the owner. PR #27 fixes none of the risks in this table.
+
+### 22.5 GitHub Actions evidence
+
+PR #27 was merged into `main` on 2026-11-29 as `f785616`. The `CI` workflow
+passed, both jobs, on the pull request (run `46265284818`, `ada5bfc`) and on
+`main` after the merge (run `46265928616`, `f785616`).
+
+| Job | Steps that passed in both runs |
+|---|---|
+| `Windows desktop agent (.NET, MSIX)`, `windows-latest` | Build with warnings as errors; the Core tests; the Windows tests; pack, sign with a test certificate and verify the MSIX; no-listener parser evidence; start-up opens no port; the port check refuses with no agent |
+| `Lint, typecheck, build and tests`, `ubuntu-latest` | Lint, typecheck, test-file typecheck, build; the workspace tests and contract slices, `@jarvis/api` among them; migrations; the PostgreSQL steps of `@jarvis/db`, `@jarvis/memory` and `@jarvis/api`; the memory evaluation; no PostgreSQL test skipped |
+
+- **No CI test counts are recorded here.** These results are the step outcomes
+  GitHub publishes. The job logs need a signed-in account and were not read, and
+  the runs showed no annotations and kept no artifacts. Every count in §22.2 is
+  local.
+- The 5 Caddy tests are part of `@jarvis/api`, so that step covers them. The 29
+  live HTTPS checks are local only: CI does not run them.
+- The MSIX was signed with a throwaway **test** certificate that the runner
+  trusted for the job. This shows that packing and signature verification work.
+  It is not a release signature, no package was kept, and none was installed on a
+  physical computer.
+- The runner is Windows Server, where the agent stops at its platform check. Its
+  "start-up opens no port" step says nothing about a paired agent.
