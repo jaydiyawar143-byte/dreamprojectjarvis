@@ -40,6 +40,19 @@ internal static class Platform
         return null;
     }
 
+    /// <summary>
+    /// Null when the agent may run with this integrity level; otherwise a
+    /// sentence for the person. Run as administrator, it could reach
+    /// administrator windows and would open applications with those rights;
+    /// a level that cannot be read is refused the same way.
+    /// </summary>
+    public static string? PrivilegeRefusal(int? integrity) => integrity switch
+    {
+        null or < 0 => "The agent could not check what rights it is running with, so it will not run.",
+        >= DesktopInspector.HighIntegrity => "The JARVIS desktop agent does not run as administrator. Start it normally.",
+        _ => null,
+    };
+
     public static string DataDirectory
     {
         get
