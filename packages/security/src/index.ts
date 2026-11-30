@@ -27,6 +27,9 @@ export {
   type SharedConnectionAuthzInput,
   type SharedConnectionAuthzDecision,
   type SharedConnectionDenyCode,
+  // n8n Phase B.2
+  n8nWorkflowPermissions,
+  N8N_GRANTABLE_BY_ROLE,
 } from "./shared-connection-authz.js";
 export { AuditLogger, redactAuditParams, type AuditObserver } from "./audit.js";
 export { ApprovalService } from "./approval.js";

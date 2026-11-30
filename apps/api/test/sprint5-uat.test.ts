@@ -10,7 +10,6 @@ import {
   MockGoogleAdsProvider,
   WhatsAppSendMessageTool,
   MockWhatsAppProvider,
-  N8nTriggerWorkflowTool,
   MockN8nProvider,
   mockKeyDeriver,
 } from "@jarvis/tools";
@@ -22,6 +21,7 @@ import type { ITool, ToolContext } from "@jarvis/core";
 import { createGoogleAuthRouter } from "../src/routes/google-auth.js";
 import { createWhatsAppRouter } from "../src/routes/whatsapp.js";
 import { createN8nRouter } from "../src/routes/n8n.js";
+import { preApprovedN8nTool } from "./helpers/preapproved-n8n.js";
 
 // ---------------------------------------------------------------------------
 // Sprint 5 Final Integration UAT
@@ -301,8 +301,8 @@ function makeSystem() {
 
   // --- n8n ------------------------------------------------------------------
   const n8nWorkflows = [
-    { id: "wf-alice", userId: ALICE, name: "Alice workflow", webhookPath: "alice-hook", isActive: true, createdAt: NOW },
-    { id: "wf-bob", userId: BOB, name: "Bob workflow", webhookPath: "bob-hook", isActive: true, createdAt: NOW },
+    { id: "wf-alice", userId: ALICE, name: "Alice workflow", webhookPath: "alice-hook", isActive: true, createdAt: NOW, tenantId: "org", instanceKey: "inst1" },
+    { id: "wf-bob", userId: BOB, name: "Bob workflow", webhookPath: "bob-hook", isActive: true, createdAt: NOW, tenantId: "org", instanceKey: "inst1" },
   ];
   const n8nExecutions: any[] = [];
   let n8nSeq = 0;
@@ -313,24 +313,37 @@ function makeSystem() {
     async listWorkflowsForUser(userId: string) {
       return n8nWorkflows.filter((w) => w.userId === userId);
     },
+    async listRunKeys(userId: string, workflowId: string) {
+      return n8nExecutions.filter((e: any) => e.userId === userId && e.workflowId === workflowId);
+    },
     async beginExecution(input: any) {
       const existing = n8nExecutions.find((e) => e.idempotencyKey === input.idempotencyKey);
       if (existing) return { record: existing, created: false };
       const record = {
         id: `exec-${++n8nSeq}`, ...input, remoteExecutionId: null, status: "TRIGGERED",
         callbackEventId: null, resultSummary: null, errorCode: null,
-        triggeredAt: NOW, completedAt: null,
+        triggeredAt: NOW, completedAt: null, transmittedAt: null, timedOutAt: null, toolExecutionId: null, lifecycleVersion: 1,
       };
       n8nExecutions.push(record);
       return { record, created: true };
     },
+    async markTransmitting(id: string) {
+      const e = n8nExecutions.find((x) => x.id === id);
+      if (!e || e.status !== "TRIGGERED" || e.callbackEventId !== null || e.transmittedAt !== null) return false;
+      e.transmittedAt = new Date();
+      return true;
+    },
     async markTriggered(id: string, remote: string | null, summary: string | null) {
       const e = n8nExecutions.find((x) => x.id === id);
-      if (e) { e.remoteExecutionId = remote; e.resultSummary = summary; }
+      if (!e || e.status !== "TRIGGERED" || e.callbackEventId !== null) return false;
+      e.remoteExecutionId = remote; e.resultSummary = summary;
+      return true;
     },
     async markFailed(id: string, code: string, msg: string) {
       const e = n8nExecutions.find((x) => x.id === id);
-      if (e) { e.status = "FAILED"; e.errorCode = code; e.resultSummary = msg; e.completedAt = new Date(); }
+      if (!e || e.status !== "TRIGGERED" || e.callbackEventId !== null) return false;
+      e.status = "FAILED"; e.errorCode = code; e.resultSummary = msg; e.completedAt = new Date();
+      return true;
     },
     async applyCallback(event: any) {
       const row = n8nExecutions.find((e) => e.id === event.executionId);
@@ -359,6 +372,7 @@ function makeSystem() {
 
   const n8nRouter = createN8nRouter({ tokenService } as never, {
     repo: n8nRepo as never,
+    access: { standing: async () => ({ read: true, scope: { tenantId: "org", instanceKey: "inst1" } }) },
     config: n8nConfig,
     auditLogger: auditLogger as never,
     now: () => NOW,
@@ -769,7 +783,7 @@ describe("UAT-2 WhatsApp: webhook validation, replay, isolation, approval-gated 
 describe("UAT-3 n8n: bidirectional flow, directional secrets, SSRF, idempotency, audit", () => {
   async function triggerFor(sys: System, userId: string, workflowId: string, payload: any = { x: 1 }) {
     const provider = new MockN8nProvider();
-    const tool = new N8nTriggerWorkflowTool(provider, sys.n8nRepo as never, mockKeyDeriver);
+    const tool = preApprovedN8nTool(provider, sys.n8nRepo as never, mockKeyDeriver);
     const result = await tool.execute({ workflowId, payload }, ctx(userId));
     return { provider, result };
   }
@@ -825,7 +839,7 @@ describe("UAT-3 n8n: bidirectional flow, directional secrets, SSRF, idempotency,
   it("3.5 IDEMPOTENCY: an identical repeated trigger does not re-run the workflow", async () => {
     const sys = makeSystem();
     const provider = new MockN8nProvider();
-    const tool = new N8nTriggerWorkflowTool(provider, sys.n8nRepo as never, mockKeyDeriver);
+    const tool = preApprovedN8nTool(provider, sys.n8nRepo as never, mockKeyDeriver);
 
     await tool.execute({ workflowId: "wf-alice", payload: { x: 1 } }, ctx(ALICE));
     const second = await tool.execute({ workflowId: "wf-alice", payload: { x: 1 } }, ctx(ALICE));
@@ -873,7 +887,7 @@ describe("UAT-3 n8n: bidirectional flow, directional secrets, SSRF, idempotency,
   it("3.9 APPROVAL: workflow trigger is gated by the real approval service", async () => {
     const sys = makeSystem();
     const { service, approvalRepo } = makeApprovalService();
-    const tool = new N8nTriggerWorkflowTool(
+    const tool = preApprovedN8nTool(
       new MockN8nProvider(), sys.n8nRepo as never, mockKeyDeriver
     ) as unknown as ITool;
 
@@ -926,7 +940,7 @@ describe("UAT-3 n8n: bidirectional flow, directional secrets, SSRF, idempotency,
     const err = Object.assign(new Error("gateway timeout"), {
       classified: { code: "TOOL_TIMEOUT", sideEffectPossible: true },
     });
-    const tool = new N8nTriggerWorkflowTool(
+    const tool = preApprovedN8nTool(
       new MockN8nProvider({ throwOnTrigger: err }), sys.n8nRepo as never, mockKeyDeriver
     );
     const result = await tool.execute({ workflowId: "wf-alice" }, ctx(ALICE));
@@ -942,7 +956,7 @@ describe("UAT-3 n8n: bidirectional flow, directional secrets, SSRF, idempotency,
     const err = Object.assign(new Error("connection refused"), {
       classified: { code: "NETWORK_ERROR", sideEffectPossible: false },
     });
-    const tool = new N8nTriggerWorkflowTool(
+    const tool = preApprovedN8nTool(
       new MockN8nProvider({ throwOnTrigger: err }), sys.n8nRepo as never, mockKeyDeriver
     );
     await tool.execute({ workflowId: "wf-alice" }, ctx(ALICE));
@@ -976,7 +990,7 @@ describe("UAT-4 Cross-integration isolation", () => {
     expect(waRead.body.data.count).toBe(0);
 
     const provider = new MockN8nProvider();
-    const tool = new N8nTriggerWorkflowTool(provider, sys.n8nRepo as never, mockKeyDeriver);
+    const tool = preApprovedN8nTool(provider, sys.n8nRepo as never, mockKeyDeriver);
     const trigger = await tool.execute({ workflowId: "wf-alice" }, ctx(BOB));
     expect(trigger.success).toBe(false);
     expect(provider.triggered).toHaveLength(0);
@@ -994,14 +1008,14 @@ describe("UAT-4 Cross-integration isolation", () => {
 
     // ...and does not reach Bob's n8n workflow.
     const provider = new MockN8nProvider();
-    const tool = new N8nTriggerWorkflowTool(provider, sys.n8nRepo as never, mockKeyDeriver);
+    const tool = preApprovedN8nTool(provider, sys.n8nRepo as never, mockKeyDeriver);
     expect((await tool.execute({ workflowId: "wf-bob" }, ctx(ALICE))).success).toBe(false);
   });
 
   it("4.3 an n8n workflow owner gains NO Google or WhatsApp access", async () => {
     const sys = makeSystem();
     const provider = new MockN8nProvider();
-    const tool = new N8nTriggerWorkflowTool(provider, sys.n8nRepo as never, mockKeyDeriver);
+    const tool = preApprovedN8nTool(provider, sys.n8nRepo as never, mockKeyDeriver);
     expect((await tool.execute({ workflowId: "wf-bob" }, ctx(BOB))).success).toBe(true);
 
     // Bob owns an n8n workflow but no Google connection and no WhatsApp number.
@@ -1030,7 +1044,7 @@ describe("UAT-4 Cross-integration isolation", () => {
   });
 
   async function triggerAlice(sys: System) {
-    const tool = new N8nTriggerWorkflowTool(new MockN8nProvider(), sys.n8nRepo as never, mockKeyDeriver);
+    const tool = preApprovedN8nTool(new MockN8nProvider(), sys.n8nRepo as never, mockKeyDeriver);
     await tool.execute({ workflowId: "wf-alice" }, ctx(ALICE));
   }
 
@@ -1060,7 +1074,7 @@ describe("UAT-5 Approval boundary across all integrations", () => {
     },
     {
       name: "n8n.trigger",
-      tool: new N8nTriggerWorkflowTool(
+      tool: preApprovedN8nTool(
         new MockN8nProvider(), sys.n8nRepo as never, mockKeyDeriver
       ) as unknown as ITool,
       params: { workflowId: "wf-alice", payload: {} },
@@ -1182,7 +1196,7 @@ describe("UAT-6 Secrets never reach a client response", () => {
 
   it("6.4 n8n responses carry no secret and no webhook path", async () => {
     const sys = makeSystem();
-    const tool = new N8nTriggerWorkflowTool(new MockN8nProvider(), sys.n8nRepo as never, mockKeyDeriver);
+    const tool = preApprovedN8nTool(new MockN8nProvider(), sys.n8nRepo as never, mockKeyDeriver);
     await tool.execute({ workflowId: "wf-alice" }, ctx(ALICE));
 
     for (const path of ["/workflows", "/executions", `/executions/${sys.n8nExecutions[0].id}`]) {
@@ -1214,7 +1228,7 @@ describe("UAT-6 Secrets never reach a client response", () => {
       await new WhatsAppSendMessageTool(
         new MockWhatsAppProvider(), { async isAuthorized() { return true; } }, WA_PHONE
       ).execute({ to: "15550101234", body: "hi" }, ctx(ALICE)),
-      await new N8nTriggerWorkflowTool(
+      await preApprovedN8nTool(
         new MockN8nProvider(), sys.n8nRepo as never, mockKeyDeriver
       ).execute({ workflowId: "wf-alice" }, ctx(ALICE)),
     ];

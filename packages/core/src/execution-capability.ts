@@ -239,6 +239,14 @@ export type CapabilityResolution =
 /** The one tool that triggers a caller's registered workflow (`N8nTriggerWorkflowTool`). */
 const WORKFLOW_RUNNER_TOOL_ID = "n8n.trigger";
 
+/**
+ * UEE-4.2C — what `ToolExecutor` answers for a tool id its registry does not hold
+ * (`status: "failed"`, no result). The executor is byte-pinned, so the text is
+ * stated here and a test in @jarvis/tools runs the real executor to prove the two
+ * are the same string.
+ */
+export const TOOL_NOT_FOUND_ERROR = "Tool not found";
+
 /** The id a workflow capability has: the tool namespace cannot produce it. */
 const WORKFLOW_ID_PREFIX = "n8n.workflow:";
 
@@ -589,10 +597,13 @@ export interface UnifiedOutcomeFailure {
    * What kind of failure, so a router can tell a refusal from a broken tool.
    *   refused      permission or approval said no; nothing ran
    *   not_run      it never reached the tool (unavailable, not asked for, bad input)
+   *   tool_not_found  no such tool is registered (UEE-4.2C). Nothing ran, but this is a
+   *                FAILURE, not a prevention: no policy, permission or approval stopped
+   *                anything — the call named something that does not exist
    *   tool_failed  the tool ran and reported failure
    *   timed_out    a READ that ran out of time (a write that does is `uncertain`)
    */
-  kind: "refused" | "not_run" | "tool_failed" | "timed_out";
+  kind: "refused" | "not_run" | "tool_not_found" | "tool_failed" | "timed_out";
   /** A stable code and a fixed sentence (`classifyToolFailure`), never a provider's words. */
   code: string;
   message: string;
@@ -644,8 +655,8 @@ export function isSafeToRetryOutcome(outcome: UnifiedExecutionOutcome): boolean 
 /**
  * Project one `ToolExecutionResult` into the unified contract.
  *
- * Pure, and NOT wired to anything: no surface calls it yet (the normalizer that
- * applies it to chat and task responses is a later stage). It reads the status,
+ * Pure. Its shipped consumer is the orchestrator's execution summary; UEE-4.1
+ * turns that summary into aggregate counts and a fixed client report. It reads the status,
  * whether the result says success, the two metadata flags below, and ids. It
  * does not read the result's data, and it does not repeat the tool's words.
  *
@@ -764,7 +775,17 @@ export function outcomeFromToolExecution(
       // it ran out of time): the request may have started. The row says it; a sentence is not read for it.
       if (capability.kind === "n8n_workflow" && (workflowRun === "TRIGGERED" || workflowRun === "TIMED_OUT")) return uncertain("outcome_unknown");
       // The executor refused before the tool ran (not found, invalid input, shutting down).
-      if (!execution.result) return failed("not_run", "none", false);
+      if (!execution.result) {
+        // UEE-4.2C — a tool that is not registered is a FAILURE, never a prevention: no policy, permission
+        // or approval stopped anything, so it must not read as "prevented" and let a turn report success.
+        // It is told apart by the executor's own fixed answer (compared by equality, never a tool's or a
+        // provider's words) together with the absence of any result; a drift test pins the constant to the
+        // real executor. Invalid input and a shutting-down service stay "not_run".
+        if (execution.error === TOOL_NOT_FOUND_ERROR) {
+          return failed("tool_not_found", "none", false, { code: "TOOL_NOT_FOUND", message: "That tool is not available." });
+        }
+        return failed("not_run", "none", false);
+      }
       return readOnly ? failed("tool_failed", "none", true) : failed("tool_failed", "possible", false);
     }
 

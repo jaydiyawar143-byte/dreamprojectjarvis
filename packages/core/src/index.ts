@@ -32,6 +32,8 @@ export * from "./types/meta-ads.js";
 export * from "./types/google-ads.js";
 export * from "./types/whatsapp.js";
 export * from "./types/n8n.js";
+export * from "./types/n8n-grants.js";
+export * from "./types/n8n-access.js";
 export * from "./types/tool-execution.js";
 export * from "./types/reconciliation.js";
 export * from "./lifecycle.js";
@@ -124,16 +126,35 @@ export * from "./capability-catalog.js";
 // the planner and ToolExecutor. There is deliberately no skill runtime.
 export * from "./types/skill.js";
 export * from "./capability-presentation.js";
+// UEE Phase 1E — the customer-safe answer to a specific capability question.
+export * from "./capability-answer.js";
+// n8n workflow discovery: the states, the safe summary, the input contract and the mapping of a request.
+export * from "./n8n-workflow-discovery.js";
+// n8n Phase B.2 — connection identity, version review and permission names.
+export * from "./n8n-workflow-identity.js";
+// Which addresses and host names may be reached: shared by the browser and n8n.
+export * from "./net/ip-rules.js";
+export * from "./net/host-rules.js";
+// Phase 2A — one classification of an integration view, for every screen.
+export * from "./integration-status.js";
 // S5 — Execution Outcome & Evaluation. An OBSERVER: a pure projection over
 // audit rows that already exist, plus the one explicit user signal. It
 // executes nothing and feeds nothing back into planning.
 export * from "./execution-outcome.js";
 // UEE-1 — execution capability descriptors and the unified execution outcome.
-// Pure vocabulary and two pure functions (`deriveCapabilities`,
-// `outcomeFromToolExecution`) for the Unified Execution Engine to come: nothing
-// here executes, routes or reaches anything, and nothing calls it yet. The
-// outcome is `UnifiedExecutionOutcome` because `ExecutionOutcome` above is S5's.
+// Pure vocabulary and pure functions (`deriveCapabilities`,
+// `outcomeFromToolExecution`): nothing here executes, routes or reaches
+// anything. The orchestrator's execution summary calls the normalizer, and
+// UEE-4.1 turns that summary into counts and a fixed report. The outcome is
+// `UnifiedExecutionOutcome` because `ExecutionOutcome` above is S5's.
 export * from "./execution-capability.js";
+// UEE-4.1 — the pure bridge from a normalized outcome to aggregate counts and
+// the fixed sentence a client may show. It never reads a payload or a model
+// message, and it changes no execution.
+export * from "./execution-report.js";
+// UEE-4.2A — the one result-to-report helper for an APPROVED action, used by the
+// chat CONFIRM branch and the Confirm endpoint alike.
+export * from "./approved-execution-report.js";
 // S6 — Objective Evaluation, Phase 1: objective extraction. A fixed-rule
 // reader of the user's own request, for a READ-ONLY evaluation after the fact.
 // No model, no I/O; it decides, authorizes and plans nothing.
@@ -235,3 +256,17 @@ export * from "./tool-failure-classifier.js";
 export * from "./integration-health-snapshot.js";
 export * from "./log-hash.js";
 export * from "./utils/mask-identifier.js";
+// A3 — what an n8n.trigger approval is bound to beyond its parameters.
+export {
+  N8N_TRIGGER_TOOL_ID,
+  N8nApprovalBindingSchema,
+  n8nApprovalBinding,
+  sameN8nDestination,
+  n8nApprovedRun,
+  n8nApprovedRunLines,
+  n8nTriggerStatement,
+  N8nApprovalAlreadyWaitingError,
+  type N8nApprovalBinding,
+  type N8nApprovedRun,
+} from "./n8n-approval-binding.js";
+export { n8nPayloadForms, type N8nPayloadForms } from "./n8n-payload.js";

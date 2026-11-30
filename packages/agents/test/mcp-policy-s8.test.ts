@@ -61,14 +61,16 @@ describe("the MCP grant", () => {
     //     self.describe = 35.
     // Every other allowlist is the size it was.
     expect(sizes).toEqual({
-      "conversational-assistant": 74 + 15 + MCP_READ_TOOLS.length,
+      // Phase 1F/1G — plus `tasks.create` and `tasks.update`, the to-do writes, general assistant only.
+      "conversational-assistant": 74 + 15 + 2 + 1 + MCP_READ_TOOLS.length,
       "meta-ads-agent": 27,
       "google-ads-agent": 40,
       "knowledge-agent": 5,
       "analytics-agent": 22,
       // Phase 18.2 — plus the three workflow library tools; 18.3B inspect and propose;
       // 18.4 match and the four draft tools.
-      "automation-agent": 23,
+      // n8n B.3 — plus the eight workflow access tools.
+      "automation-agent": 24 + 8,
       "communication-agent": 13,
       "browser-agent": 15,
       "location-agent": 20,
@@ -81,13 +83,14 @@ describe("the MCP grant", () => {
 });
 
 describe("scheduled work", () => {
-  it("may reach everything any agent may call — except the MCP group and what speech may not start", () => {
+  it("may reach everything any agent may call — except the MCP group, what speech may not start and what only a card may start", () => {
     // Phase 18.3A — a task can outlive the spoken turn that scheduled it, so
     // the tools on the voice list are not task tools (see schedulableToolIds).
     const spokenNever = Object.keys(VOICE_REFUSED_TOOLS);
     const union = Object.values(AGENT_POLICIES).flatMap((policy) => [...policy.allowedTools]);
     const expected = new Set(
-      union.filter((id) => !(MCP_READ_TOOLS as readonly string[]).includes(id) && !spokenNever.includes(id))
+      // A3 — a workflow runs only from its approval card's Confirm.
+      union.filter((id) => !(MCP_READ_TOOLS as readonly string[]).includes(id) && !spokenNever.includes(id) && id !== "n8n.trigger")
     );
     const schedulable = schedulableToolIds();
     expect([...schedulable].sort()).toEqual([...expected].sort());

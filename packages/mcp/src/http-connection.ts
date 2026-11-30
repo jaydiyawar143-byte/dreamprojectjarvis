@@ -39,6 +39,10 @@
 //  3. EVERY WAIT IS BOUNDED. Connect, one call and one page each carry a fixed
 //     timeout, and the listing is capped in both pages and tools, so a server
 //     that answers forever cannot exhaust the caller.
+//
+//  4. NO REDIRECT IS FOLLOWED AND NO REPLY IS UNBOUNDED (n8n Phase B.4-1.2):
+//     every request the SDK makes goes through `guardMcpFetch`. A reply over
+//     the limit ends the session and fails as RESPONSE_TOO_LARGE.
 // ---------------------------------------------------------------------------
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -50,6 +54,7 @@ import { UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js";
 import { McpError, ErrorCode } from "@modelcontextprotocol/sdk/types.js";
 import { mcpFailure, type McpCallResult, type McpFailure } from "@jarvis/core";
 import { failureFromError, normalizeCallResult } from "./normalize.js";
+import { guardMcpFetch, McpTransportRefusal } from "./http-guard.js";
 
 /** Fixed, conservative bounds. Nothing here is configured at runtime. */
 export const MCP_HTTP_BOUNDS = Object.freeze({
@@ -61,6 +66,8 @@ export const MCP_HTTP_BOUNDS = Object.freeze({
   maxListPages: 10,
   /** …and tools it may hold across them. */
   maxListedTools: 200,
+  /** One reply, or one event on the standing stream (a full tool listing fits many times). */
+  maxResponseBytes: 8 * 1024 * 1024,
 });
 
 /** A discovered tool. `readOnly` is the server's own HINT, never a permission. */
@@ -97,6 +104,8 @@ export interface HttpMcpConnectionOptions {
   callTimeoutMs?: number;
   maxListPages?: number;
   maxListedTools?: number;
+  /** Lowers the reply limit (tests). It can never raise it. */
+  maxResponseBytes?: number;
   /** Reported to the server during initialize. */
   clientInfo?: { name: string; version: string };
   /**
@@ -268,6 +277,12 @@ function deadline(signal: AbortSignal | undefined, ms: number): { signal: AbortS
   return { signal: combined, clear: () => clearTimeout(timer) };
 }
 
+/** One SDK session, and why it was ended if it was ended for its reply's size. */
+interface Session {
+  client: Client;
+  tooLarge: boolean;
+}
+
 /**
  * One remote MCP server over Streamable HTTP.
  *
@@ -287,8 +302,9 @@ export class HttpMcpConnection {
   private readonly maxListPages: number;
   private readonly maxListedTools: number;
   private readonly fetchImpl: McpFetch | undefined;
+  private readonly maxResponseBytes: number;
 
-  private client: Client | null = null;
+  private session: Session | null = null;
   private transport: StreamableHTTPClientTransport | null = null;
   private ready = false;
 
@@ -301,6 +317,7 @@ export class HttpMcpConnection {
     this.maxListPages = clamp(options.maxListPages, MCP_HTTP_BOUNDS.maxListPages);
     this.maxListedTools = clamp(options.maxListedTools, MCP_HTTP_BOUNDS.maxListedTools);
     this.fetchImpl = options.fetch;
+    this.maxResponseBytes = Math.min(clamp(options.maxResponseBytes, MCP_HTTP_BOUNDS.maxResponseBytes), MCP_HTTP_BOUNDS.maxResponseBytes);
   }
 
   /** The endpoint this connection is confined to. Safe to log — no token in it. */
@@ -313,31 +330,51 @@ export class HttpMcpConnection {
   }
 
   async connect(signal?: AbortSignal): Promise<McpConnectResultLike> {
-    if (this.ready && this.client) return { ok: true };
+    if (this.ready && this.session) return { ok: true };
 
+    const client = new Client(this.clientInfo, { capabilities: {} });
+    const session: Session = { client, tooLarge: false };
+    const inner = this.fetchImpl ?? ((input: string | URL | Request, init?: RequestInit) => globalThis.fetch(input, init));
     const transport = new StreamableHTTPClientTransport(this.endpoint, {
       requestInit: { headers: this.headers },
-      ...(this.fetchImpl ? { fetch: this.fetchImpl } : {}),
+      fetch: guardMcpFetch(inner, this.maxResponseBytes, () => this.discard(session)),
     });
-    const client = new Client(this.clientInfo, { capabilities: {} });
 
     const bound = deadline(signal, this.connectTimeoutMs);
     try {
       await client.connect(transport, { signal: bound.signal, timeout: this.connectTimeoutMs });
-      this.client = client;
+      if (session.tooLarge) return { ok: false, failure: mcpFailure("RESPONSE_TOO_LARGE") };
+      this.session = session;
       this.transport = transport;
       this.ready = true;
       return { ok: true };
     } catch (error) {
       // A half-open session is discarded, never left for the next call to find.
       this.ready = false;
-      this.client = null;
+      this.session = null;
       this.transport = null;
       await transport.close().catch(() => undefined);
-      return { ok: false, failure: failureFromRemote(error, "connect") };
+      return { ok: false, failure: this.failed(error, "connect", session) };
     } finally {
       bound.clear();
     }
+  }
+
+  /** A reply was over the limit: end that session, which rejects what is waiting on it. */
+  private discard(session: Session): void {
+    session.tooLarge = true;
+    if (this.session === session) {
+      this.ready = false;
+      this.session = null;
+      this.transport = null;
+    }
+    setTimeout(() => void session.client.close().catch(() => undefined), 0);
+  }
+
+  private failed(error: unknown, phase: "connect" | "call", session: Session): McpFailure {
+    if (session.tooLarge) return mcpFailure("RESPONSE_TOO_LARGE");
+    if (error instanceof McpTransportRefusal) return mcpFailure("REMOTE_ERROR");
+    return failureFromRemote(error, phase);
   }
 
   /**
@@ -348,7 +385,9 @@ export class HttpMcpConnection {
   async listTools(signal?: AbortSignal): Promise<HttpMcpResult<HttpMcpListing>> {
     const connected = await this.connect(signal);
     if (!connected.ok) return connected;
-    const client = this.client!;
+    const session = this.session;
+    if (!session) return { ok: false, failure: mcpFailure("RESPONSE_TOO_LARGE") };
+    const client = session.client;
 
     const tools: HttpMcpTool[] = [];
     const seen = new Set<string>();
@@ -388,7 +427,7 @@ export class HttpMcpConnection {
         data: { tools, serverInfo: normalizeServerInfo(client), truncated },
       };
     } catch (error) {
-      return { ok: false, failure: failureFromRemote(error, "call") };
+      return { ok: false, failure: this.failed(error, "call", session) };
     } finally {
       bound.clear();
     }
@@ -405,7 +444,9 @@ export class HttpMcpConnection {
     }
     const connected = await this.connect(signal);
     if (!connected.ok) return connected;
-    const client = this.client!;
+    const session = this.session;
+    if (!session) return { ok: false, failure: mcpFailure("RESPONSE_TOO_LARGE") };
+    const client = session.client;
 
     const bound = deadline(signal, this.callTimeoutMs);
     try {
@@ -416,7 +457,7 @@ export class HttpMcpConnection {
       );
       return normalizeCallResult(result);
     } catch (error) {
-      return { ok: false, failure: failureFromRemote(error, "call") };
+      return { ok: false, failure: this.failed(error, "call", session) };
     } finally {
       bound.clear();
     }
@@ -427,7 +468,7 @@ export class HttpMcpConnection {
     this.ready = false;
     const transport = this.transport;
     this.transport = null;
-    this.client = null;
+    this.session = null;
     if (transport) await transport.close().catch(() => undefined);
   }
 }

@@ -404,8 +404,16 @@ export interface LibraryAllowlistRegistry {
     webhookPath: string;
     entryRef: string;
     versionId: string;
+    /** n8n Phase B.2 — the connection the row is bound to, from the server alone. */
+    tenantId: string;
+    instanceKey: string;
   }): Promise<{ outcome: "created" | "unchanged" | "updated" | "conflict" }>;
-  findLibraryRegistrations(userId: string, entryRefs: string[]): Promise<Array<{ entryRef: string; versionId: string | null }>>;
+  /** With `binding`, only rows bound to that connection count as registered. */
+  findLibraryRegistrations(
+    userId: string,
+    entryRefs: string[],
+    binding?: { tenantId: string; instanceKey: string }
+  ): Promise<Array<{ entryRef: string; versionId: string | null }>>;
 }
 
 /** The page-only apply path's port: run the change once its approval was consumed by the tool. */

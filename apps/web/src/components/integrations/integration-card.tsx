@@ -154,6 +154,16 @@ export function IntegrationCard({
           <span data-testid={`integration-connection-${integration.id}`} className="text-sys-dim">
             {CONNECTION_LABEL[integration.connection]}
           </span>
+          {integration.verification ? (
+            <span
+              data-testid={`integration-verification-${integration.id}`}
+              className="text-sys-dim"
+            >
+              {integration.verification.basis === "provider"
+                ? "Checked with the provider"
+                : "Checked stored connection only"}
+            </span>
+          ) : null}
           {!integration.configComplete && integration.missingConfig.length > 0 && (
             <span
               data-testid={`integration-missing-${integration.id}`}

@@ -39,7 +39,7 @@
 // check, same approval gate.
 // ---------------------------------------------------------------------------
 
-import { JARVIS_TASK_CREATOR, type Role, type TaskStatus } from "@jarvis/core";
+import { JARVIS_TASK_CREATOR, N8N_TRIGGER_TOOL_ID, capabilityRefForTool, type Role, type TaskStatus, type WorkflowRunReader } from "@jarvis/core";
 import { DEFAULT_TOOL_EXECUTION_TIMEOUT_MS } from "@jarvis/tools";
 import type { PrismaTaskRepository, TaskRecord } from "@jarvis/db";
 import type { TaskService } from "./task-service.js";
@@ -107,6 +107,13 @@ export interface TaskSchedulerDeps {
    */
   audit?: { findExecutionOutcome: AuditEvidenceLookup };
   /**
+   * UEE-4.2C — what JARVIS recorded about an n8n run, found by the task owner and
+   * the executor's id. A task whose tool is a workflow trigger is settled from THAT
+   * record and never from the executor's audit row, which says only that the trigger
+   * was ACCEPTED. Absent: such a task is never settled from the audit row either.
+   */
+  workflowRuns?: WorkflowRunReader;
+  /**
    * V2.3 - how long AFTER the executor's enforced deadline a RUNNING task
    * must sit before its outcome is reconciled. 0 or negative disables
    * RUNNING recovery.
@@ -157,6 +164,10 @@ export interface RunningRecoveryOutcome {
  * would reconcile a live execution, so the margin is deliberately generous.
  */
 export const DEFAULT_RUNNING_RECOVERY_GRACE_MS = 120_000;
+
+/** UEE-4.2C — how many stale RUNNING tasks one page reads, and how many pages one sweep reads at most. */
+const RECOVERY_PAGE_SIZE = 20;
+const MAX_RECOVERY_PAGES = 5;
 
 export type SchedulerLog = (
   level: "info" | "warn",
@@ -416,19 +427,29 @@ export class TaskSchedulerService {
     const staleAfterMs = DEFAULT_TOOL_EXECUTION_TIMEOUT_MS + this.runningRecoveryGraceMs;
     const startedBefore = new Date(this.now().getTime() - staleAfterMs);
 
-    const stale = await this.deps.tasks.findStaleRunning(JARVIS_TASK_CREATOR, startedBefore);
-    if (stale.length === 0) return [];
-
-    this.log("info", "task_scheduler_running_recovery_started", {
-      candidates: stale.length,
-      staleAfterMs,
-      executionDeadlineMs: DEFAULT_TOOL_EXECUTION_TIMEOUT_MS,
-      graceMs: this.runningRecoveryGraceMs,
-    });
-
     const outcomes: RunningRecoveryOutcome[] = [];
-    for (const task of stale) {
-      outcomes.push(await this.reconcileOne(task, staleAfterMs));
+    let after: Date | undefined;
+    // UEE-4.2C — a task left RUNNING on purpose (a workflow still awaiting its callback) stays a
+    // candidate on every sweep. Paging past the oldest ones, a bounded number of times, keeps them
+    // from starving the tasks behind them; a short page means there is nothing further to read.
+    for (let page = 0; page < MAX_RECOVERY_PAGES; page++) {
+      const stale = await this.deps.tasks.findStaleRunning(JARVIS_TASK_CREATOR, startedBefore, RECOVERY_PAGE_SIZE, after);
+      if (stale.length === 0) break;
+
+      if (page === 0) {
+        this.log("info", "task_scheduler_running_recovery_started", {
+          candidates: stale.length,
+          staleAfterMs,
+          executionDeadlineMs: DEFAULT_TOOL_EXECUTION_TIMEOUT_MS,
+          graceMs: this.runningRecoveryGraceMs,
+        });
+      }
+      for (const task of stale) {
+        outcomes.push(await this.reconcileOne(task, staleAfterMs));
+      }
+      const last = stale[stale.length - 1]!.startedAt;
+      if (stale.length < RECOVERY_PAGE_SIZE || !last) break;
+      after = last;
     }
     return outcomes;
   }
@@ -439,6 +460,12 @@ export class TaskSchedulerService {
     staleAfterMs: number
   ): Promise<RunningRecoveryOutcome> {
     const ageMs = task.startedAt ? this.now().getTime() - task.startedAt.getTime() : null;
+
+    // UEE-4.2C — a workflow trigger's audit row says the trigger was ACCEPTED, not that the
+    // workflow finished. Its task is settled from the persisted run, never from that row.
+    if (task.toolId && capabilityRefForTool({ id: task.toolId, risk: "EXTERNAL_SIDE_EFFECT" }).kind === "n8n_workflow") {
+      return this.reconcileWorkflowTask(task, staleAfterMs, ageMs);
+    }
 
     // No executionId means the executor was never even named for this task -
     // a RUNNING state set by hand, or a run that died before the claim wrote
@@ -494,9 +521,87 @@ export class TaskSchedulerService {
       return { taskId: task.id, outcome: "reconciled", newStatus };
     }
 
-    // No evidence past the window. The executor was entered and its outcome
-    // cannot be established. This is NOT a failure and must never be recorded
-    // as one.
+    return this.markUnresolved(task, base);
+  }
+
+  /**
+   * UEE-4.2C — one stale RUNNING task whose tool is a workflow trigger.
+   *
+   *   run SUCCEEDED   -> complete the task
+   *   run FAILED      -> fail the task
+   *   run TRIGGERED   -> leave it RUNNING: accepted, awaiting its signed callback
+   *   run TIMED_OUT   -> leave it RUNNING: uncertain, and a late callback may still settle it
+   *   no run found    -> UNRESOLVED, exactly as before (the trigger left no record at all)
+   *
+   * Nothing here turns a timeout into a terminal state: that is deliberately never automatic.
+   * The run is read by the task OWNER and the executor's id, and a read that fails is not a
+   * reason to settle anything: the task is left as it is.
+   */
+  private async reconcileWorkflowTask(
+    task: TaskRecord,
+    staleAfterMs: number,
+    ageMs: number | null
+  ): Promise<RunningRecoveryOutcome> {
+    const base = {
+      taskId: task.id,
+      executionId: task.executionId,
+      previousStatus: task.status,
+      auditEvidenceFound: false,
+      ageMs,
+      staleAfterMs,
+    };
+
+    let run: { status: string } | null = null;
+    if (task.executionId && this.deps.workflowRuns) {
+      try {
+        run = await this.deps.workflowRuns.findRunByToolExecution(task.userId, task.executionId);
+      } catch {
+        this.log("warn", "task_scheduler_running_recovery_skipped", { ...base, recoveryReason: "workflow_run_unreadable" });
+        return { taskId: task.id, outcome: "skipped" };
+      }
+    }
+
+    if (run === null) return this.markUnresolved(task, base);
+
+    if (run.status === "SUCCEEDED" || run.status === "FAILED") {
+      const settled =
+        run.status === "SUCCEEDED"
+          ? await this.deps.taskService.completeTask(task.userId, task.id)
+          : await this.deps.taskService.failTask(task.userId, task.id, "The workflow reported a failure.");
+      if (!settled.ok) {
+        // A callback, or another sweep, settled it first: one winner, never retried.
+        this.log("info", "task_scheduler_running_recovery_skipped", { ...base, recoveryReason: "already_settled_by_another_writer" });
+        return { taskId: task.id, outcome: "skipped" };
+      }
+      const newStatus: TaskStatus = run.status === "SUCCEEDED" ? "COMPLETED" : "FAILED";
+      this.log("info", "task_scheduler_running_recovery_reconciled", { ...base, newStatus, recoveryReason: `workflow_run_${run.status.toLowerCase()}` });
+      return { taskId: task.id, outcome: "reconciled", newStatus };
+    }
+
+    // TRIGGERED, TIMED_OUT, or a status this does not know: not confirmed, so not settled.
+    this.log("info", "task_scheduler_running_recovery_awaiting_workflow", {
+      ...base,
+      recoveryReason: run.status === "TRIGGERED" || run.status === "TIMED_OUT" ? `workflow_run_${run.status.toLowerCase()}` : "workflow_run_status_unrecognised",
+    });
+    return { taskId: task.id, outcome: "skipped" };
+  }
+
+  /**
+   * No evidence past the window. The executor was entered and its outcome
+   * cannot be established. This is NOT a failure and must never be recorded
+   * as one.
+   */
+  private async markUnresolved(
+    task: TaskRecord,
+    base: {
+      taskId: string;
+      executionId: string | null;
+      previousStatus: TaskStatus;
+      auditEvidenceFound: boolean;
+      ageMs: number | null;
+      staleAfterMs: number;
+    }
+  ): Promise<RunningRecoveryOutcome> {
     const unresolved = await this.deps.taskService.unresolveTask(
       task.userId,
       task.id,
@@ -580,6 +685,15 @@ export class TaskSchedulerService {
         );
       }
       return { taskId: task.id, outcome: "not_planned", detail: plan.reason };
+    }
+
+    // A3 — nobody is present at a scheduled run, and a workflow runs only from a
+    // person's own confirmation. Its words never spend an earlier approval.
+    if (plan.toolId === N8N_TRIGGER_TOOL_ID) {
+      const reason = "A scheduled run cannot trigger a workflow: confirm it on screen instead.";
+      const started = await this.deps.taskService.startTask(task.userId, task.id);
+      if (started.ok) await this.deps.taskService.failTask(task.userId, task.id, reason);
+      return { taskId: task.id, outcome: "execution_refused", detail: reason };
     }
 
     const result = await this.deps.execution.executeTask(task.userId, task.id, {

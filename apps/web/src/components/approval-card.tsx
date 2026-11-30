@@ -26,7 +26,7 @@
 // self-approval whatever a client sends.
 // ---------------------------------------------------------------------------
 
-import { useState } from "react";
+import React, { useState } from "react";
 import {
   GoogleWritePlanDetail,
   isGoogleWriteApproval,
@@ -103,6 +103,10 @@ export function ApprovalCard({
   // behaves as it always did.
   const independent = approval.needsIndependentApproval === true;
   const mayApprove = approval.canApprove !== false;
+  // A3 — a workflow run starts only from its chat card's Confirm. Approving it
+  // here would run nothing (the server refuses), so it is not offered. Another
+  // person's approval of an Organization's change is a different step.
+  const cardOnly = approval.toolId === "n8n.trigger" && !independent;
 
   const effectiveStatus: ApprovalUiState =
     ui !== "idle"
@@ -203,6 +207,18 @@ export function ApprovalCard({
       <p data-testid="approval-summary" className="text-sm text-white/90">
         {approval.actionSummary}
       </p>
+
+      {/* A3 — what an n8n run is approved for, from the server's summary. */}
+      {approval.toolId === "n8n.trigger" && approval.detailLines?.length ? (
+        <dl data-testid="approval-details" className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-sys-dim">
+          {approval.detailLines.map((line) => (
+            <React.Fragment key={line.label}>
+              <dt>{line.label}</dt>
+              <dd className="break-all">{line.value}</dd>
+            </React.Fragment>
+          ))}
+        </dl>
+      ) : null}
 
       <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-sys-dim">
         {approval.requestedBy && (
@@ -313,7 +329,24 @@ export function ApprovalCard({
         </div>
       )}
 
-      {!decided && mayApprove && (
+      {!decided && mayApprove && cardOnly && (
+        <div className="space-y-2 pt-1">
+          <p data-testid="approval-card-only" className="text-xs text-amber-300/90">
+            A workflow runs only from the Confirm button on its card in the chat
+            that asked for it. It cannot be approved or run from here.
+          </p>
+          <button
+            data-testid="reject-button"
+            disabled={busy}
+            onClick={() => decide("reject")}
+            className="sys-focus rounded-md border border-sys-line bg-white/[0.03] px-3.5 py-1.5 font-mono text-xs uppercase tracking-hud text-sys-text/85 transition-colors enabled:hover:border-red-400/40 enabled:hover:text-red-300 disabled:opacity-45"
+          >
+            {busy && ui === "rejecting" ? "Rejecting…" : "Reject"}
+          </button>
+        </div>
+      )}
+
+      {!decided && mayApprove && !cardOnly && (
         // Reject FIRST in the DOM and on screen. Approve is the irreversible
         // one, and putting it under the reading hand's default landing spot is
         // how an accidental confirmation happens.

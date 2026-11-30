@@ -277,6 +277,7 @@ export class MarketingCampaignCreateTool extends MarketingTool {
       "Create campaign workspace",
       "Create a campaign workspace in JARVIS: a named place that holds a campaign's brief, its content calendar, its research and its reports. " +
         "This is JARVIS's own record. It does NOT create a campaign in Meta or Google Ads and spends nothing. " +
+        "It stores only: name, objective, brief, channels, start and end dates, status, and linked Meta campaign ids. It does NOT store a budget, ad sets, targeting, creatives or a full Meta campaign proposal, so it is not a saved Meta proposal. " +
         "Use it only when the user asks for a campaign or workspace to be created.",
       [{ name: "name", type: "string", description: "The campaign's name, in the user's words.", required: true }, ...CAMPAIGN_PARAMS, PROJECT_PARAM],
       marketing,
@@ -449,11 +450,13 @@ export class MarketingContentUpdateTool extends MarketingTool {
     super(
       MARKETING_TOOL_IDS.contentUpdate,
       "Edit content item",
-      "Change one content item on the calendar: its copy, channel, date, time, notes or status. Send only the fields that change; an empty string clears a date, time, link or note. " +
+      "Change one EXISTING content item on the marketing content calendar: its copy, channel, date, time, notes or status. Send only the fields that change; an empty string clears a date, time, link or note. " +
+        "This is NOT for tasks, to-dos or reminders (use tasks.create for a to-do), and a priority is not a field of a content item. " +
+        "The contentId must be an id a calendar tool returned (marketing.content.list or marketing.content.plan) — never a title, a name or an id you made up; if you do not have one, list the calendar first. " +
         "Status may be set to IDEA, DRAFT, READY or ARCHIVED — never to published: an item becomes published only by an approved publish, or when the user says they posted it themselves. " +
         "Changing the copy of a ready item returns it to a draft. A published item cannot be changed.",
       [
-        { name: "contentId", type: "string", description: "The item's id, from the calendar.", required: true },
+        { name: "contentId", type: "string", description: "The id of an existing content item, exactly as a calendar tool returned it. Never a title.", required: true },
         { name: "title", type: "string", description: "New title.", required: false },
         { name: "channel", type: "string", description: "New channel.", required: false },
         { name: "format", type: "string", description: "New format.", required: false },
@@ -462,7 +465,7 @@ export class MarketingContentUpdateTool extends MarketingTool {
         { name: "notes", type: "string", description: "Internal notes, or empty to clear.", required: false },
         { name: "scheduledDate", type: "string", description: "YYYY-MM-DD, or empty to take it off the calendar.", required: false },
         { name: "scheduledTime", type: "string", description: "HH:MM (24-hour), or empty to clear.", required: false },
-        { name: "status", type: "string", description: "IDEA, DRAFT, READY or ARCHIVED.", required: false },
+        { name: "status", type: "string", description: "IDEA, DRAFT, READY or ARCHIVED. Never a priority such as HIGH.", required: false },
         PROJECT_PARAM,
       ],
       marketing,
@@ -732,7 +735,8 @@ export class MarketingReportGenerateTool extends MarketingTool {
       "Generate and save a marketing report for a period: totals, the change against the period before, a per-campaign table, the workspace's content for the period, and where every figure came from. " +
         "PERFORMANCE is the working report; CLIENT is the same verified figures laid out to hand to a client. " +
         "The figures are read live from the connected ad account and computed by JARVIS — never write, adjust or fill in a number yourself. " +
-        "A provider that could not be read is listed in the report as not included, with the reason. Generating a report changes nothing in any ad account and publishes nothing.",
+        "A provider that could not be read is listed in the report as not included, with the reason. Generating a report changes nothing in any ad account and publishes nothing. " +
+        "Saving the report is an internal JARVIS operation and always works; whether it contains advertising figures depends on which sources (Meta Ads, Google Ads) are connected. With none connected the report is still saved but holds NO advertising figures — say so, and never present a number from it.",
       [
         { name: "kind", type: "string", description: "PERFORMANCE (default) or CLIENT.", required: false },
         { name: "campaign", type: "string", description: `${CAMPAIGN_REF} Leave out for the whole ad account.`, required: false },
@@ -764,13 +768,21 @@ export class MarketingReportGenerateTool extends MarketingTool {
     );
     if (!result.ok) return this.refused(result);
     const report = result.value;
+    // Which sources actually contributed, from the report's own record — never
+    // from what is merely configured.
+    const sources = Array.isArray((report as { dataSources?: unknown }).dataSources)
+      ? ((report as unknown as { dataSources: Array<{ label: string; status: string }> }).dataSources)
+      : [];
+    const included = sources.filter((s) => s.status === "INCLUDED").map((s) => s.label);
+    const notIncluded = sources.filter((s) => s.status !== "INCLUDED").map((s) => s.label);
     return this.ok(
       {
         report,
+        advertisingSources: { included, notIncluded },
         note:
           report.sourcesIncluded === 0
-            ? "The report was saved, but no advertising data could be included — see its data sources for why. Do not present any figure as coming from this report."
-            : "Saved. Every figure is in the report's document; quote those, and say which data sources were not included.",
+            ? "The report was saved inside JARVIS, but no advertising data could be included — see its data sources for why. It holds no advertising figures; say that plainly. Do not present any figure as coming from this report."
+            : `Saved inside JARVIS. Advertising figures came only from: ${included.join(", ") || "the sources listed in the report"}.${notIncluded.length > 0 ? ` Not included: ${notIncluded.join(", ")}.` : ""} Quote only figures in the report's document.`,
       },
       { reportId: report.id }
     );

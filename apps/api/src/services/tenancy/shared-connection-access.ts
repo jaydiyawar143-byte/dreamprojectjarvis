@@ -237,15 +237,47 @@ export function sharedRefusalMessage(
 }
 
 /**
+ * Phase B.1 — tools that need a grant on a shared connection but whose approval
+ * stays the requester's own. `n8n.trigger` runs a workflow on the caller's
+ * allow-list through the Organization's n8n: asking needs `write` there. It is
+ * deliberately NOT in `SHARED_CONNECTION_TOOLS`, which would also change who
+ * has to approve it.
+ */
+const GATE_ONLY_TOOLS: Readonly<Record<string, { integration: "n8n"; connector: SharedConnectorKey; access: "write" }>> = Object.freeze({
+  "n8n.trigger": { integration: "n8n", connector: SHARED_INTEGRATION_CONNECTORS.n8n, access: "write" },
+});
+
+/**
  * The executor's and the orchestrator's early question (`ToolAccessGate`): a
  * tool that acts through a shared connection runs only for a member of the
  * owning Organization whose role allows what it does. Every other tool is
  * allowed here — this gate narrows, and never decides anything else.
+ *
+ * Phase B.2 — for `n8n.trigger`, `n8n` answers from the role and the member's
+ * workflow grant. Without it, only the role's write grant allows.
  */
-export function createSharedConnectionToolGate(access: SharedConnectionAccessPort): ToolAccessGate {
+export function createSharedConnectionToolGate(
+  access: SharedConnectionAccessPort,
+  n8n?: { canExecute(userId: string): Promise<boolean> }
+): ToolAccessGate {
   return {
     async check({ toolId, userId }) {
-      const use = sharedConnectionOfTool(toolId);
+      if (toolId === "n8n.trigger" && n8n) {
+        try {
+          if (await n8n.canExecute(userId)) return { allowed: true };
+        } catch {
+          return { allowed: false, reason: SHARED_ACCESS_UNVERIFIED };
+        }
+        const read = await access.check(userId, SHARED_INTEGRATION_CONNECTORS.n8n, "read");
+        return {
+          allowed: false,
+          reason:
+            read.allowed || read.member
+              ? "You do not have permission to run n8n workflows. Ask an owner or admin of your organization."
+              : sharedConnectionUnavailable(getIntegrationDescriptor("n8n")?.name ?? "n8n"),
+        };
+      }
+      const use = sharedConnectionOfTool(toolId) ?? (Object.prototype.hasOwnProperty.call(GATE_ONLY_TOOLS, toolId) ? GATE_ONLY_TOOLS[toolId]! : null);
       if (!use) return { allowed: true };
       const decision = await access.check(userId, use.connector, use.access);
       if (decision.allowed) return { allowed: true };

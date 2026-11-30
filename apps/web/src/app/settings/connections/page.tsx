@@ -47,6 +47,9 @@ const STATUS_LABEL: Record<CredentialStatus, string> = {
   NOT_CONNECTED: "Not connected",
   CONFIGURATION_REQUIRED: "Configuration required",
   INVALID: "Invalid",
+  PERMISSION_MISSING: "Permission missing",
+  NEEDS_REAUTH: "Reauthorization required",
+  VERIFICATION_UNAVAILABLE: "Verification unavailable",
 };
 
 const STATUS_TONE: Record<CredentialStatus, "success" | "warn" | "danger" | "muted"> = {
@@ -55,9 +58,12 @@ const STATUS_TONE: Record<CredentialStatus, "success" | "warn" | "danger" | "mut
   NOT_CONNECTED: "muted",
   CONFIGURATION_REQUIRED: "warn",
   INVALID: "danger",
+  PERMISSION_MISSING: "warn",
+  NEEDS_REAUTH: "danger",
+  VERIFICATION_UNAVAILABLE: "warn",
 };
 
-function StatusBadge({ status }: { status: CredentialStatus }) {
+function StatusBadge({ status, label }: { status: CredentialStatus; label?: string }) {
   const tone = STATUS_TONE[status];
   const className = {
     success: "border-emerald-400/40 bg-emerald-400/10 text-emerald-300",
@@ -71,7 +77,7 @@ function StatusBadge({ status }: { status: CredentialStatus }) {
       data-testid={`credential-status-${status}`}
       className={`shrink-0 rounded border px-2 py-1 font-mono text-xs uppercase tracking-hud ${className}`}
     >
-      {STATUS_LABEL[status]}
+      {label ?? STATUS_LABEL[status]}
     </span>
   );
 }
@@ -348,8 +354,19 @@ export default function ConnectionsPage() {
                   <p className="mt-1 font-mono text-xs uppercase tracking-hud text-sys-dim">
                     In use: {provider.effectiveSource}
                   </p>
+                  {/* Said outright, so a green badge is never read as more than it is. */}
+                  {provider.verifiedBy ? (
+                    <p
+                      data-testid={`credential-verified-by-${provider.id}`}
+                      className="mt-1 text-xs text-sys-dim"
+                    >
+                      {provider.verifiedBy === "provider"
+                        ? "Last check reached the provider."
+                        : "Last check read the stored connection only; the provider was not contacted."}
+                    </p>
+                  ) : null}
                 </div>
-                <StatusBadge status={provider.status} />
+                <StatusBadge status={provider.status} label={provider.statusLabel} />
               </div>
 
               {provider.kind === "form" && (

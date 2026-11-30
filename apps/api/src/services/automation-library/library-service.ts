@@ -75,6 +75,7 @@
 //             then is the row written. Nothing is activated, edited or run.
 // ---------------------------------------------------------------------------
 
+import { readUsableWebhook } from "./trigger-target.js";
 import { randomUUID } from "node:crypto";
 import {
   APPROVAL_TTL_MS,
@@ -122,6 +123,15 @@ import {
   type LibraryScope,
   type LibraryStatusView,
   type LibrarySyncStarted,
+  UNKNOWN_INPUT_CONTRACT,
+  parseInputContract,
+  parseWorkflowMetadataPatch,
+  isWorkflowBoundTo,
+  n8nEntryIdOfRef,
+  workflowReview,
+  type N8nWorkflowRecord,
+  type N8nInputContract,
+  type N8nWorkflowMetadataStore,
 } from "@jarvis/core";
 import { sharedWriteScope } from "@jarvis/security";
 import {
@@ -148,6 +158,11 @@ export interface LibrarySyncBudgetPort {
   reserveForUser(userId: string): Promise<LibraryBudgetDecision>;
   reserveForOrganization(scope: LibraryScope, userId: string): Promise<LibraryBudgetDecision>;
 }
+
+const NO_SUCH_WORKFLOW = "No registered workflow of yours has that id.";
+
+/** Phase B.2 — what a registered workflow is bound to. */
+const bindingOf = (scope: LibraryScope) => ({ tenantId: scope.tenantId, instanceKey: scope.instanceKey });
 
 export interface LibraryAuditPort {
   log(entry: { userId: string; action: string; result: "success" | "failure" | "rejected"; metadata?: Record<string, unknown> }): Promise<unknown>;
@@ -191,6 +206,19 @@ export interface AutomationLibraryServiceDeps {
   allowlist?: LibraryAllowlistRegistry;
   /** Stage 18.3B — the one live read an approved change makes. Null or absent where n8n is not configured. */
   triggerTargets?: LibraryTriggerTargetSource | null;
+  /** Phase B.1 — description and declared inputs of the caller's own allow-list rows. Absent: neither read nor changed. */
+  metadata?: N8nWorkflowMetadataStore;
+  /** Phase B.2 — whether a member may see workflow details. Absent: owners and admins only. */
+  workflowAccess?: { canRead(userId: string): Promise<boolean> };
+}
+
+/** Phase B.1 — what somebody declared about one of the caller's registered workflows. */
+export interface WorkflowMetadataView {
+  workflowId: string;
+  description: string | null;
+  inputs: N8nInputContract;
+  /** Phase B.2 — whether what is on record was written for the approved version. */
+  review: { workflowChanged: boolean; metadataOutdated: boolean };
 }
 
 export interface LibrarySyncAccepted {
@@ -322,7 +350,7 @@ export class AutomationLibraryService implements AutomationLibraryPort {
 
   private async audit(
     userId: string,
-    action: "read" | "sync" | "sync_run" | "sync_chain" | "inspect" | "allowlist_propose" | "allowlist_apply",
+    action: "read" | "sync" | "sync_run" | "sync_chain" | "inspect" | "allowlist_propose" | "allowlist_apply" | "workflow_metadata",
     result: "success" | "failure" | "rejected",
     metadata: Record<string, unknown>
   ): Promise<void> {
@@ -330,6 +358,128 @@ export class AutomationLibraryService implements AutomationLibraryPort {
       await this.deps.audit.log({ userId, action: `automation_library.${action}`, result, metadata });
     } catch {
       /* an audit failure never changes the answer */
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Phase B.1 — workflow metadata
+  //
+  // About a row on the CALLER'S OWN allow-list, for a member of the Organization
+  // that owns n8n (an owner or admin to change it). It adds nothing to the
+  // allow-list, activates nothing and runs nothing, and no tool reaches it: a
+  // person writes it, a model only reads it.
+  // -------------------------------------------------------------------------
+
+  async readWorkflowMetadata(userId: string, workflowId: string): Promise<LibraryResult<WorkflowMetadataView>> {
+    const found = await this.ownWorkflow(userId, workflowId, "read");
+    return found.ok ? { ok: true, value: found.view } : found;
+  }
+
+  async updateWorkflowMetadata(userId: string, workflowId: string, input: unknown): Promise<LibraryResult<WorkflowMetadataView>> {
+    const found = await this.ownWorkflow(userId, workflowId, "write");
+    if (!found.ok) return found;
+    const refused = async (status: number, code: string, message: string) => {
+      await this.audit(userId, "workflow_metadata", "rejected", { reason: code, workflowId, tenantId: found.tenantId });
+      return refuse(status, code, message);
+    };
+    const parsed = parseWorkflowMetadataPatch(input);
+    if (!parsed.ok) return refused(400, "INVALID_METADATA", parsed.message);
+    // Phase B.2 — written only about a workflow of THIS connection whose approved
+    // version still stands. A changed workflow is approved again first, by
+    // another owner or admin; saving details never does that.
+    const row = found.row;
+    if (!this.deps.source || !isWorkflowBoundTo(row, { tenantId: found.tenantId, instanceKey: this.deps.source.instanceKey })) {
+      return refused(409, "WORKFLOW_NEEDS_REAPPROVAL", "This workflow is not linked to the current n8n connection. Approve it again from the Automation Library first.");
+    }
+    if (found.view.review.workflowChanged) {
+      return refused(409, "VERSION_CHANGED", "The workflow changed in n8n since it was approved. Approve the new version first.");
+    }
+    // The stamp moves when inputs are declared (or confirmed) by this write, or
+    // when there is no earlier contract that it would silently vouch for.
+    const confirms = parsed.patch.inputContract !== undefined || row.inputContract === null || row.inputContract === undefined;
+    try {
+      const stamp = confirms ? { metadataVersionId: row.libraryVersionId ?? null } : undefined;
+      if (!(await this.deps.metadata!.updateWorkflowMetadata(userId, workflowId, parsed.patch, stamp))) {
+        return refused(404, "WORKFLOW_NOT_FOUND", NO_SUCH_WORKFLOW);
+      }
+    } catch {
+      this.deps.log?.warn("automation_library_store_unavailable", { stage: "workflow_metadata" });
+      return refused(503, "LIBRARY_UNAVAILABLE", "The workflow's details could not be saved right now. Try again.");
+    }
+    // Which parts changed and whether inputs are now declared — never the words.
+    await this.audit(userId, "workflow_metadata", "success", {
+      workflowId,
+      tenantId: found.tenantId,
+      changed: Object.keys(parsed.patch),
+      declaresInputs: parsed.patch.inputContract ? true : parsed.patch.inputContract === null ? false : undefined,
+    });
+    const after = await this.ownWorkflow(userId, workflowId, "read");
+    return after.ok ? { ok: true, value: after.view } : after;
+  }
+
+  private async ownWorkflow(
+    userId: string,
+    workflowId: string,
+    operation: "read" | "write"
+  ): Promise<{ ok: true; tenantId: string; row: N8nWorkflowRecord; view: WorkflowMetadataView } | { ok: false; status: number; code: string; message: string }> {
+    const access = await this.authorize(userId, operation);
+    if (!access.ok) {
+      await this.audit(userId, "workflow_metadata", "rejected", { authz: access.reason });
+      return refuse(
+        access.status,
+        access.code,
+        access.code === "PERMISSION_DENIED" && operation === "write"
+          ? "Only an owner or admin of your organization can change a workflow's details."
+          : access.message
+      );
+    }
+    // Phase B.2 — a workflow's details need workflow_read, not membership alone.
+    // Writing is already owner or admin only, which holds both.
+    if (operation === "read") {
+      let mayRead = false;
+      try {
+        mayRead = this.deps.workflowAccess
+          ? await this.deps.workflowAccess.canRead(userId)
+          : (await this.authorize(userId, "write")).ok;
+      } catch {
+        return refuse(503, "AUTHORIZATION_UNAVAILABLE", SHARED_ACCESS_UNVERIFIED);
+      }
+      if (!mayRead) return refuse(403, "PERMISSION_DENIED", "You do not have permission to see n8n workflow details.");
+    }
+    if (!this.deps.metadata) return refuse(503, "LIBRARY_UNAVAILABLE", "Workflow details are not available on this server.");
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(workflowId)) return refuse(404, "WORKFLOW_NOT_FOUND", NO_SUCH_WORKFLOW);
+    let row: Awaited<ReturnType<N8nWorkflowMetadataStore["findWorkflowForUser"]>>;
+    try {
+      row = await this.deps.metadata.findWorkflowForUser(userId, workflowId);
+    } catch {
+      this.deps.log?.warn("automation_library_store_unavailable", { stage: "workflow_metadata" });
+      return refuse(503, "LIBRARY_UNAVAILABLE", "The workflow could not be read right now. Try again.");
+    }
+    // Another Organization's row reads as absent, whoever now holds the account.
+    if (!row || (row.tenantId && row.tenantId !== access.tenantId)) return refuse(404, "WORKFLOW_NOT_FOUND", NO_SUCH_WORKFLOW);
+    const stored = parseWorkflowMetadataPatch({ description: row.description ?? null });
+    const review = workflowReview(row, await this.catalogVersionOf(access.tenantId, row));
+    return {
+      ok: true,
+      tenantId: access.tenantId,
+      row,
+      view: {
+        review: { workflowChanged: review.workflowChanged, metadataOutdated: review.metadataOutdated },
+        workflowId: row.id,
+        description: stored.ok ? (stored.patch.description ?? null) : null,
+        inputs: parseInputContract(row.inputContract) ?? UNKNOWN_INPUT_CONTRACT,
+      },
+    };
+  }
+
+  /** Phase B.2 — the version the last sync saw, or null when it cannot say. */
+  private async catalogVersionOf(tenantId: string, row: N8nWorkflowRecord): Promise<string | null> {
+    const entryId = this.deps.source ? n8nEntryIdOfRef(row.libraryEntryRef, this.deps.source.instanceKey) : null;
+    if (!entryId) return null;
+    try {
+      return (await this.deps.store.findEntry(this.scopeFor(tenantId), entryId))?.versionId ?? null;
+    } catch {
+      return null;
     }
   }
 
@@ -379,10 +529,33 @@ export class AutomationLibraryService implements AutomationLibraryPort {
     userId: string,
     operation: "read" | "write"
   ): Promise<{ ok: true; tenantId: string; scope: LibraryScope } | { ok: false; status: number; code: string; message: string; reason: string }> {
-    const access = await this.authorize(userId, operation);
+    const access = operation === "read" ? await this.authorizeBrowse(userId) : await this.authorize(userId, operation);
     if (!access.ok) return access;
     if (!this.deps.source) return { ...refuse(NOT_CONFIGURED.status, NOT_CONFIGURED.code, NOT_CONFIGURED.message), reason: NOT_CONFIGURED.code };
     return { ok: true, tenantId: access.tenantId, scope: this.scopeFor(access.tenantId) };
+  }
+
+  /**
+   * n8n Phase B.3 — the owning Organization, when this caller may SEE its
+   * workflows: the role may read AND the caller holds `workflow_read`. Every
+   * path that names a workflow asks this; the sync status names none.
+   */
+  private async authorizeBrowse(
+    userId: string
+  ): Promise<{ ok: true; tenantId: string } | { ok: false; status: number; code: string; message: string; reason: string }> {
+    const access = await this.authorize(userId, "read");
+    if (!access.ok || !this.deps.workflowAccess) return access;
+    let mayRead: boolean;
+    try {
+      mayRead = await this.deps.workflowAccess.canRead(userId);
+    } catch {
+      return { ...refuse(503, "AUTHORIZATION_UNAVAILABLE", SHARED_ACCESS_UNVERIFIED), reason: "AUTHORIZATION_UNAVAILABLE" };
+    }
+    if (mayRead) return access;
+    return {
+      ...refuse(403, "PERMISSION_DENIED", "You do not have permission to see n8n workflows. Ask an owner or admin of your organization."),
+      reason: "WORKFLOW_READ_REQUIRED",
+    };
   }
 
   async status(userId: string): Promise<LibraryResult<LibraryStatusView>> {
@@ -440,7 +613,7 @@ export class AutomationLibraryService implements AutomationLibraryPort {
   }
 
   async list(userId: string, query: LibraryEntryQuery): Promise<LibraryResult<LibraryEntryPage>> {
-    const access = await this.authorize(userId, "read");
+    const access = await this.authorizeBrowse(userId);
     if (!access.ok) {
       await this.audit(userId, "read", "rejected", { authz: access.reason });
       return refuse(access.status, access.code, access.message);
@@ -619,7 +792,7 @@ export class AutomationLibraryService implements AutomationLibraryPort {
     | { ok: false; status: number; code: string; message: string }
   > {
     if (!isLibraryEntryId(entryId)) return refuse(400, "INVALID_ENTRY", "That is not a workflow library entry id.");
-    const access = await this.authorize(userId, operation);
+    const access = operation === "read" ? await this.authorizeBrowse(userId) : await this.authorize(userId, operation);
     if (!access.ok) {
       await this.audit(userId, auditAs, "rejected", { authz: access.reason, entryId });
       return refuse(access.status, access.code, access.message);
@@ -672,7 +845,7 @@ export class AutomationLibraryService implements AutomationLibraryPort {
     let proposal: Awaited<ReturnType<AutomationLibraryService["latestProposal"]>> = null;
     let standingKnown = true;
     try {
-      const rows = this.deps.allowlist ? await this.deps.allowlist.findLibraryRegistrations(userId, [ref]) : [];
+      const rows = this.deps.allowlist ? await this.deps.allowlist.findLibraryRegistrations(userId, [ref], bindingOf(found.scope)) : [];
       const row = rows.find((r) => r.entryRef === ref);
       if (row) {
         allowlist = {
@@ -758,7 +931,7 @@ export class AutomationLibraryService implements AutomationLibraryPort {
     const params: LibraryAllowlistParams = { entryId, versionId: inspection.versionId };
     const paramsHash = computeParamsHash(params as unknown as Record<string, unknown>);
     try {
-      const registered = await this.deps.allowlist.findLibraryRegistrations(userId, [libraryEntryRef(found.scope.instanceKey, entryId)]);
+      const registered = await this.deps.allowlist.findLibraryRegistrations(userId, [libraryEntryRef(found.scope.instanceKey, entryId)], bindingOf(found.scope));
       if (registered.some((r) => r.versionId === inspection.versionId)) {
         return refusal(409, "ALREADY_ON_ALLOWLIST", "This workflow is already on your trigger allow-list at its current version.");
       }
@@ -843,32 +1016,8 @@ export class AutomationLibraryService implements AutomationLibraryPort {
 
     // The one live read: n8n's current definition, reduced to the webhook
     // target before it leaves the n8n client.
-    let read: Awaited<ReturnType<LibraryTriggerTargetSource["fetchTriggerTarget"]>>;
-    try {
-      read = await this.deps.triggerTargets.fetchTriggerTarget(params.entryId);
-    } catch {
-      read = { ok: false, error: { code: "PROVIDER_UNAVAILABLE" } };
-    }
-    if (!read.ok) return fail(503, "PROVIDER_UNAVAILABLE", "n8n could not be read to confirm the workflow, so nothing was added.", "failure");
-    const target = read.target;
-    if (target.versionId !== params.versionId) {
-      return fail(409, "VERSION_CHANGED", "The workflow changed in n8n since it was proposed, so it was not added. Propose it again.");
-    }
-    if (target.webhooks.length !== 1) {
-      return fail(
-        409,
-        "WEBHOOK_UNUSABLE",
-        target.webhooks.length === 0
-          ? "The workflow has no enabled webhook trigger in n8n, so it was not added."
-          : "The workflow has more than one webhook trigger, so which one to call is not clear. It was not added."
-      );
-    }
-    const webhook = target.webhooks[0]!;
-    if (!webhook.path) return fail(409, "WEBHOOK_UNUSABLE", "The workflow's webhook path is an expression or not a plain path, so it was not added.");
-    if (webhook.method !== "POST") return fail(409, "WEBHOOK_UNUSABLE", "The workflow's webhook does not accept POST, which the trigger sends, so it was not added.");
-    if (webhook.authentication !== "none") {
-      return fail(409, "WEBHOOK_UNUSABLE", "The workflow's webhook requires authentication the trigger does not send, so it was not added.");
-    }
+    const webhook = await readUsableWebhook(this.deps.triggerTargets, params.entryId, params.versionId, "propose");
+    if (!webhook.ok) return fail(webhook.status, webhook.code, webhook.message, webhook.status === 503 ? "failure" : "rejected");
 
     // Everything checked: the approval is spent now, with the Organization's
     // scope re-checked by the store under its locks.
@@ -888,6 +1037,8 @@ export class AutomationLibraryService implements AutomationLibraryPort {
         webhookPath: webhook.path,
         entryRef: libraryEntryRef(found.scope.instanceKey, params.entryId),
         versionId: params.versionId,
+        // Phase B.2 — from the owner record and the server's configuration.
+        ...bindingOf(found.scope),
       }));
     } catch {
       this.deps.log?.warn("automation_library_store_unavailable", { stage: "allowlist_register" });

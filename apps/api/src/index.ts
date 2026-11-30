@@ -23,6 +23,7 @@ import { createMemoryRouter } from "./routes/memory.js";
 import { createProjectsRouter } from "./routes/projects.js";
 import { createMarketingRouter } from "./routes/marketing.js";
 import { startMemoryRetentionSweep, type MemoryRetentionScheduler } from "./services/memory-retention-scheduler.js";
+import { N8nExecutionSweep, startN8nExecutionSweep, type N8nExecutionSweepScheduler } from "./services/n8n-execution-sweeper.js";
 import { createDashboardRouter } from "./routes/dashboard.js";
 import { createAgentsRouter } from "./routes/agents.js";
 import { createActivityRouter } from "./routes/activity.js";
@@ -40,6 +41,8 @@ import { checkGoogleHealth } from "./services/health/google-health-check.js";
 import { createWhatsAppRouter } from "./routes/whatsapp.js";
 import { createN8nRouter } from "./routes/n8n.js";
 import { createN8nMcpRouter } from "./routes/n8n-mcp.js";
+import { createN8nPermissionRouter } from "./routes/n8n-permissions.js";
+import { createN8nAccessRouter } from "./routes/n8n-access.js";
 import { createAutomationLibraryRouter } from "./routes/automation-library.js";
 import { createAutomationPlanningRouter } from "./routes/automation-planning.js";
 import { createVoiceRouter } from "./routes/voice.js";
@@ -57,12 +60,10 @@ import {
   installProcessErrorHandlers,
 } from "./middleware/error-handler.js";
 import { EncryptionService } from "@jarvis/security";
-import { prisma, PrismaGoogleConnectionRepository, PrismaOAuthStateRepository, PrismaWhatsAppRepository, PrismaN8nRepository, PrismaCredentialRepository, PrismaTaskRepository, PrismaPreferenceRepository, PrismaMapsUsageRepository, PrismaOutcomeRepository, PrismaAuditRepository } from "@jarvis/db";
-import { AtomicRateLimiter, RATE_LIMIT_NAMESPACES } from "./services/rate-limiter.js";
-import { SHARED_TEST_BUDGETS } from "./services/integrations/command-service.js";
+import { prisma, PrismaGoogleConnectionRepository, PrismaOAuthStateRepository, PrismaWhatsAppRepository, PrismaN8nRepository, PrismaCredentialRepository, PrismaTaskRepository, PrismaPreferenceRepository, PrismaMapsUsageRepository, PrismaOutcomeRepository } from "@jarvis/db";
 import { metaAvailability } from "./services/tenancy/meta-ads-access.js";
 import { createWhatsAppConfig, isWhatsAppConfigured } from "@jarvis/whatsapp";
-import { createN8nConfig, isN8nConfigured } from "@jarvis/n8n";
+import { createN8nConfigFromEnv, inspectN8nConfig, isN8nConfigured } from "@jarvis/n8n";
 import {
   createVoiceConfig,
   describeVoiceConfigStatus,
@@ -198,21 +199,38 @@ if (isWhatsAppConfigured()) {
 // its /callback route authenticates an HMAC over the RAW request body, so it
 // must install its own express.raw() before the app-wide JSON parser consumes
 // the stream. Its authenticated GET routes are unaffected by the placement.
-if (isN8nConfigured()) {
+// Mounted only for a configuration the validator ACCEPTS. Present-but-invalid
+// values (a base URL with no scheme) used to reach the config builder here and
+// throw at start-up, while the integrations page reported the same state as a
+// configuration error; both now read the one inspection.
+if (inspectN8nConfig().state === "VALID") {
   app.use(
     "/api/v1/n8n",
     createN8nRouter(container, {
       repo: new PrismaN8nRepository(prisma),
-      config: createN8nConfig(),
+      access: container.n8nAccess,
+      config: createN8nConfigFromEnv(),
       auditLogger: container.auditLogger,
+      // UEE-4.2B — a confirmed callback resolves the task that was waiting on the run.
+      onRunSettled: async ({ userId, toolExecutionId, status }) => {
+        if (!toolExecutionId) return;
+        await container.taskService.settleRunByExecution(
+          userId,
+          toolExecutionId,
+          status === "SUCCEEDED" ? "COMPLETED" : "FAILED",
+          status === "FAILED" ? "The workflow reported a failure." : undefined
+        );
+      },
     })
   );
 } else {
-  console.log(JSON.stringify({
-    level: "info",
-    event: "n8n_routes_disabled",
-    reason: "n8n base URL, API key or callback secret is not configured",
-  }));
+  // Said through the operational log (timestamp, service, component, redaction).
+  // The reason names which settings are missing or invalid — never a value.
+  operationalLog.child("n8n").info("n8n_routes_disabled", {
+    reason: "n8n base URL, API key or callback secret is not configured, or one of them is not valid",
+    state: inspectN8nConfig().state,
+    invalidFields: inspectN8nConfig().invalid,
+  });
 }
 
 // Phase 19.6 — the desktop agent's routes, mounted here for the reason the
@@ -348,6 +366,9 @@ app.use("/api/v1/n8n/mcp", createN8nMcpRouter(container));
 // activates, edits and runs nothing.
 // ---------------------------------------------------------------------------
 app.use("/api/v1/n8n/library", createAutomationLibraryRouter(container));
+// n8n Phase B.2 — Organization owners and admins managing workflow permissions.
+app.use("/api/v1/n8n/permissions", createN8nPermissionRouter(container, container.n8nPermissions));
+app.use("/api/v1/n8n/access", createN8nAccessRouter(container, container.n8nWorkflowAccess));
 // Phase 18.4 — workflow planning: matching and drafts. Drafts live in JARVIS;
 // nothing here reaches n8n, and no endpoint deploys, activates or runs one.
 app.use("/api/v1/n8n/planning", createAutomationPlanningRouter(container));
@@ -455,9 +476,6 @@ if (isVoiceConfigured()) {
 
 const googleAdsMounted = Boolean(process.env.JARVIS_ENCRYPTION_KEY);
 
-// Phase 17 (M3) — connection tests take a slot before reaching a provider.
-const credentialTestSlots = new AtomicRateLimiter(new PrismaAuditRepository(prisma), RATE_LIMIT_NAMESPACES.integration);
-
 // ---------------------------------------------------------------------------
 // UI V2 — Agent Credential Center.
 //
@@ -470,22 +488,10 @@ const credentialTestSlots = new AtomicRateLimiter(new PrismaAuditRepository(pris
 if (process.env.JARVIS_ENCRYPTION_KEY) {
   app.use(
     "/api/v1/credentials",
-    createCredentialsRouter(container, {
-      repo: new PrismaCredentialRepository(prisma),
-      encryption: EncryptionService.fromEnv(),
-      googleAdsMounted,
-      // Phase 17 (M3) — the same per-account test budget the Integration
-      // Control Center reserves from: one window, held in PostgreSQL.
-      testBudget: {
-        reserveForUser: (userId: string) =>
-          credentialTestSlots.reserve(
-            userId,
-            "test_slot",
-            SHARED_TEST_BUDGETS.perUser.limit,
-            SHARED_TEST_BUDGETS.perUser.windowMs
-          ),
-      },
-    })
+    // Phase 2A.1 — an adapter over the integration command service, which holds
+    // the storage, the encryption, the test budget and the audit. It is given
+    // nothing but whether Google OAuth is mounted.
+    createCredentialsRouter(container, { googleAdsMounted })
   );
 } else {
   console.log(JSON.stringify({
@@ -582,6 +588,14 @@ export const integrationHealth = new IntegrationHealthService({
   },
 });
 
+// Phase 2A — the Integration Center's Google "Test connection" is this same
+// provider-backed check, through this same cached, single-flight service: one
+// check per user at a time, one cache, one definition of "Google is working".
+// Bound here because the health service is built after the container.
+container.integrationCommands?.setGoogleHealth({
+  check: (userId: string) => integrationHealth.check(userId, "google", "manual_test"),
+});
+
 // ---------------------------------------------------------------------------
 // On-demand health, for troubleshooting.
 //
@@ -648,6 +662,12 @@ if (process.env.JARVIS_ENCRYPTION_KEY) {
     createGoogleAuthRouter(container, {
       connections: new PrismaGoogleConnectionRepository(prisma, EncryptionService.fromEnv()),
       oauthStates: new PrismaOAuthStateRepository(prisma),
+      // Phase 2A — /connect and /disconnect are adapters over the command
+      // service's commands, so they carry its rate limit, audit and voice rules.
+      ...(container.integrationCommands ? { commands: container.integrationCommands } : {}),
+      // Phase 2A.1 — the callback's audit rows: attributed to the user the state
+      // was created for, counts and codes only.
+      audit: container.auditLogger,
       // Connect, reconnect and permission upgrade all land here, so one hook
       // covers every case in which the grant could have changed.
       onConnectionChanged: (userId) =>
@@ -716,6 +736,8 @@ installProcessErrorHandlers();
 let taskSchedulerLoop: TaskSchedulerLoop | null = null;
 /** Phase 14 — the memory retention sweep; assigned after `listen`, stopped on shutdown. */
 let memoryRetentionSweep: MemoryRetentionScheduler | null = null;
+/** UEE-4.2B — the n8n execution sweep; assigned after `listen`, stopped on shutdown. */
+let n8nExecutionSweep: N8nExecutionSweepScheduler | null = null;
 
 const jarvisShutdown = createShutdownController({
   lifecycle,
@@ -727,6 +749,7 @@ const jarvisShutdown = createShutdownController({
   releaseExternalResources: async () => {
     await taskSchedulerLoop?.stop();
     await memoryRetentionSweep?.stop();
+    await n8nExecutionSweep?.stop();
     await getBrowserRuntime()?.shutdown();
     await Promise.all(getMcpConnections().map((connection) => connection.close()));
     await getN8nMcpConnector()?.close();
@@ -822,6 +845,22 @@ httpServer.listen(env.PORT, () => {
     intervalMs: env.MEMORY_RETENTION_INTERVAL_MS,
     log: (level, event, meta) => operationalLog.child("memory-retention")[level](event, meta),
   });
+
+  // -------------------------------------------------------------------------
+  // UEE-4.2B — the n8n execution sweep. AFTER listen, like the loops above, and
+  // only where n8n is configured. It makes no call to n8n: it ends the wait on a
+  // run that never reported back (TIMED_OUT, uncertain) and fails a run that
+  // provably was never sent. Bounded per sweep, never overlapping, stopped when
+  // draining begins. JARVIS_N8N_SWEEP_INTERVAL_MS; 0 disables it.
+  // -------------------------------------------------------------------------
+  if (isN8nConfigured()) {
+    n8nExecutionSweep = startN8nExecutionSweep({
+      sweep: new N8nExecutionSweep({ repo: new PrismaN8nRepository(prisma), auditLogger: container.auditLogger }),
+      lifecycle,
+      intervalMs: env.N8N_SWEEP_INTERVAL_MS,
+      log: (level, event, meta) => operationalLog.child("n8n-execution-sweep")[level](event, meta),
+    });
+  }
 
   // -------------------------------------------------------------------------
   // Learn integration health at startup, for users who already have a

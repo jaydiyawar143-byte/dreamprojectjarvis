@@ -354,6 +354,47 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: pnpm --filter @jarvis/core exec vitest run execution-capability-uee1.test.ts
 
+      # UEE-4.1 — the pure aggregation and fixed report that keep a pending or
+      # uncertain execution out of the confirmed-success count and out of the
+      # user's completion message. @jarvis/core is not gated as a whole, so this
+      # contract is selected by name. The orchestrator and chat-surface half
+      # runs in "Test @jarvis/api", which imports @jarvis/agents. UEE-4.2A adds the
+      # one helper both confirmation routes use (`approved-execution-report`); its
+      # route half runs in "Test @jarvis/api" and the card's in "Test @jarvis/web".
+      - name: Test execution report contracts (@jarvis/core)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: pnpm --filter @jarvis/core exec vitest run execution-report-uee41.test.ts approved-execution-report
+
+      # Execution id — ToolContext.executionId and the adapter that hands the
+      # executor's id to a tool. @jarvis/tools is not gated as a whole, so the
+      # handoff's test is selected by name. The task-claim half runs in
+      # "Test @jarvis/api", which is gated as a whole.
+      - name: Test execution-id handoff (@jarvis/tools)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: pnpm --filter @jarvis/tools exec vitest run tool-pipeline
+
+      # UEE-4.2B — the n8n trigger tool's lifecycle: "about to send" recorded before
+      # the request leaves, an ambiguous failure reported as unknown, retry only when
+      # the attempt provably never left, replays that never resend, and a callback
+      # that beat the webhook response. @jarvis/tools is not gated as a whole, so
+      # these are selected by name. The repository's races run against PostgreSQL
+      # in the database steps (`n8n-lifecycle-uee42b-pg` in @jarvis/db); the
+      # callback route, the sweep and the task rules run in "Test @jarvis/api".
+      - name: Test n8n lifecycle contracts (@jarvis/tools)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: pnpm --filter @jarvis/tools exec vitest run n8n-lifecycle-uee42b n8n-tools n8n-approval-binding-a3
+
+      # UEE-4.2C — a tool that does not exist is a FAILED execution, never a prevented
+      # one, while a real permission, policy or approval prevention stays what it was.
+      # The test runs the real ToolExecutor, which also pins the one string the core
+      # compares against (the executor is byte-pinned). @jarvis/tools is not gated as
+      # a whole, so it is selected by name. The recovery and lifecycle_version races run
+      # against PostgreSQL in the database steps (`n8n-lifecycle-version-uee42c-pg` in
+      # @jarvis/db, `n8n-task-recovery-uee42c-pg` in @jarvis/api).
+      - name: Test missing-tool outcome contracts (@jarvis/tools)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: pnpm --filter @jarvis/tools exec vitest run missing-tool-outcome
+
       # From here on, the PostgreSQL-backed tests. DATABASE_URL is set on these
       # steps only, so nothing above ever sees a database. Applying every
       # migration to the empty database first fails the run if it is unreachable

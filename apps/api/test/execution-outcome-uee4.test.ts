@@ -46,8 +46,9 @@ import {
   type UnifiedExecutionOutcome,
 } from "@jarvis/core";
 import { AgentRegistry, ConversationalAssistant, Orchestrator, routeExecution } from "@jarvis/agents";
-import { BaseTool, N8nTriggerWorkflowTool, ToolExecutor } from "@jarvis/tools";
+import { BaseTool, ToolExecutor } from "@jarvis/tools";
 import { N8nSandboxError, type N8nSandboxExecutionResult, type N8nSandboxResult } from "@jarvis/n8n";
+import { preApprovedN8nTool } from "./helpers/preapproved-n8n.js";
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -183,6 +184,7 @@ describe("n8n workflow triggers", () => {
     const record = { id: "record-1", status: "TRIGGERED", webhookPath: "secret-hook-path" };
     const repo = {
       findWorkflowForUser: async () => ({ id: "wf-1", userId: "u1", name: "Lead capture", webhookPath: "secret-hook-path", isActive: true, createdAt: new Date(0) }),
+      listRunKeys: async () => [],
       beginExecution: async () => ({ record, created: true }),
       markTriggered: async () => undefined,
       markFailed: async () => undefined,
@@ -193,7 +195,7 @@ describe("n8n workflow triggers", () => {
         return { remoteExecutionId: "remote-9", responseSummary: `body ${SECRET}` };
       },
     };
-    const tool = new N8nTriggerWorkflowTool(provider as never, repo as never, { hashPayload: () => "h", buildIdempotencyKey: () => "k" });
+    const tool = preApprovedN8nTool(provider as never, repo as never, { hashPayload: () => "h", buildIdempotencyKey: () => "k" });
     return {
       async run(): Promise<ToolExecutionResult> {
         const result = await tool.execute({ workflowId: "wf-1", payload: { token: SECRET } }, { userId: "u1", traceId: "t" });
@@ -238,9 +240,12 @@ describe("n8n workflow triggers", () => {
   it("is uncertain when the trigger FAILED but the record is still TRIGGERED: the request may have left", async () => {
     const result = await trigger({ providerFails: { sideEffectPossible: true } }).run();
     expect(result.status).toBe("failed");
-    // The tool says only "may have started" in a sentence, which is not read; the record is what says it.
+    // The sentence "may have started" is still not read. Since UEE-4.2B the tool also says it in the one way
+    // the outcome layer does read (`metadata.outcome: "unknown"`), so the answer no longer depends on a record
+    // having been looked up: an ambiguous failure is uncertain either way, never a confirmed failure.
+    expect(result.result?.metadata).toMatchObject({ outcome: "unknown" });
     expect(outcomeFromToolExecution(result, WORKFLOW, { workflowRun: { status: "TRIGGERED" } })).toMatchObject({ status: "uncertain", reason: "outcome_unknown", retryable: false });
-    expect(outcomeFromToolExecution(result, WORKFLOW)).toMatchObject({ status: "failed", sideEffect: "possible", retryable: false });
+    expect(outcomeFromToolExecution(result, WORKFLOW)).toMatchObject({ status: "uncertain", reason: "outcome_unknown", sideEffect: "possible", retryable: false });
   });
 
   it("is an ordinary non-retryable failure when the record says the trigger never left (FAILED)", async () => {
@@ -620,9 +625,12 @@ describe("the orchestrator's execution summary", () => {
 
     const response = await orchestrator.process({ message: "Do it", stream: false }, { auth: { userId: "user-1", role: "member", email: "u@test.com" }, traceId: "00000000-0000-0000-0000-000000000001" } as never);
     type Summary = { total: number; succeeded: number; failed: number; denied: number; allSucceeded: boolean; allFailed: boolean; executions: Array<Record<string, unknown>> };
-    // A turn where every tool failed (a timed-out write is one) answers with an error, and the summary rides in its details.
+    type Report = { state: string; verified: boolean; counts: Record<string, number>; message: string | null };
+    // The summary and its UEE-4.1 report ride in the success metadata, or in
+    // an all-failed error's details. Both arms carry the same derived objects.
     const summary = ((response.data?.metadata as { toolExecution?: Summary } | undefined)?.toolExecution ?? (response.error?.details as { toolExecution?: Summary } | undefined)?.toolExecution)!;
-    return { response, summary, entry: summary.executions[0]!, requests };
+    const report = ((response.data?.metadata as { executionReport?: Report } | undefined)?.executionReport ?? (response.error?.details as { executionReport?: Report } | undefined)?.executionReport)!;
+    return { response, summary, report, entry: summary.executions[0]!, requests };
   }
 
   it("reports a successful read as a success", async () => {
@@ -630,20 +638,28 @@ describe("the orchestrator's execution summary", () => {
     expect(entry.outcome).toMatchObject({ status: "succeeded", sideEffect: "none", kind: "native" });
   });
 
-  it("reports an accepted n8n trigger as pending, not complete — while the legacy fields keep saying what they said", async () => {
-    const { entry, summary } = await turn(fakeTool("n8n.trigger", "EXTERNAL_SIDE_EFFECT"), { result: { success: true, data: { status: "TRIGGERED", workflowName: "Lead capture" } } });
+  it("reports an accepted n8n trigger as pending, never as a confirmed success", async () => {
+    const { entry, summary, report, response } = await turn(fakeTool("n8n.trigger", "EXTERNAL_SIDE_EFFECT"), { result: { success: true, data: { status: "TRIGGERED", workflowName: "Lead capture" } } });
     expect(entry.outcome).toMatchObject({ status: "pending", reason: "awaiting_confirmation", kind: "n8n_workflow", untrusted: true, sideEffect: "possible" });
-    // Preserved: the tool returned success, and the counts are what they always were.
+    // Preserved: the tool's own return fields stay exactly as they were.
     expect(entry.success).toBe(true);
     expect(entry.status).toBe("completed");
-    expect(summary).toMatchObject({ total: 1, succeeded: 1, failed: 0, allSucceeded: true, allFailed: false });
+    // Corrected: "returned success" is not "confirmed completion".
+    expect(summary).toMatchObject({ total: 1, succeeded: 0, failed: 0, allSucceeded: false, allFailed: false });
+    expect(report).toMatchObject({ state: "pending", verified: false, counts: { total: 1, succeeded: 0, pending: 1 } });
+    expect(response.data!.message).toContain("still pending");
+    expect(response.data!.message).not.toContain("completed successfully");
   });
 
-  it("reports a write that timed out as uncertain, never as an ordinary failure", async () => {
-    const { entry, summary } = await turn(fakeTool("meta.pause", "HIGH_IMPACT"), { status: "timed_out", result: undefined, error: "Execution timed out" });
+  it("reports a write that timed out as uncertain, never as an ordinary failure or a success", async () => {
+    const { entry, summary, report, response } = await turn(fakeTool("meta.pause", "HIGH_IMPACT"), { status: "timed_out", result: undefined, error: "Execution timed out" });
     expect(entry.outcome).toMatchObject({ status: "uncertain", reason: "timed_out_after_start", retryable: false, sideEffect: "possible" });
     expect(entry.success).toBe(false);
-    expect(summary).toMatchObject({ failed: 1, allFailed: true });
+    expect(summary).toMatchObject({ failed: 0, allFailed: false, allSucceeded: false });
+    expect(report).toMatchObject({ state: "uncertain", verified: false, counts: { uncertain: 1 } });
+    expect(response.success).toBe(true);
+    expect(response.data!.message).toContain("uncertain");
+    expect(response.data!.message).not.toContain("completed successfully");
   });
 
   it("reports a failed read as a retryable failure and a failed write as a non-retryable one", async () => {
@@ -667,14 +683,20 @@ describe("the orchestrator's execution summary", () => {
   it("is decided by the execution, not by what the model then says about it", async () => {
     const { entry, response } = await turn(fakeTool("n8n.trigger", "EXTERNAL_SIDE_EFFECT"), {}, "The workflow completed successfully and every lead was contacted!");
     expect(entry.outcome).toMatchObject({ status: "pending" });
-    expect(response.data!.message).toContain("completed successfully");
+    // UEE-4.1 — the model's completion claim is replaced, not merely annotated.
+    expect(response.data!.message).not.toContain("completed successfully");
+    expect(response.data!.message).toContain("still pending");
   });
 
-  it("reaches the client on the failure path too, where an uncertain write is reported: the error's details keep it", async () => {
-    const { response, entry } = await turn(fakeTool("meta.pause", "HIGH_IMPACT"), { status: "timed_out", result: undefined });
-    expect(response.success).toBe(false);
-    expect(response.error?.code).toBe("TOOL_EXECUTION_FAILED");
+  it("keeps an uncertain write out of the ordinary failure path and says so to the client", async () => {
+    const { response, entry, report } = await turn(fakeTool("meta.pause", "HIGH_IMPACT"), { status: "timed_out", result: undefined });
     expect(entry.outcome).toMatchObject({ status: "uncertain", retryable: false });
+    // An unknown outcome is not a clean failure: no TOOL_EXECUTION_FAILED, and
+    // no retry suggestion. The fixed report is what the person sees.
+    expect(response.success).toBe(true);
+    expect(response.error).toBeUndefined();
+    expect(report.state).toBe("uncertain");
+    expect(response.data!.message).toContain("uncertain");
   });
 
   it("changes neither the log line nor what was executed: no outcome in the log, the same single call", async () => {

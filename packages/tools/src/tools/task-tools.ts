@@ -64,7 +64,14 @@ export interface TaskPort {
     userId: string,
     taskId: string,
     status: TaskStatus,
-    error?: string
+    error?: string,
+    /**
+     * The id of the execution that runs the task's work, when the caller is that
+     * run. Stored atomically with PENDING -> RUNNING so RUNNING recovery can find
+     * the matching `tool.execute` audit evidence. `task.updateStatus` never
+     * passes one: its own id is evidence of a status change, not of the work.
+     */
+    executionId?: string
   ): Promise<{ ok: true; task: TaskView } | { ok: false; message: string }>;
 }
 
@@ -104,6 +111,8 @@ export class TaskCreateTool extends TaskWriteTool {
       "Save a piece of work the user asked you to track or manage, so it survives this conversation. " +
         "Use it ONLY when they explicitly ask you to remember, track, manage or create a task — " +
         "not for ordinary questions, and not to take notes on your own initiative. " +
+        "This records work for JARVIS to hold on to; it has no priority or due date. " +
+        "For a to-do on the USER'S OWN list — anything with a priority such as HIGH, or a due date, or 'add to my tasks' — use tasks.create instead. " +
         "The task is recorded as pending; creating it does not start it and nothing runs it yet.",
       [
         { name: "title", type: "string", description: "Short name for the work, in the user's own words.", required: true },
@@ -227,7 +236,8 @@ export class TaskUpdateStatusTool extends TaskWriteTool {
     super(
       "task.updateStatus",
       "Update Task Status",
-      "Move a task through its lifecycle: pending to running, then running to completed or failed. " +
+      "Move a piece of JARVIS WORK through its lifecycle: pending to running, then running to completed or failed. " +
+        "This is NOT the user's to-do list: to complete, reopen or edit a to-do on their task list, use tasks.update. " +
         "Use it when the user says work has started, finished or failed. " +
         "A completed or failed task is final and cannot be moved again.",
       [
@@ -258,6 +268,10 @@ export class TaskUpdateStatusTool extends TaskWriteTool {
 
     const error = typeof params.error === "string" ? params.error.trim() : undefined;
 
+    // No execution id. `context.executionId` is THIS status call's id, and its
+    // audit row records that the status changed — not that the task's work ran.
+    // Stored as the task's id, stale-RUNNING recovery would read that row's
+    // success as the task's outcome and mark work COMPLETED that nobody did.
     const result = await this.tasks.updateStatus(
       context.userId,
       taskId,

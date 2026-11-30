@@ -280,6 +280,19 @@ export function productionLikeTools(): ITool[] {
     read("system.status"),
     read("time.now"),
     read("tasks.list"),
+    // Phase B — n8n workflow discovery: read-only, the caller's own registered workflows.
+    read("n8n.workflows.list"),
+    read("n8n.access.available"),
+    read("n8n.access.mine"),
+    read("n8n.access.requests"),
+    read("n8n.access.assignments"),
+    fakeTool({ id: "n8n.access.request", risk: "LOW_IMPACT", requiredPermissions: ["read"] }),
+    ...["n8n.access.add", "n8n.access.review", "n8n.access.revoke"].map((id) =>
+      fakeTool({ id, risk: "HIGH_IMPACT", requiresApproval: true, requiredPermissions: ["read"] })
+    ),
+    // The to-do write: LOW_IMPACT, own store, no approval. General assistant only.
+    ownStoreWrite("tasks.create"),
+    ownStoreWrite("tasks.update"),
     // Phase 15 — the marketing workspace, in the three shapes its real tools
     // have: reads, ungated writes to JARVIS's own store, and the one
     // approval-gated write that leaves JARVIS.

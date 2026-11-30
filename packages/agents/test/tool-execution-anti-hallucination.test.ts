@@ -584,7 +584,7 @@ describe("Tool Execution & Anti-Hallucination Enforcement", () => {
   // -----------------------------------------------------------------------
 
   describe("4. Tool execution failure (internal)", () => {
-    it("returns failure when tool throws internally", async () => {
+    it("returns failure when an internal tool error is confirmed", async () => {
       const metaTools: ITool[] = [
         fakeTool({
           id: "meta.insights",
@@ -620,7 +620,7 @@ describe("Tool Execution & Anti-Hallucination Enforcement", () => {
           };
         }
         return {
-          message: { role: "assistant", content: "Tool timed out." },
+          message: { role: "assistant", content: "The tool failed." },
           finishReason: "stop",
           model: "mock",
         };
@@ -631,12 +631,12 @@ describe("Tool Execution & Anti-Hallucination Enforcement", () => {
         executionId: "exec-1",
         toolId: req.toolId,
         toolCallId: req.toolCallId,
-        status: "timed_out",
-        result: { success: false, error: "Execution timed out" },
-        error: "Execution timed out",
+        status: "failed",
+        result: { success: false, error: "Internal tool error" },
+        error: "Internal tool error",
         startedAt: new Date(),
         completedAt: new Date(),
-        durationMs: 30000,
+        durationMs: 50,
       }));
 
       const toolExecutor = createConfigurableToolExecutor(toolBehavior);
@@ -648,6 +648,15 @@ describe("Tool Execution & Anti-Hallucination Enforcement", () => {
 
       expect(res.success).toBe(false);
       expect(res.error!.code).toBe("TOOL_EXECUTION_FAILED");
+      // UEE-4.1 — a confirmed failure stays on the actionable failure path and
+      // carries the authoritative report. A timeout would be uncertain instead.
+      expect(res.error!.details).toMatchObject({
+        executionReport: {
+          state: "failed",
+          verified: false,
+          counts: { total: 1, succeeded: 0, failed: 1 },
+        },
+      });
     });
   });
 

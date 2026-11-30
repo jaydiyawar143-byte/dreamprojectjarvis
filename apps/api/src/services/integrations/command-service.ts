@@ -52,6 +52,7 @@ import {
   sharedConnectorFor,
   type SharedConnectorKey,
   type IntegrationAuditEntry,
+  type IntegrationHealthSnapshot,
   type IntegrationCommand,
   type IntegrationCommandContext,
   type IntegrationCommandInput,
@@ -77,14 +78,11 @@ import {
   type SharedConnectionAccessPort,
 } from "../tenancy/shared-connection-access.js";
 import {
-  buildAuthUrl,
-  createPkcePair,
-  createState,
   refreshAccessToken,
-  revokeToken,
   GoogleOAuthError,
   type GoogleConfig,
 } from "@jarvis/google-ads";
+import { inspectN8nConfig } from "@jarvis/n8n";
 import {
   googleMapsMonthlyLimit,
   isGoogleMapsBrowserConfigured,
@@ -93,6 +91,7 @@ import {
   isWhatsAppConfigured,
 } from "./environment.js";
 import { maskConfig, validateConfig, type ValidationIssue } from "./config-validation.js";
+import { revokeGoogleConnection, startGoogleConsent } from "./google-oauth-flow.js";
 import type { ConfirmationPort } from "./confirmations.js";
 import type { ErrorMonitor } from "../observability/error-monitor.js";
 import {
@@ -102,9 +101,6 @@ import {
   type CheckResult,
   type IntegrationDeps,
 } from "../integration-registry.js";
-
-/** Consent must be completed promptly; a stale state is not honoured. */
-const STATE_TTL_MS = 10 * 60 * 1000;
 
 /**
  * Per-user ceilings for the verbs that reach a provider.
@@ -177,8 +173,11 @@ type Standing =
       unverified: boolean;
     };
 
+/** A caller's own connection is theirs to use; a shared one needs the write grant. */
+const mayWrite = (standing: Standing): boolean => standing.kind === "personal" || standing.grants.includes("shared:write");
+
 /** What everyone outside a shared integration's Organization is shown — the same whatever exists. */
-const UNAVAILABLE_DETAIL =
+export const UNAVAILABLE_DETAIL =
   "Not available to your account. A connection the server configures for everyone is made available by an operator, who assigns it to an organization and adds its members.";
 
 /** What a member whose role cannot see diagnostics is told, by health. Names nothing. */
@@ -226,9 +225,21 @@ function unavailableView(descriptor: IntegrationDescriptor): IntegrationView {
   };
 }
 
+/** Said wherever a stored credential exists but cannot be decrypted. Names no key and no value. */
+export const UNREADABLE_CREDENTIAL =
+  "The stored credentials could not be read (the encryption key may have changed). Enter them again to replace them.";
+
 export interface CredentialPort {
-  /** Decrypted values, or null when nothing is stored. */
+  /** Decrypted values, or null when nothing is stored (or what is stored cannot be read: see inspect). */
   read(userId: string, provider: string): Promise<Record<string, string> | null>;
+  /**
+   * Phase 2A — what is stored, WITHOUT reading it: nothing, something readable,
+   * or something that will not decrypt (a rotated key, a damaged row). `read`
+   * answers null for both of the last two, which made a stored credential that
+   * could not be opened look exactly like one never entered. Absent: unknown,
+   * which is treated as readable, as before.
+   */
+  inspect?(userId: string, provider: string): Promise<"absent" | "readable" | "unreadable">;
   /** Encrypts and stores. Callers pass the MERGED set, never a partial. */
   write(userId: string, provider: string, values: Record<string, string>): Promise<void>;
   remove(userId: string, provider: string): Promise<void>;
@@ -257,6 +268,12 @@ export interface IntegrationCommandDeps {
   oauthStates: IOAuthStateRepository | null;
   /** Resolves server OAuth configuration, or null when unconfigured. */
   googleConfig: () => GoogleConfig | null;
+  /**
+   * Phase 2A — the provider-backed Google health check, bound after construction
+   * (the health service is built after the container). Absent: the Google test
+   * reads the stored connection only, and its verdict says so.
+   */
+  googleHealth?: { check(userId: string): Promise<IntegrationHealthSnapshot> };
   /** Current Maps usage, or null when the guard is not installed. */
   mapsUsage: () => Promise<IntegrationUsage | null>;
   /** S8.5 — the MCP runtime, handed to the health registry as it is. Absent: switched off. */
@@ -287,6 +304,8 @@ export interface IntegrationCommandDeps {
    * There is no fallback that lets a signed-in account through.
    */
   sharedAccess?: SharedConnectionAccessPort;
+  /** n8n Phase B.2 — what THIS caller holds on the n8n connection, by role or grant. */
+  n8nAccess?: { standing(userId: string): Promise<{ read: boolean; execute: boolean } | null> };
   /**
    * Phase 17 — the budget a connection test spends, reserved before the
    * provider is called. Absent: no test that reaches a provider runs.
@@ -351,6 +370,11 @@ function safeMessage(error: unknown, fallback: string): string {
 
 // ---------------------------------------------------------------------------
 
+/** The Organization a caller's standing was read against, or null (personal, or none established). */
+function ownerOf(standing: Standing): string | null {
+  return standing.kind === "shared" ? standing.tenantId : null;
+}
+
 export class IntegrationCommandService {
   private readonly now: () => Date;
 
@@ -380,14 +404,27 @@ export class IntegrationCommandService {
   }
 
   /**
+   * Phase 2A — binds the provider-backed Google health check, once, for the
+   * same reason the executor is late-bound: the health service is built after
+   * the container. Refuses a replacement.
+   */
+  setGoogleHealth(health: NonNullable<IntegrationCommandDeps["googleHealth"]>): void {
+    if (this.deps.googleHealth) {
+      throw new Error("IntegrationCommandService already has a Google health check bound");
+    }
+    this.deps.googleHealth = health;
+  }
+
+  /**
    * The `IntegrationDeps` the existing health registry expects.
    *
    * Phase 17 — `allowSharedMeta: false` hides the deployment's Meta
    * credential from the registry for this caller, so what it describes and
    * tests is exactly what it would on a deployment that has none.
    */
-  private registryDeps(options: { allowSharedMeta?: boolean } = {}): IntegrationDeps {
+  private registryDeps(options: { allowSharedMeta?: boolean; authority?: Partial<Record<string, string | null>> } = {}): IntegrationDeps {
     return {
+      ...(options.authority ? { authority: options.authority } : {}),
       googleConnections: this.deps.googleConnections,
       readMetaCredentials: async (userId) => {
         const stored = await this.deps.credentials.read(userId, "meta");
@@ -398,6 +435,7 @@ export class IntegrationCommandService {
         };
       },
       googleOAuthMounted: this.deps.googleConfig() !== null,
+      ...(this.deps.googleHealth ? { googleHealth: this.deps.googleHealth } : {}),
       ...(this.deps.mcp ? { mcp: this.deps.mcp } : {}),
       allowSharedMeta: options.allowSharedMeta !== false,
     };
@@ -697,7 +735,9 @@ export class IntegrationCommandService {
     const diagnostics = standing.kind === "personal" || standing.grants.includes("shared:diagnostics");
 
     const [legacy, state, usage] = await Promise.all([
-      describeIntegration(userId, id, this.registryDeps({ allowSharedMeta })),
+      // A cached verdict is shown only under the owner this caller was just
+      // found to stand under (read above, from the database, on this call).
+      describeIntegration(userId, id, this.registryDeps({ allowSharedMeta, authority: { [id]: ownerOf(standing) } })),
       this.deps.state.get(userId, id),
       // The Maps quota is the operator's figure.
       id === "google-maps" && diagnostics ? this.deps.mapsUsage() : Promise.resolve(null),
@@ -711,7 +751,7 @@ export class IntegrationCommandService {
       .map((f) => f.name);
 
     const connection = await this.connectionState(id, userId, stored, state.enabled, allowSharedMeta);
-    const permissions = await this.permissionsFor(id, userId, stored, allowSharedMeta);
+    const permissions = await this.permissionsFor(id, userId, stored, allowSharedMeta, mayWrite(standing));
 
     // A disabled integration reports DISABLED regardless of what the health
     // engine says. The credential may be perfectly good; the user asked for it
@@ -733,6 +773,12 @@ export class IntegrationCommandService {
         : state.enabled
           ? descriptor.actions.map((a) => a.id)
           : [];
+
+    // Phase 2A — a stored credential that will not decrypt is NOT the same as
+    // none: it needs re-entering, and saying "not configured" sends the person
+    // to look for something they already did.
+    const unreadable =
+      descriptor.configKind === "form" && (await this.deps.credentials.inspect?.(userId, id)) === "unreadable";
 
     const view: IntegrationView = {
       id,
@@ -759,9 +805,25 @@ export class IntegrationCommandService {
       lastTestedAt: legacy?.lastCheckedAt ?? null,
       lastSuccessfulSyncAt: state.lastSuccessfulSyncAt,
       lastError: legacy?.lastError ?? null,
+      verification: legacy?.verification ?? null,
       effectiveSource: legacy?.effectiveSource ?? "none",
       supportedCommands: [...descriptor.commands],
     };
+
+    if (unreadable && state.enabled) {
+      // Only the stored credential is unusable. Where something else (the
+      // organization's shared Meta connection) still carries the integration,
+      // the connection stays and the problem is stated beside it.
+      const carriedElsewhere = view.connection === "CONNECTED";
+      view.detail = carriedElsewhere ? `${UNREADABLE_CREDENTIAL} ${view.detail}` : UNREADABLE_CREDENTIAL;
+      view.lastError = UNREADABLE_CREDENTIAL;
+      view.configComplete = false;
+      if (!carriedElsewhere) {
+        view.connection = "PARTIAL";
+        view.health = "ERROR";
+        view.verification = { basis: "stored_state", outcome: "failed", checkedAt: this.now().toISOString() };
+      }
+    }
 
     // A member whose role cannot see diagnostics: whether it exists for their
     // Organization and whether it works — none of the operator's identifiers,
@@ -798,8 +860,11 @@ export class IntegrationCommandService {
       return { phoneNumberId: on, accessToken: on, verifyToken: on, appSecret: on };
     }
     if (id === "n8n") {
-      const on = Boolean(process.env.N8N_BASE_URL && process.env.N8N_API_KEY);
-      return { baseUrl: on, apiKey: on, callbackSecret: Boolean(process.env.N8N_CALLBACK_SECRET) };
+      // Each field is "there" only when it is set AND the one validator accepts
+      // it — so a base URL with no scheme is missing here too, exactly as the
+      // health check treats it. Presence of the variable proves nothing.
+      const { usable } = inspectN8nConfig();
+      return { baseUrl: usable.baseUrl, apiKey: usable.apiKey, callbackSecret: usable.callbackSecret };
     }
     if (id === "mcp") return { enabled: Boolean(this.deps.mcp?.enabled()) };
     if (id === "omniroute") {
@@ -850,9 +915,12 @@ export class IntegrationCommandService {
     if (id === "whatsapp") return isWhatsAppConfigured() ? "CONNECTED" : "NOT_CONNECTED";
 
     if (id === "n8n") {
-      const on = Boolean(process.env.N8N_BASE_URL && process.env.N8N_API_KEY && process.env.N8N_CALLBACK_SECRET);
-      const partial = Boolean(process.env.N8N_BASE_URL || process.env.N8N_API_KEY);
-      return on ? "CONNECTED" : partial ? "PARTIAL" : "NOT_CONNECTED";
+      // The same inspection the health check and the integrations page use.
+      // "Set up" means the validator accepts all of it; values that are present
+      // but unusable (a base URL with no scheme) are a partial setup, not a
+      // working one, and a lone callback secret is a partial setup too.
+      const state = inspectN8nConfig().state;
+      return state === "VALID" ? "CONNECTED" : state === "NOT_CONFIGURED" ? "NOT_CONNECTED" : "PARTIAL";
     }
 
     // Set up, not working: whether a server actually runs is health's question.
@@ -961,8 +1029,6 @@ export class IntegrationCommandService {
       );
     }
 
-    const { codeVerifier, codeChallenge } = createPkcePair();
-    const state = createState();
     // The ONLY place a write scope is ever requested.
     //
     // `scopesForWriteUpgrade` returns read AND write scopes for each named
@@ -974,21 +1040,21 @@ export class IntegrationCommandService {
       ? [...GOOGLE_IDENTITY_SCOPES, ...scopesForWriteUpgrade(requested)]
       : scopesForConnect(requested);
 
-    await this.deps.oauthStates.create({
-      state,
+    // The PKCE pair, the single-use state row and the consent URL: the one
+    // implementation, shared with the legacy /google/connect route. The URL
+    // carries client_id and the PKCE CHALLENGE (a hash), never the verifier or
+    // the client secret.
+    const { authUrl } = await startGoogleConsent({
+      config,
+      oauthStates: this.deps.oauthStates,
       userId: context.userId,
-      codeVerifier,
-      redirectUri: config.redirectUri,
-      expiresAt: new Date(this.now().getTime() + STATE_TTL_MS),
+      scopes,
+      now: () => this.now(),
     });
 
     // Remember what was asked for, so the callback can report which services
     // Google actually granted versus which were requested.
     await this.deps.state.patch(context.userId, id, { enabledServices: requested });
-
-    // The URL carries client_id and the PKCE CHALLENGE (a hash) — never the
-    // verifier, never the client secret.
-    const authUrl = buildAuthUrl({ config, state, codeChallenge, scopes });
 
     return ok(
       "connect",
@@ -1181,6 +1247,12 @@ export class IntegrationCommandService {
       );
     }
 
+    // Phase 2A — nothing to test: what is stored cannot be opened. Said plainly,
+    // and before a test slot is spent.
+    if (descriptor.configKind === "form" && (await this.deps.credentials.inspect?.(context.userId, id)) === "unreadable") {
+      return fail("testConnection", id, "INVALID_CONFIG", UNREADABLE_CREDENTIAL);
+    }
+
     // The budget, reserved before the provider is called: this account's
     // window, then — for a shared connection — its Organization's window for
     // this integration. A budget that cannot be checked refuses the test.
@@ -1215,7 +1287,9 @@ export class IntegrationCommandService {
 
     let result: CheckResult | null;
     try {
-      result = await runCheck(context.userId, id, this.registryDeps({ allowSharedMeta }));
+      // The verdict is remembered under the owner this test was authorized
+      // against, so it is not shown again after the connection changes hands.
+      result = await runCheck(context.userId, id, this.registryDeps({ allowSharedMeta, authority: { [id]: ownerOf(standing) } }));
     } catch (error) {
       return fail("testConnection", id, "PROVIDER_ERROR", safeMessage(error, "The provider could not be reached."));
     }
@@ -1271,7 +1345,7 @@ export class IntegrationCommandService {
         `${descriptor.name} has no active permissions — nothing is connected.`
       );
     }
-    const permissions = await this.permissionsFor(id, context.userId, stored, !outsider);
+    const permissions = await this.permissionsFor(id, context.userId, stored, !outsider, mayWrite(standing));
 
     const granted = permissions.filter((p) => p.granted);
     const writes = granted.filter((p) => p.access === "write");
@@ -1299,7 +1373,9 @@ export class IntegrationCommandService {
     userId: string,
     stored: Record<string, string> | null,
     /** Phase 17 — false: the deployment's Meta credential grants this caller nothing. */
-    allowSharedMeta = true
+    allowSharedMeta = true,
+    /** Phase B.1 — whether the caller's role may act through a shared connection. */
+    canWrite = true
   ): Promise<IntegrationPermission[]> {
     if (id === "google") {
       const connection = await this.deps.googleConnections?.findByUser(userId);
@@ -1360,10 +1436,24 @@ export class IntegrationCommandService {
     }
 
     if (id === "n8n") {
-      const on = Boolean(process.env.N8N_BASE_URL && process.env.N8N_API_KEY);
+      // Granted only by a configuration that is complete AND valid. Triggering
+      // needs the callback secret as much as the key: without it a run could be
+      // started and its result never accepted.
+      const on = inspectN8nConfig().state === "VALID";
+      // Phase B.2 — where grants cannot be asked, the role alone decides; where
+      // they can and cannot be read, nothing is held.
+      let n8n = { read: on, execute: canWrite };
+      if (this.deps.n8nAccess) {
+        try {
+          const held = await this.deps.n8nAccess.standing(userId);
+          n8n = { read: held?.read === true, execute: held?.execute === true };
+        } catch {
+          n8n = { read: false, execute: false };
+        }
+      }
       return [
-        { id: "workflow_read", label: "List registered workflows", granted: on, access: "read" },
-        { id: "workflow_execute", label: "Trigger workflows (approval-gated)", granted: on, access: "write" },
+        { id: "workflow_read", label: "List registered workflows", granted: on && n8n.read, access: "read" },
+        { id: "workflow_execute", label: "Trigger workflows (approval-gated)", granted: on && n8n.execute, access: "write" },
       ];
     }
 
@@ -1548,17 +1638,18 @@ export class IntegrationCommandService {
       if (!this.deps.googleConnections) {
         return fail("disconnect", id, "NOT_CONFIGURED", "Google OAuth is not configured on this server.");
       }
-      const credentials = await this.deps.googleConnections.getCredentials(context.userId);
-      if (!credentials) {
+      // Best effort at Google, always local: the one implementation, shared with
+      // the legacy /google/disconnect route.
+      const revoked = await revokeGoogleConnection({
+        connections: this.deps.googleConnections,
+        config: this.deps.googleConfig(),
+        userId: context.userId,
+        ...(this.deps.fetchImpl ? { fetchImpl: this.deps.fetchImpl } : {}),
+      });
+      if (!revoked.disconnected) {
         return ok("disconnect", id, { disconnected: false }, "There was no active Google connection to disconnect.");
       }
-
-      const config = this.deps.googleConfig();
-      let revokedAtGoogle = false;
-      if (config) {
-        revokedAtGoogle = await revokeToken(config, credentials.refreshToken, this.deps.fetchImpl as never);
-      }
-      await this.deps.googleConnections.revoke(context.userId);
+      const { revokedAtGoogle } = revoked;
       await this.deps.credentials.remove(context.userId, id);
       await this.deps.state.clear(context.userId, id);
       invalidateChecks(context.userId, id);
@@ -1667,6 +1758,17 @@ export class IntegrationCommandService {
         id,
         "UNKNOWN_INTEGRATION",
         `${descriptor.name} has no action "${actionId}". Available: ${descriptor.actions.map((a) => a.id).join(", ")}.`
+      );
+    }
+
+    // A3 — a workflow runs only from its approval card's Confirm, never from an
+    // integration action. Refused before anything is asked of the connection.
+    if (action.toolId === "n8n.trigger") {
+      return fail(
+        "executeAction",
+        id,
+        "UNSUPPORTED_COMMAND",
+        "A workflow runs only from the Confirm button on its approval card. Ask JARVIS in chat to run it."
       );
     }
 

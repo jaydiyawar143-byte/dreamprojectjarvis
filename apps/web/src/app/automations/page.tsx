@@ -39,6 +39,9 @@ import { WorkflowPlannerSection } from "@/components/automations/workflow-planne
 
 function statusTone(status: string): Tone {
   const normalized = status.toUpperCase();
+  // UEE-4.2B — no callback arrived in 30 minutes. The workflow may have run, so
+  // this is UNCERTAIN: neither a success nor a failure, and never counted as one.
+  if (normalized === "TIMED_OUT") return "warn";
   if (normalized.includes("SUCCESS") || normalized === "COMPLETED") return "ok";
   if (normalized.includes("FAIL") || normalized.includes("ERROR")) return "danger";
   if (normalized.includes("PENDING") || normalized.includes("RUNNING")) return "info";
@@ -155,7 +158,11 @@ export default function AutomationsPage() {
                   {
                     key: "status",
                     header: "Status",
-                    render: (row) => <Badge tone={statusTone(row.status)}>{row.status}</Badge>,
+                    render: (row) => (
+                      <Badge tone={statusTone(row.status)}>
+                        {row.status === "TIMED_OUT" ? "TIMED_OUT (uncertain)" : row.status}
+                      </Badge>
+                    ),
                   },
                   {
                     key: "summary",

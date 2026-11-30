@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { ToolRegistry } from "../src/registry.js";
 import { ToolExecutor } from "../src/executor.js";
+import { exposeToolExecutionId, withToolExecutionId } from "../src/execution-context.js";
 import { SystemEchoTool } from "../src/tools/system-echo.js";
 import { WebResearchTool, type SearchProvider } from "../src/tools/web-research.js";
 import { CsvAnalyzerTool } from "../src/tools/csv-analyzer.js";
@@ -363,6 +364,42 @@ describe("Tool Pipeline Integration", () => {
 
       expect(result.status).toBe("completed");
       expect(result.result!.success).toBe(true);
+    });
+  });
+
+  describe("execution-id handoff", () => {
+    it("passes the caller's execution id to the tool and the audit row", async () => {
+      let seenExecutionId: string | undefined;
+      registry.register(
+        fakeTool({
+          id: "probe.execution-id",
+          execute: async (_params, context) => {
+            seenExecutionId = context.executionId;
+            return { success: true };
+          },
+        })
+      );
+      const audit: AuditLogger = { log: vi.fn().mockResolvedValue(undefined) };
+      const executor = withToolExecutionId(
+        new ToolExecutor(exposeToolExecutionId(registry), allowAllPermissions, noopApprovalManager, audit)
+      );
+
+      const result = await executor.execute({
+        toolId: "probe.execution-id",
+        params: {},
+        userId: "user-1",
+        role: "admin",
+        traceId: "trace-1",
+        executionId: "exec-1234",
+      });
+
+      expect(result.executionId).toBe("exec-1234");
+      expect(seenExecutionId).toBe("exec-1234");
+      expect(audit.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          metadata: expect.objectContaining({ executionId: "exec-1234" }),
+        })
+      );
     });
   });
 });
