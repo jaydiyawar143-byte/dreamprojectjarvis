@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "@jarvis/agents": "workspace:*",
+    "@jarvis/ai-anthropic": "workspace:*",
     "@jarvis/ai-elevenlabs": "workspace:*",
     "@jarvis/ai-openai": "workspace:*",
     "@jarvis/browser": "workspace:*",

@@ -432,6 +432,20 @@ export function isOpenAIConfigured(env: NodeJS.ProcessEnv = process.env): boolea
   return Boolean(env.OPENAI_API_KEY?.trim());
 }
 
+/**
+ * Claude (Anthropic) as an optional FALLBACK after OpenAI. Off unless
+ * CLAUDE_FALLBACK_ENABLED is exactly "true"; OpenAI stays the primary
+ * provider whatever this says.
+ */
+export function isClaudeFallbackEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.CLAUDE_FALLBACK_ENABLED === "true";
+}
+
+/** Whether ANTHROPIC_API_KEY holds a value. The key is read only from the environment. */
+export function isAnthropicConfigured(env: NodeJS.ProcessEnv = process.env): boolean {
+  return Boolean(env.ANTHROPIC_API_KEY?.trim());
+}
+
 export function getServerEnv(): ServerEnv {
   if (_serverEnv) return _serverEnv;
 

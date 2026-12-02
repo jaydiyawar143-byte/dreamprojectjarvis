@@ -35,6 +35,9 @@ importers:
       '@jarvis/agents':
         specifier: workspace:*
         version: link:../../packages/agents
+      '@jarvis/ai-anthropic':
+        specifier: workspace:*
+        version: link:../../packages/ai-anthropic
       '@jarvis/ai-elevenlabs':
         specifier: workspace:*
         version: link:../../packages/ai-elevenlabs

@@ -822,7 +822,7 @@ Every capability has one home. Before creating a file, find that home.
 | `packages/security` | Passwords, JWT, encryption, RBAC, approvals, audit |
 | `packages/config` | Environment schema and typed configuration |
 | `packages/ai-openai`, `ai-elevenlabs` | Model and voice providers |
-| `packages/ai-anthropic` | Claude adapter — built, not wired |
+| `packages/ai-anthropic` | Claude adapter — an optional fallback after OpenAI, off unless `CLAUDE_FALLBACK_ENABLED=true` and `ANTHROPIC_API_KEY` is set (`apps/api/src/services/ai-provider-chain.ts`) |
 | `packages/meta-graph`, `google-ads`, `google-workspace`, `whatsapp`, `n8n`, `omniroute`, `browser` | Provider clients |
 | `apps/desktop-agent` | The Windows desktop agent (.NET 10, outside the pnpm workspaces): per-user MSIX, outbound HTTPS only, off unless `DESKTOP_AGENT_ENABLED=true` on the API |
 | `packages/mcp` | MCP runtime (the only home of the MCP SDK) and the reviewed stdio servers in `pilot/`; reviewed in core's `MCP_MANIFEST`, read-only, off unless `JARVIS_MCP_ENABLED=true` |

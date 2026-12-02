@@ -33,7 +33,8 @@ import {
 } from "./ambient-adapter.js";
 import { MapsUsageGuard, resolveMonthlyLimit, setMapsUsageGuard } from "./maps-usage-guard.js";
 import { OpenAIAdapter, OpenAIEmbeddingProvider, NotConfiguredAIProvider } from "@jarvis/ai-openai";
-import { isOpenAIConfigured } from "@jarvis/config";
+import { ClaudeAdapter } from "@jarvis/ai-anthropic";
+import { buildProviderChain } from "./ai-provider-chain.js";
 import {
   ToolExecutor,
   ToolRegistry,
@@ -186,7 +187,6 @@ import { CapabilityService } from "./capabilities/capability-service.js";
 import { CapabilityRegistry, policiesOfRegisteredAgents } from "./capabilities/capability-registry.js";
 import {
   buildSkillContext,
-  FallbackAIProvider,
   INTEGRATION_CATALOG,
   type ProviderChainEvent,
 } from "@jarvis/core";
@@ -1613,16 +1613,30 @@ export function getContainer(options?: {
   // stand-in answers every conversation with AI_PROVIDER_NOT_CONFIGURED
   // instead. Production cannot get here without a key: `checkProductionConfig`
   // refuses to start it.
-  const openAIConfigured = isOpenAIConfigured();
   //
-  // R-30 — every agent gets the provider CHAIN, not the adapter. It holds one
-  // provider until a fallback is chosen (decision D-3). A provider that fails
-  // permanently is skipped for a cooldown and then probed; a request with no
-  // usable provider gets AI_PROVIDER_UNAVAILABLE, and no agent is taken out of
-  // service for it.
-  const adapter: IAIProvider = openAIConfigured
-    ? new FallbackAIProvider([new OpenAIAdapter()], {}, { onEvent: logProviderChainEvent })
-    : new NotConfiguredAIProvider();
+  // R-30 — every agent gets the provider CHAIN, not the adapter. OpenAI is the
+  // primary; Claude is an optional fallback after it, off unless
+  // CLAUDE_FALLBACK_ENABLED=true and ANTHROPIC_API_KEY is set
+  // (ai-provider-chain.ts). A provider that fails permanently is skipped for a
+  // cooldown and then probed; a request with no usable provider gets
+  // AI_PROVIDER_UNAVAILABLE, and no agent is taken out of service for it.
+  const chain = buildProviderChain(
+    {
+      openAI: () => new OpenAIAdapter(),
+      claude: () => new ClaudeAdapter(),
+      notConfigured: () => new NotConfiguredAIProvider(),
+    },
+    logProviderChainEvent
+  );
+  const openAIConfigured = chain.openAIConfigured;
+  const adapter: IAIProvider = chain.provider;
+  if (chain.claudeFallback !== "off") {
+    console.log(JSON.stringify({
+      level: chain.claudeFallback === "on" ? "info" : "warn",
+      event: "ai_provider_claude_fallback",
+      status: chain.claudeFallback,
+    }));
+  }
   // Self-knowledge can now name the model that will actually answer.
   providerRef.current = adapter;
   if (!openAIConfigured) {
