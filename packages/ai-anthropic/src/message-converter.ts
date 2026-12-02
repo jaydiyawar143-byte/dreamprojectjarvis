@@ -52,21 +52,34 @@ export function convertTools(tools: AIToolDefinition[]): ClaudeTool[] {
   }));
 }
 
+/**
+ * Claude Opus 5.5 and Claude Sonnet 5.5 reject a forced `tool_choice`
+ * (`any` / `tool`) with a 400, so a request for one named tool is sent as
+ * `auto` and the adapter offers that tool alone (`forcedToolName`).
+ */
 export function convertToolChoice(
   toolChoice: "auto" | "none" | { type: "function"; function: { name: string } }
-): { type: "auto" } | { type: "any" } | { type: "tool"; name: string } | undefined {
-  if (toolChoice === "auto") return { type: "auto" };
-  if (toolChoice === "none") return undefined;
-  if (typeof toolChoice === "object" && toolChoice.type === "function") {
-    return { type: "tool", name: toolChoice.function.name };
-  }
+): { type: "auto" } | { type: "none" } {
+  if (toolChoice === "none") return { type: "none" };
   return { type: "auto" };
+}
+
+/** The one tool a caller asked for by name, or undefined. */
+export function forcedToolName(
+  toolChoice: "auto" | "none" | { type: "function"; function: { name: string } } | undefined
+): string | undefined {
+  return typeof toolChoice === "object" && toolChoice.type === "function"
+    ? toolChoice.function.name
+    : undefined;
 }
 
 const FINISH_REASON_MAP: Record<string, AICompletionResponse["finishReason"]> = {
   end_turn: "stop",
   tool_use: "tool_calls",
   max_tokens: "length",
+  model_context_window_exceeded: "length",
+  // A safety classifier declined the request (HTTP 200). The text is not an answer.
+  refusal: "content_filter",
 };
 
 export function convertResponse(
@@ -77,9 +90,9 @@ export function convertResponse(
   const toolCalls: AIToolCall[] = [];
 
   for (const block of response.content) {
-    if (block.type === "text") {
+    if (block.type === "text" && "text" in block) {
       textContent = (textContent ?? "") + block.text;
-    } else if (block.type === "tool_use") {
+    } else if (block.type === "tool_use" && "input" in block) {
       toolCalls.push({
         id: block.id,
         name: block.name,

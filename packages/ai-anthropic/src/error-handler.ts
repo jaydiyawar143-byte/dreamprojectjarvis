@@ -70,7 +70,9 @@ function isContextLengthError(status: number, claudeType: string, rawMessage: st
 
 /** R-31 — status, type, request id and the provider's redacted text. */
 function describeFailure(error: unknown, status: number, claudeType: string, rawMessage: string): ProviderErrorDiagnostic {
-  const { request_id: requestId } = (error ?? {}) as { request_id?: unknown };
+  // SDK 1.x names it `requestID`; `request_id` was the 0.x name.
+  const { requestID, request_id: legacyRequestId } = (error ?? {}) as { requestID?: unknown; request_id?: unknown };
+  const requestId = requestID ?? legacyRequestId;
   // A failure that is not a provider response has no type; its class says what it was.
   const type = claudeType || (error instanceof Error && error.name !== "Error" ? error.name : "");
   return {

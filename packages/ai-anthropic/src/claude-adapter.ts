@@ -11,8 +11,23 @@ import {
   convertTools,
   convertToolChoice,
   convertResponse,
+  forcedToolName,
 } from "./message-converter.js";
 import { executeWithRetry } from "./error-handler.js";
+
+/** The default model. `CLAUDE_DEFAULT_MODEL` or the config can name another. */
+export const DEFAULT_CLAUDE_MODEL = "claude-opus-5-5";
+
+/** The models this adapter is written for. */
+export const CLAUDE_MODELS = ["claude-opus-5-5", "claude-sonnet-5-5"] as const;
+
+/**
+ * Server-side refusal fallback: when a safety classifier declines a request,
+ * the API re-runs it on a fallback model it picks by refusal category, in the
+ * same call. A refusal that survives every fallback still comes back as
+ * `stop_reason: "refusal"` (finishReason `content_filter`).
+ */
+const FALLBACK_BETA = "server-side-fallback-2026-07-01";
 
 export class ClaudeAdapter implements IAIProvider {
   readonly id = "claude";
@@ -32,8 +47,9 @@ export class ClaudeAdapter implements IAIProvider {
       );
     }
 
-    this.defaultModel = config.defaultModel ?? (process.env.CLAUDE_DEFAULT_MODEL || "claude-sonnet-4-20250514");
-    this.timeoutMs = config.timeoutMs ?? (Number(process.env.CLAUDE_TIMEOUT_MS) || 30000);
+    this.defaultModel = config.defaultModel ?? (process.env.CLAUDE_DEFAULT_MODEL || DEFAULT_CLAUDE_MODEL);
+    // Thinking is always on for Opus 5.5 and Sonnet 5.5, so a turn takes longer than 30 s more often.
+    this.timeoutMs = config.timeoutMs ?? (Number(process.env.CLAUDE_TIMEOUT_MS) || 120000);
     this.maxRetries = config.maxRetries ?? (Number(process.env.CLAUDE_MAX_RETRIES) || 2);
 
     this.client = new Anthropic({
@@ -47,32 +63,35 @@ export class ClaudeAdapter implements IAIProvider {
     const model = request.model || this.defaultModel;
     const { system, messages } = convertMessages(request.messages);
 
-    const params: Anthropic.MessageCreateParams = {
+    const params: Anthropic.Beta.MessageCreateParamsNonStreaming = {
       model,
       messages,
-      max_tokens: request.maxTokens ?? 4096,
+      // Thinking tokens count against max_tokens, so leave room for the answer.
+      max_tokens: request.maxTokens ?? 16000,
+      betas: [FALLBACK_BETA],
+      fallbacks: "default",
     };
 
     if (system) {
       params.system = system;
     }
 
-    if (request.temperature !== undefined) {
-      params.temperature = request.temperature;
-    }
+    // request.temperature is not sent: Opus 5.5 and Sonnet 5.5 sample only at
+    // their defaults, and API version 2026-10-21 rejects the field on every model.
 
     if (request.tools && request.tools.length > 0) {
-      params.tools = convertTools(request.tools) as Anthropic.Tool[];
-    }
-
-    const toolChoice = request.toolChoice ? convertToolChoice(request.toolChoice) : undefined;
-    if (toolChoice) {
-      params.tool_choice = toolChoice as Anthropic.Messages.ToolChoice;
+      // A forced tool_choice is a 400 on these models: offer the named tool alone, with `auto`.
+      const only = forcedToolName(request.toolChoice);
+      const offered = only ? request.tools.filter((tool) => tool.name === only) : [];
+      params.tools = convertTools(offered.length > 0 ? offered : request.tools) as Anthropic.Beta.BetaTool[];
+      if (request.toolChoice) {
+        params.tool_choice = convertToolChoice(request.toolChoice);
+      }
     }
 
     const response = await executeWithRetry(
       async () => {
-        const result = await this.client.messages.create(params);
+        const result = await this.client.beta.messages.create(params);
         return result;
       },
       this.maxRetries,
@@ -89,12 +108,7 @@ export class ClaudeAdapter implements IAIProvider {
   }
 
   async listModels(): Promise<string[]> {
-    return [
-      "claude-sonnet-4-20250514",
-      "claude-opus-4-20250514",
-      "claude-3-5-haiku-20241022",
-      "claude-3-5-sonnet-20241022",
-    ];
+    return [...CLAUDE_MODELS];
   }
 
   async isAvailable(): Promise<boolean> {

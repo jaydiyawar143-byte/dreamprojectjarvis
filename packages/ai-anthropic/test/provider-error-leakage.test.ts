@@ -19,9 +19,9 @@ import { ClaudeAdapter } from "../src/claude-adapter.js";
 
 const FAKE_KEY = "sk-ant-test-r31-not-a-real-key";
 
-/** An HTTP failure exactly as the SDK constructs one from a response. */
+/** An HTTP failure exactly as the SDK constructs one from a response (SDK 1.x: a Headers object). */
 function httpFailure(status: number, type: string, message: string, headers: Record<string, string> = {}) {
-  return APIError.generate(status, { type: "error", error: { type, message } }, undefined, headers);
+  return APIError.generate(status, { type: "error", error: { type, message } }, undefined, new Headers(headers));
 }
 
 /** A programming error whose message and stack point into the server's files. */

@@ -606,13 +606,14 @@ describe("Claude Adapter Message Converter", () => {
   it("converts auto tool_choice correctly", async () => {
     const { convertToolChoice } = await import("../../ai-anthropic/src/message-converter.js");
     expect(convertToolChoice("auto")).toEqual({ type: "auto" });
-    expect(convertToolChoice("none")).toBeUndefined();
+    expect(convertToolChoice("none")).toEqual({ type: "none" });
   });
 
-  it("converts function tool_choice to tool type", async () => {
+  it("never forces a tool: a function tool_choice becomes auto", async () => {
+    // Claude Opus 5.5 / Sonnet 5.5 reject a forced tool_choice; the adapter offers the named tool alone.
     const { convertToolChoice } = await import("../../ai-anthropic/src/message-converter.js");
     const result = convertToolChoice({ type: "function", function: { name: "my_tool" } });
-    expect(result).toEqual({ type: "tool", name: "my_tool" });
+    expect(result).toEqual({ type: "auto" });
   });
 });
 

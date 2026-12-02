@@ -25,19 +25,23 @@ export interface ClaudeCompletionParams {
   model: string;
   system?: ClaudeSystemMessage[];
   messages: ClaudeMessage[];
-  temperature?: number;
   max_tokens?: number;
   tools?: ClaudeTool[];
-  tool_choice?: { type: "auto" } | { type: "any" } | { type: "tool"; name: string };
+  tool_choice?: { type: "auto" } | { type: "none" };
 }
 
 export interface ClaudeCompletionResponse {
   id: string;
   type: "message";
   role: "assistant";
-  content: Array<{ type: "text"; text: string } | { type: "tool_use"; id: string; name: string; input: Record<string, unknown> }>;
+  // Thinking and fallback blocks also arrive here; only text and tool_use are read.
+  content: Array<
+    | { type: "text"; text: string }
+    | { type: "tool_use"; id: string; name: string; input: Record<string, unknown> }
+    | { type: string }
+  >;
   model: string;
-  stop_reason: "end_turn" | "max_tokens" | "tool_use" | null;
+  stop_reason: string | null;
   usage: {
     input_tokens: number;
     output_tokens: number;
