@@ -272,7 +272,7 @@ export class InMemoryN8nRepository implements IN8nRepository, WorkflowRunReader 
  * A3 — n8n.trigger approvals in memory, with the same consume-and-claim rules
  * as the Prisma store. For tests; production wires PrismaApprovalRepository.
  */
-export class MemoryN8nApprovals implements N8nApprovalPort {
+export class VolatileN8nApprovals implements N8nApprovalPort {
   readonly journal = new MemoryExecutionJournal();
   private readonly consumer = new MemoryApprovalConsumer(this.journal);
   private readonly bindings = new Map<string, N8nApprovalBinding>();

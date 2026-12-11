@@ -3,7 +3,7 @@
 // of what happens AFTER approval; the approval itself is tested in
 // packages/tools/test/n8n-approval-binding-a3.test.ts.
 import { N8nTriggerWorkflowTool } from "../../src/tools/n8n-tools.js";
-import { MemoryN8nApprovals } from "../../src/tools/n8n-mock.js";
+import { VolatileN8nApprovals } from "../../src/tools/n8n-mock.js";
 import { runWithCardConfirmation } from "../../src/n8n-card-confirmation.js";
 
 import { n8nApprovalBinding } from "@jarvis/core";
@@ -18,7 +18,7 @@ export function preApprovedN8nTool(
   access?: Args[4],
   guard?: Args[5]
 ): N8nTriggerWorkflowTool {
-  const approvals = new MemoryN8nApprovals();
+  const approvals = new VolatileN8nApprovals();
   const asked = new Map<string, string>();
   // The destination is read when the tool asks for the approval — after its own
   // permission check — so the helper reads nothing the tool would not.

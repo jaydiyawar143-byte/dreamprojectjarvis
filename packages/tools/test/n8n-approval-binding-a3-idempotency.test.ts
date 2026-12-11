@@ -10,7 +10,7 @@
 import { describe, it, expect } from "vitest";
 import { n8nPayloadForms, type N8nExecutionRecord, type N8nExecutionStatus, type N8nWorkflowRecord, type ToolContext } from "@jarvis/core";
 import { N8nTriggerWorkflowTool } from "../src/tools/n8n-tools.js";
-import { InMemoryN8nRepository, MemoryN8nApprovals, MockN8nProvider, mockKeyDeriver } from "../src/tools/n8n-mock.js";
+import { InMemoryN8nRepository, VolatileN8nApprovals, MockN8nProvider, mockKeyDeriver } from "../src/tools/n8n-mock.js";
 import { runWithCardConfirmation } from "../src/n8n-card-confirmation.js";
 import type { N8nTriggerOptions, N8nTriggerProvider } from "../src/tools/n8n-tools.js";
 
@@ -25,7 +25,7 @@ const NOT_SENT = classified({ code: "NETWORK_ERROR", sideEffectPossible: false }
 
 function setup(provider: N8nTriggerProvider = new MockN8nProvider(), repo = new InMemoryN8nRepository()) {
   if (!repo.workflows.length) repo.workflows = [{ ...ROW }];
-  const approvals = new MemoryN8nApprovals();
+  const approvals = new VolatileN8nApprovals();
   const tool = new N8nTriggerWorkflowTool(provider, repo, mockKeyDeriver, undefined, undefined, undefined, { approvals, journal: approvals.journal });
   /** One approved call, as it is after a person approves exactly these parameters. */
   const run = async (params: Record<string, unknown>) => {

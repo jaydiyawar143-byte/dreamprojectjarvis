@@ -56,7 +56,7 @@ import {
   type ReportSourceStatus,
   type ToolExecutionRequest,
 } from "@jarvis/core";
-import { AGENT_IDS, AGENT_POLICIES, AgentRegistry, ConversationalAssistant, MarketingAgent, Orchestrator, PendingActionService, isToolAllowed } from "@jarvis/agents";
+import { AGENT_IDS, AGENT_POLICIES, AgentRegistry, ConversationalAssistant, MarketingAgent, Orchestrator, PendingActionService, REFUSAL_RECOVERY_MESSAGE, isToolAllowed } from "@jarvis/agents";
 import {
   MetaGetAccountsTool,
   MetaGetCampaignsTool,
@@ -3604,7 +3604,11 @@ describe.skipIf(!SAFE_TARGET && !REQUIRED)("Phase 15 — marketing end to end (P
       expect(conversation.first.body.success).toBe(true);
       expect(conversation.first.body.error).toBeUndefined();
       expect(conversation.first.body.data.agentId).toBe(AGENT_IDS.marketing);
-      expect(conversation.first.body.data.message).toBe("Done.");
+      // The scripted model asks for two DIFFERENT switched-off tools, one per round. Both are answered as
+      // switched off; the second all-refused round then ends the turn with the orchestrator's fixed
+      // sentence (bounded rejection recovery) instead of a third model turn — so the person is told
+      // nothing was changed, and the model's own closing text is never reached.
+      expect(conversation.first.body.data.message).toBe(REFUSAL_RECOVERY_MESSAGE);
       expect(conversation.first.body.data.pendingAction).toBeUndefined();
 
       // Each call was answered as switched off, in the server's own words: not failed, and not denied.

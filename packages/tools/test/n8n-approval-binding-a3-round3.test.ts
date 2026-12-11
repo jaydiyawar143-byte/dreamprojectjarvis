@@ -11,7 +11,7 @@
 import { describe, it, expect } from "vitest";
 import { type N8nExecutionRecord, type N8nExecutionStatus, type N8nWorkflowRecord, type ToolContext } from "@jarvis/core";
 import { N8nTriggerWorkflowTool, type N8nTriggerOptions, type N8nTriggerProvider } from "../src/tools/n8n-tools.js";
-import { InMemoryN8nRepository, MemoryN8nApprovals, MockN8nProvider, mockKeyDeriver } from "../src/tools/n8n-mock.js";
+import { InMemoryN8nRepository, VolatileN8nApprovals, MockN8nProvider, mockKeyDeriver } from "../src/tools/n8n-mock.js";
 import { runWithCardConfirmation } from "../src/n8n-card-confirmation.js";
 
 const ROW: N8nWorkflowRecord = {
@@ -27,7 +27,7 @@ function newRepo() {
 }
 
 function setup(provider: N8nTriggerProvider, repo: InMemoryN8nRepository) {
-  const approvals = new MemoryN8nApprovals();
+  const approvals = new VolatileN8nApprovals();
   const tool = new N8nTriggerWorkflowTool(provider, repo, mockKeyDeriver, undefined, undefined, undefined, { approvals, journal: approvals.journal });
   const run = async (params: Record<string, unknown>, signal?: AbortSignal) => {
     const id = approvals.approve("user-1", params, repo.workflows[0]!);

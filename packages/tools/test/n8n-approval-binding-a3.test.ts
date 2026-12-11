@@ -8,7 +8,7 @@
 import { describe, it, expect } from "vitest";
 import { computeParamsHash, type N8nWorkflowRecord, type ToolContext } from "@jarvis/core";
 import { N8nTriggerWorkflowTool } from "../src/tools/n8n-tools.js";
-import { InMemoryN8nRepository, MemoryN8nApprovals, MockN8nProvider, mockKeyDeriver } from "../src/tools/n8n-mock.js";
+import { InMemoryN8nRepository, VolatileN8nApprovals, MockN8nProvider, mockKeyDeriver } from "../src/tools/n8n-mock.js";
 import { ToolExecutor } from "../src/executor.js";
 import { runWithCardConfirmation } from "../src/n8n-card-confirmation.js";
 import type { N8nTriggerOptions, N8nTriggerProvider } from "../src/tools/n8n-tools.js";
@@ -33,7 +33,7 @@ const onCard = <T>(approvalId: string, work: () => Promise<T>) => runWithCardCon
 function setup(provider: N8nTriggerProvider = new MockN8nProvider()) {
   const repo = new InMemoryN8nRepository();
   repo.workflows = [{ ...ROW }];
-  const approvals = new MemoryN8nApprovals();
+  const approvals = new VolatileN8nApprovals();
   const tool = new N8nTriggerWorkflowTool(provider, repo, mockKeyDeriver, undefined, undefined, undefined, {
     approvals,
     journal: approvals.journal,

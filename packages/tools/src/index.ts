@@ -144,7 +144,7 @@ export {
 // Phase B — n8n workflow discovery: the read-only tool and the port it asks.
 export { N8nListWorkflowsTool, type N8nDiscoveryPort } from "./tools/n8n-discovery-tool.js";
 export { createN8nAccessTools } from "./tools/n8n-access-tools.js";
-export { MockN8nProvider, InMemoryN8nRepository, MemoryN8nApprovals, mockKeyDeriver, type MockN8nProviderConfig } from "./tools/n8n-mock.js";
+export { MockN8nProvider, InMemoryN8nRepository, VolatileN8nApprovals, mockKeyDeriver, type MockN8nProviderConfig } from "./tools/n8n-mock.js";
 export type { N8nApprovalGate, N8nApprovalPort } from "./tools/n8n-tools.js";
 
 // Phase 18.2 — the n8n workflow library: search, status, sync (through the one service)
