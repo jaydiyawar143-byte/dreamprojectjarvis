@@ -191,6 +191,10 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: pnpm --filter @jarvis/omniroute test
 
+      - name: Test @jarvis/telegram
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: pnpm --filter @jarvis/telegram test
+
       - name: Test @jarvis/web
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: pnpm --filter @jarvis/web test

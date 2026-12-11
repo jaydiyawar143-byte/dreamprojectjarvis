@@ -567,6 +567,10 @@ change must not break.
   `DESKTOP_TYPE_FOCUS_WAIT_MS` before fixing the window, because the person usually
   approves in a browser on the same computer; Windows Hello then names that
   window. Never type before that moment, and never into any other window.
+- **Never elevated, never assumed safe.** The agent exits when run as
+  administrator or when it cannot read its own rights; a window whose rights
+  cannot be read, or that runs as administrator, is never a target. Never put a
+  permissive default on an integrity level that could not be read.
 - **The agent opens no port.** Outbound HTTPS long-poll only (D3). Never add a
   listener, a callback endpoint or an `http://` origin to the agent.
 - **One protocol, written twice, held equal.** `packages/core/src/desktop-agent.ts`

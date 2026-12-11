@@ -17,22 +17,59 @@ using static Jarvis.DesktopAgent.Windows.NativeMethods;
 
 namespace Jarvis.DesktopAgent.Windows;
 
-internal sealed class InputHooks : IDisposable
+/// <summary>
+/// The decisions the hooks make, with no Windows in them: given a key or button
+/// event's code, flags and message, is it injected, does it move the modifier
+/// state, is it the kill switch, and was the last press physical. Pure, so the
+/// rules are tested without sending or hooking any input.
+/// </summary>
+internal sealed class InputClassifier(Action killSwitch)
 {
     private const uint VkShift = 0x10, VkControl = 0x11, VkMenu = 0x12, VkF12 = 0x7B;
     private const uint VkLShift = 0xA0, VkRShift = 0xA1, VkLControl = 0xA2, VkRControl = 0xA3, VkLMenu = 0xA4, VkRMenu = 0xA5;
 
-    private readonly Action killSwitch;
+    private bool ctrl, alt, shift;
+    private volatile bool lastWasPhysical;
+
+    /// <summary>The most recent key press or mouse button press came from a person's hardware.</summary>
+    public bool LastWasPhysical => lastWasPhysical;
+
+    public void Keyboard(uint vkCode, uint flags, int message)
+    {
+        var injected = (flags & (LLKHF_INJECTED | LLKHF_LOWER_IL_INJECTED)) != 0;
+        var down = message is WM_KEYDOWN or WM_SYSKEYDOWN;
+        var up = message is WM_KEYUP or WM_SYSKEYUP;
+        if (down) lastWasPhysical = !injected;
+        if (!injected && (down || up))
+        {
+            switch (vkCode)
+            {
+                case VkControl or VkLControl or VkRControl: ctrl = down; break;
+                case VkMenu or VkLMenu or VkRMenu: alt = down; break;
+                case VkShift or VkLShift or VkRShift: shift = down; break;
+                case VkF12 when down && ctrl && alt && shift: killSwitch(); break;
+            }
+        }
+    }
+
+    public void Mouse(uint flags, int message)
+    {
+        if (message is WM_LBUTTONDOWN or WM_RBUTTONDOWN or WM_MBUTTONDOWN)
+            lastWasPhysical = (flags & (LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED)) == 0;
+    }
+}
+
+internal sealed class InputHooks : IDisposable
+{
+    private readonly InputClassifier classifier;
     private readonly HookProc keyboardProc;
     private readonly HookProc mouseProc;
     private nint keyboardHook;
     private nint mouseHook;
-    private bool ctrl, alt, shift;
-    private volatile bool lastWasPhysical;
 
     public InputHooks(Action killSwitch)
     {
-        this.killSwitch = killSwitch;
+        classifier = new InputClassifier(killSwitch);
         // Held in fields: the hook must not be collected while Windows calls it.
         keyboardProc = OnKeyboard;
         mouseProc = OnMouse;
@@ -47,38 +84,24 @@ internal sealed class InputHooks : IDisposable
     }
 
     /// <summary>The most recent key press or mouse button press came from a person's hardware.</summary>
-    public bool LastInputWasPhysical => lastWasPhysical;
+    public bool LastInputWasPhysical => classifier.LastWasPhysical;
 
     private nint OnKeyboard(int code, nint wParam, nint lParam)
     {
         if (code >= 0)
         {
             var info = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
-            var injected = (info.flags & (LLKHF_INJECTED | LLKHF_LOWER_IL_INJECTED)) != 0;
-            var message = (int)wParam;
-            var down = message is WM_KEYDOWN or WM_SYSKEYDOWN;
-            var up = message is WM_KEYUP or WM_SYSKEYUP;
-            if (down) lastWasPhysical = !injected;
-            if (!injected && (down || up))
-            {
-                switch (info.vkCode)
-                {
-                    case VkControl or VkLControl or VkRControl: ctrl = down; break;
-                    case VkMenu or VkLMenu or VkRMenu: alt = down; break;
-                    case VkShift or VkLShift or VkRShift: shift = down; break;
-                    case VkF12 when down && ctrl && alt && shift: killSwitch(); break;
-                }
-            }
+            classifier.Keyboard(info.vkCode, info.flags, (int)wParam);
         }
         return CallNextHookEx(0, code, wParam, lParam);
     }
 
     private nint OnMouse(int code, nint wParam, nint lParam)
     {
-        if (code >= 0 && (int)wParam is WM_LBUTTONDOWN or WM_RBUTTONDOWN or WM_MBUTTONDOWN)
+        if (code >= 0)
         {
             var info = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
-            lastWasPhysical = (info.flags & (LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED)) == 0;
+            classifier.Mouse(info.flags, (int)wParam);
         }
         return CallNextHookEx(0, code, wParam, lParam);
     }

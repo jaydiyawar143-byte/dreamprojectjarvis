@@ -737,8 +737,10 @@ off, and nothing can pair. The record is
 What it is not: it cannot see the screen, run any program outside the approved
 list (Notepad, Calculator, Microsoft Edge, Google Chrome, File Explorer), run a
 shell command or a script, open or read files, use the clipboard, change
-settings or act in windows that run as administrator. The agent opens no port:
-it polls the API over HTTPS. Every action waits for a person's approval. In chat
+settings or act in windows that run as administrator. It does not run as
+administrator either: started that way, or unable to read its own rights, it says
+so and exits, and a window whose rights cannot be read is never a target. The
+agent opens no port: it polls the API over HTTPS. Every action waits for a person's approval. In chat
 a model can only propose opening an application or typing, and only what the
 owner asked for in their own message. Clicks and named keys are only ever asked
 for on the Computer Control page.
@@ -786,6 +788,40 @@ that `https://` origin. Windows installs an update only when it is signed by
 the same publisher, checks on every launch and makes the person take it before
 the agent starts. `-TestCertificate` exists for CI and local checks only; never
 distribute a package signed with it.
+
+Where Smart App Control is on, expect it to block a package that is not signed by
+a publicly trusted certificate; do not turn it off to get around that. For a
+dedicated test computer without it, the test certificate (`test-signing.cer`)
+goes in `Cert:\LocalMachine\TrustedPeople` of that computer only, which needs an
+administrator, and comes out again afterwards.
+
+**HTTPS for the agent.** The agent accepts only an `https://` origin and checks
+the certificate against Windows' own trust store; it has no setting that skips or
+pins it. A deployment with a publicly trusted certificate needs nothing here. The
+repository's [`Caddyfile`](../Caddyfile) is the local alternative: it serves
+`https://localhost:3102`, sends `/api/*` to the API on 3101 and everything else
+to the web app on 3100, and never redirects. Run it with `caddy run` from the
+repository root. `localhost` means the computer the agent is on, so as written it
+serves only an agent on the same computer as the stack; for another computer the
+site address in the Caddyfile has to be a name that computer resolves to the
+server.
+
+`tls internal` signs with Caddy's own certificate authority. Trusting it, on a
+test computer and for one Windows user, without an administrator:
+
+1. Copy only the public certificate, `pki/authorities/local/root.crt`, from
+   Caddy's data directory. Never copy the key beside it.
+2. Compare its fingerprint with the server's copy: `certutil -dump root.crt` on
+   both.
+3. `certutil -user -addstore Root root.crt`, and accept Windows' prompt. Do not
+   use `caddy trust`, which installs for the whole machine.
+4. Afterwards: `certutil -user -delstore Root <thumbprint>`.
+
+That authority has no name limits: whoever holds Caddy's private key can make a
+certificate for any site that this user will believe. Keep Caddy's data directory
+private and persistent (a new one means a new authority), and do not trust it in
+an account used for anything else. These four steps have not yet been carried out
+on a test computer.
 
 **5. Pair a computer.** An Owner or Admin of the Organization opens Computer
 Control, chooses the Organization if they administer more than one (a computer
