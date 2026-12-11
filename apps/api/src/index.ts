@@ -62,6 +62,13 @@ import { AtomicRateLimiter, RATE_LIMIT_NAMESPACES } from "./services/rate-limite
 import { SHARED_TEST_BUDGETS } from "./services/integrations/command-service.js";
 import { metaAvailability } from "./services/tenancy/meta-ads-access.js";
 import { createWhatsAppConfig, isWhatsAppConfigured } from "@jarvis/whatsapp";
+import { createTelegramConfig, createTelegramProvider, isTelegramConfigured } from "@jarvis/telegram";
+import {
+  readBriefingSettings,
+  startTelegramBriefingLoop,
+  TelegramBriefingService,
+  type TelegramBriefingLoop,
+} from "./services/telegram/daily-briefing.js";
 import { createN8nConfig, isN8nConfigured } from "@jarvis/n8n";
 import {
   createVoiceConfig,
@@ -716,6 +723,8 @@ installProcessErrorHandlers();
 let taskSchedulerLoop: TaskSchedulerLoop | null = null;
 /** Phase 14 — the memory retention sweep; assigned after `listen`, stopped on shutdown. */
 let memoryRetentionSweep: MemoryRetentionScheduler | null = null;
+/** Telegram daily briefing; assigned after `listen` only when switched on, stopped on shutdown. */
+let telegramBriefingLoop: TelegramBriefingLoop | null = null;
 
 const jarvisShutdown = createShutdownController({
   lifecycle,
@@ -727,6 +736,7 @@ const jarvisShutdown = createShutdownController({
   releaseExternalResources: async () => {
     await taskSchedulerLoop?.stop();
     await memoryRetentionSweep?.stop();
+    await telegramBriefingLoop?.stop();
     await getBrowserRuntime()?.shutdown();
     await Promise.all(getMcpConnections().map((connection) => connection.close()));
     await getN8nMcpConnector()?.close();
@@ -822,6 +832,43 @@ httpServer.listen(env.PORT, () => {
     intervalMs: env.MEMORY_RETENTION_INTERVAL_MS,
     log: (level, event, meta) => operationalLog.child("memory-retention")[level](event, meta),
   });
+
+  // -------------------------------------------------------------------------
+  // Telegram daily briefing (docs/TELEGRAM.md).
+  //
+  // OFF unless TELEGRAM_BRIEFING_ENABLED=true AND the bot token, the allowed
+  // chat id and the JARVIS user id are present and valid. It only SENDS: no
+  // inbound route, webhook or poller is mounted, so it works on a local
+  // machine with no public URL. Any configuration problem logs a reason and
+  // leaves the API running normally.
+  // -------------------------------------------------------------------------
+  const briefing = readBriefingSettings();
+  if (!briefing.enabled) {
+    operationalLog.child("telegram")["info"]("telegram_briefing_disabled", { reason: briefing.reason });
+  } else if (!isTelegramConfigured()) {
+    operationalLog.child("telegram")["warn"]("telegram_briefing_disabled", {
+      reason: "TELEGRAM_BOT_TOKEN or TELEGRAM_ALLOWED_CHAT_ID is not set",
+    });
+  } else {
+    try {
+      const sender = createTelegramProvider(createTelegramConfig());
+      telegramBriefingLoop = startTelegramBriefingLoop({
+        service: new TelegramBriefingService({
+          google: container.googleWorkspace,
+          sender,
+          settings: briefing.settings,
+        }),
+        settings: briefing.settings,
+        lifecycle,
+        log: (level, event, meta) => operationalLog.child("telegram")[level](event, meta),
+      });
+    } catch (err) {
+      // createTelegramConfig names the offending field, never its value.
+      operationalLog.child("telegram")["warn"]("telegram_briefing_disabled", {
+        reason: err instanceof Error ? err.message : "invalid Telegram configuration",
+      });
+    }
+  }
 
   // -------------------------------------------------------------------------
   // Learn integration health at startup, for users who already have a
