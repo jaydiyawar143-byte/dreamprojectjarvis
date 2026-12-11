@@ -66,7 +66,7 @@ export interface TaskServiceDeps {
   > &
     // VO-3.1 — optional so the many existing fakes need not grow it; without it
     // the per-agent read answers "nothing assigned", which is what it means.
-    Partial<Pick<PrismaTaskRepository, "agentWork">>;
+    Partial<Pick<PrismaTaskRepository, "agentWork" | "findByExecutionId">>;
   /**
    * VO-2 — told about a task row AFTER its durable write succeeded.
    *
@@ -219,6 +219,26 @@ export class TaskService {
   /** RUNNING -> FAILED, with a reason the user can read. */
   async failTask(userId: string, taskId: string, error?: string): Promise<TaskResult> {
     return this.move(userId, taskId, "FAILED", error);
+  }
+
+  /**
+   * UEE-4.2B — a confirmed workflow callback resolves the task that was waiting
+   * on it. The task is found by the executor's id (scoped to the owner) and is
+   * moved ONLY while it is still RUNNING, through the same `move` every
+   * lifecycle change uses, so the compare-and-set and the transition rules apply.
+   * A task that is already terminal, missing, or has no such lookup is left
+   * exactly as it is; nothing else is ever moved.
+   */
+  async settleRunByExecution(
+    userId: string,
+    executionId: string,
+    to: "COMPLETED" | "FAILED",
+    error?: string
+  ): Promise<TaskResult | null> {
+    if (!this.deps.tasks.findByExecutionId) return null;
+    const task = await this.deps.tasks.findByExecutionId(userId, executionId);
+    if (!task || task.status !== "RUNNING") return null;
+    return this.move(userId, task.id, to, error);
   }
 
   /**

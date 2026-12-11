@@ -18,6 +18,10 @@ import {
   needsIndependentApproval,
   parseComputerControlRequest,
   readComputerControlApprovalRecord,
+  N8N_TRIGGER_TOOL_ID,
+  n8nApprovedRun,
+  n8nApprovedRunLines,
+  n8nTriggerStatement,
 } from "@jarvis/core";
 import type { PendingAction, PendingActionState } from "@jarvis/core";
 
@@ -41,6 +45,13 @@ export interface PendingActionServiceConfig {
     updateStatus(id: string, status: ApprovalStatus, resolvedAt?: string): Promise<Approval | null>;
     findPendingByConversationId(conversationId: string, userId: string): Promise<Approval | null>;
     updateParams(id: string, params: Record<string, unknown>, paramsHash: string): Promise<Approval | null>;
+    /**
+     * A3 — the waiting n8n run, even behind a newer request. A store without it
+     * is asked for the newest only.
+     */
+    findWaitingN8n?(conversationId: string, userId: string): Promise<Approval | null>;
+    /** A3 — required to confirm an n8n run: without it, none is confirmed. */
+    countWaitingN8n?(conversationId: string, userId: string): Promise<number>;
     /**
      * The ONE conditional write that resolves a waiting action
      * (PrismaApprovalRepository.decideApproval): UPDATE … WHERE status is
@@ -128,6 +139,14 @@ export class PendingActionConflictError extends Error {
   }
 }
 
+/** A3 — a workflow run is confirmed by one thing only. */
+export const N8N_CARD_ONLY_MESSAGE =
+  "A workflow run is confirmed only with the Confirm button on its card, so nothing was confirmed or run.";
+export const N8N_RUN_UNVERIFIED_MESSAGE =
+  "The workflow could not be verified, so nothing was confirmed or run. Cancel it and ask again.";
+export const N8N_SEVERAL_WAITING_MESSAGE =
+  "More than one workflow run is waiting in this conversation, so nothing was confirmed or run. Cancel them one at a time ('no') and ask again.";
+
 export const PENDING_ACTION_MISMATCH_MESSAGE =
   "That is no longer the action waiting for your confirmation, so nothing was changed. Answer the latest request instead.";
 
@@ -173,6 +192,11 @@ export interface ModifyResult {
   message: string;
 }
 
+/** A3 — the approved n8n run as a person may be shown it, when the store recorded one. */
+function n8nRunOf(approval: Pick<Approval, "toolId" | "binding">, params: Record<string, unknown>) {
+  return approval.toolId === N8N_TRIGGER_TOOL_ID && approval.binding ? { n8nRun: n8nApprovedRun(approval.binding, params) } : {};
+}
+
 /**
  * PHASE 11.9 — Pending Action Service
  *
@@ -201,6 +225,9 @@ export class PendingActionService {
   async createPendingAction(
     input: CreatePendingActionInput
   ): Promise<PendingActionResult> {
+    if (this.n8nParamsRefused(input.toolId, input.params)) {
+      throw new Error("n8n.trigger takes only workflowId and payload; nothing was requested.");
+    }
     const paramsHash = computeParamsHash(input.params);
     const expiresAt = new Date(Date.now() + this.approvalTtlMs);
 
@@ -231,6 +258,8 @@ export class PendingActionService {
       // Phase 17 — the store decided this when it created the approval, from
       // the owner record: an Organization's write waits for someone else.
       ...(needsIndependentApproval(approval) ? { needsIndependentApproval: true } : {}),
+      // A3 — described from what the store recorded, never from the parameters' labels.
+      ...n8nRunOf(approval, input.params),
     };
 
     const message = this.buildPendingActionMessage(pendingAction);
@@ -254,6 +283,20 @@ export class PendingActionService {
     if (!approval) return null;
 
     return this.approvalToPendingAction(approval);
+  }
+
+  /**
+   * A3 — the n8n run waiting in this conversation, or null. It throws when that
+   * cannot be known: a caller must then say so, not assume there is none.
+   */
+  async getWaitingWorkflowRun(conversationId: string, userId: string): Promise<PendingAction | null> {
+    const repo = this.config.approvalRepo;
+    if (repo.findWaitingN8n) {
+      const approval = await repo.findWaitingN8n(conversationId, userId);
+      return approval ? this.approvalToPendingAction(approval) : null;
+    }
+    const newest = await this.getActivePendingAction(conversationId, userId);
+    return newest?.toolId === N8N_TRIGGER_TOOL_ID ? newest : null;
   }
 
   /**
@@ -316,13 +359,30 @@ export class PendingActionService {
   async confirmPendingAction(
     conversationId: string,
     userId: string,
-    actionId?: string
+    actionId?: string,
+    /** `cardAction`: the Confirm button of this action's card. Set by that route only. */
+    options: { cardAction?: boolean } = {}
   ): Promise<ConfirmResult> {
     const found = await this.waitingAction(conversationId, userId, actionId);
     if ("refusal" in found) {
       return { success: false, reason: found.refusal, message: found.message };
     }
     const { pending } = found;
+
+    // A3 — a workflow run is confirmed only when the server can say which it
+    // is, and only when it is the only one waiting. Anything unknown refuses.
+    if (pending.toolId === N8N_TRIGGER_TOOL_ID) {
+      // Never from typed or spoken words: only the card, naming this approval.
+      if (options.cardAction !== true || actionId === undefined) {
+        return { success: false, reason: "FAILED", message: N8N_CARD_ONLY_MESSAGE };
+      }
+      if (!pending.n8nRun) return { success: false, reason: "FAILED", message: N8N_RUN_UNVERIFIED_MESSAGE };
+      const count = await this.config.approvalRepo.countWaitingN8n?.(conversationId, userId).catch(() => undefined);
+      if (count === undefined) {
+        return { success: false, reason: "FAILED", message: "That action could not be confirmed right now, so nothing was changed." };
+      }
+      if (count > 1) return { success: false, reason: "FAILED", message: N8N_SEVERAL_WAITING_MESSAGE };
+    }
 
     // Phase 17 — an Organization's write that one of its owners or admins
     // has already approved: confirming RUNS it. Nothing is decided here — the
@@ -426,6 +486,12 @@ export class PendingActionService {
     // to one computer before it was shown. A change would skip all of that.
     if (isDesktopChatTool(pending.toolId)) {
       throw new PendingActionConflictError("NOT_MODIFIABLE", "A desktop action cannot be changed once it is waiting for you. Cancel it and ask again.");
+    }
+
+    // A3 — a workflow run is never changed in place: what runs is what its card
+    // showed, from the server's record, and nothing a request supplies later.
+    if (pending.toolId === N8N_TRIGGER_TOOL_ID) {
+      throw new PendingActionConflictError("NOT_MODIFIABLE", "A workflow run cannot be changed that way. Cancel it and ask again.");
     }
 
     // Merge params: old params + new overrides
@@ -536,21 +602,36 @@ export class PendingActionService {
       expiresAt: approval.expiresAt,
       createdAt: approval.createdAt,
       ...(needsIndependentApproval(approval) ? { needsIndependentApproval: true } : {}),
+      ...n8nRunOf(approval, approval.params),
     };
   }
 
+  /** A3 — parameters the n8n tool itself would refuse never get an approval. */
+  private n8nParamsRefused(toolId: string, params: Record<string, unknown>): boolean {
+    if (toolId !== N8N_TRIGGER_TOOL_ID) return false;
+    const tool = this.config.toolRegistry.get(toolId) as { validate?: (p: Record<string, unknown>) => boolean } | undefined;
+    return typeof tool?.validate === "function" && !tool.validate(params);
+  }
+
   /**
-   * Build a human-readable message for a pending action.
+   * Build a human-readable message for a pending action, from the server's own
+   * records. The chat route shows it in place of a model's words.
    */
-  private buildPendingActionMessage(pending: PendingAction): string {
+  buildPendingActionMessage(pending: PendingAction): string {
     const tool = this.config.toolRegistry.get(pending.toolId);
     const toolName = tool?.name ?? pending.toolId;
 
+    // A3 — where an approval chain has got to, from the server's record alone.
+    const awaitingOthers = pending.needsIndependentApproval === true && pending.state !== "APPROVED";
+    const approvedByOthers = pending.needsIndependentApproval === true && pending.state === "APPROVED";
+
     const lines: string[] = [];
     lines.push(
-      pending.needsIndependentApproval
+      awaitingOthers
         ? `${toolName} needs approval from another owner or admin of your organization.`
-        : `${toolName} requires your confirmation.`
+        : approvedByOthers
+          ? `${toolName} was approved by another owner or admin of your organization.`
+          : `${toolName} requires your confirmation.`
     );
     lines.push("");
 
@@ -573,6 +654,13 @@ export class PendingActionService {
         lines.push("");
         lines.push(`After you confirm, click into the window where the text should go: JARVIS waits ${DESKTOP_TYPE_FOCUS_WAIT_MS / 1000} seconds. Windows Hello then names that window. Verify only if it is the right one. Without it, nothing is typed.`);
       }
+    } else if (pending.toolId === N8N_TRIGGER_TOOL_ID) {
+      // A3 — only the server's record. A `name` or `status` in the parameters
+      // is the model's, and is never shown for a workflow run.
+      if (pending.n8nRun) {
+        lines.push(...n8nApprovedRunLines(pending.n8nRun).map((line) => `${line.label}: ${line.value}`));
+        lines.push("", n8nTriggerStatement(pending.n8nRun, awaitingOthers));
+      } else lines.push("The workflow could not be verified, so confirming will not run it. Cancel it and ask again.");
     } else {
       if (p.name) lines.push(`Name: ${p.name}`);
       if (p.objective) lines.push(`Objective: ${String(p.objective).replace("OUTCOME_", "")}`);
@@ -612,17 +700,26 @@ export class PendingActionService {
 
     lines.push("");
     lines.push(
-      pending.needsIndependentApproval
-        ? // Phase 17 — the requester cannot confirm it; saying "reply yes"
-          // would offer an answer that can only be refused.
-          "It is waiting on their Approvals page. Once they approve it, reply 'yes' here to run it, or 'no' to withdraw it."
-        : pending.toolId === MARKETING_TOOL_IDS.contentPublish
-          ? // A publish cannot be changed while it waits (see modifyPendingAction),
-            // so it is not offered.
-            typeof p.earlierAttempt === "string"
-            ? "Reply 'yes' to look for the post, or 'no' to cancel."
-            : "Reply 'yes' to publish it, or 'no' to cancel."
-          : "Reply 'yes' to confirm, 'no' to cancel, or provide updated parameters."
+      pending.toolId === N8N_TRIGGER_TOOL_ID
+        ? // A3 — no typed word runs a workflow, so none is invited.
+          !pending.n8nRun
+          ? "Reject it on its card, or reply 'no', and ask again."
+          : awaitingOthers
+            ? "It is waiting on their Approvals page. Once they approve it, press Confirm on the card here to run it, or reply 'no' to withdraw it."
+            : "Press Confirm on the card to run it, or Reject (or reply 'no') to cancel. Typing 'yes' runs nothing."
+        : awaitingOthers
+          ? // Phase 17 — the requester cannot confirm it; saying "reply yes"
+            // would offer an answer that can only be refused.
+            "It is waiting on their Approvals page. Once they approve it, reply 'yes' here to run it, or 'no' to withdraw it."
+          : approvedByOthers
+            ? "Reply 'yes' to run it, or 'no' to withdraw it."
+            : pending.toolId === MARKETING_TOOL_IDS.contentPublish
+              ? // A publish cannot be changed while it waits (see modifyPendingAction),
+                // so it is not offered.
+                typeof p.earlierAttempt === "string"
+                ? "Reply 'yes' to look for the post, or 'no' to cancel."
+                : "Reply 'yes' to publish it, or 'no' to cancel."
+              : "Reply 'yes' to confirm, 'no' to cancel, or provide updated parameters."
     );
 
     return lines.join("\n");

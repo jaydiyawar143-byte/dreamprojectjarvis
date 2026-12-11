@@ -26,12 +26,7 @@ const config = createN8nConfig({
 });
 
 function jsonResponse(status: number, body: unknown) {
-  const payload = JSON.stringify(body);
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    text: async () => payload,
-  } as Response;
+  return new Response(JSON.stringify(body), { status });
 }
 
 function stub(status: number, body: unknown) {
@@ -276,11 +271,7 @@ describe("n8n Public API — malformed responses", () => {
   });
 
   it("does not echo a non-JSON body back to the caller", async () => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValue({
-      ok: true,
-      status: 200,
-      text: async () => `<html>Traffic successfully made it to the ngrok agent ${API_KEY}</html>`,
-    } as Response);
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(`<html>Traffic successfully made it to the ngrok agent ${API_KEY}</html>`, { status: 200 }));
 
     const result = await createN8nApiClient(config).listWorkflows();
     expect(result.ok).toBe(false);

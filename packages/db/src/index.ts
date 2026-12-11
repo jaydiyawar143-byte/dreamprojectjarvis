@@ -57,6 +57,8 @@ export {
 } from "./repositories/google-connection-repository.js";
 export { PrismaWhatsAppRepository } from "./repositories/whatsapp-repository.js";
 export { PrismaN8nRepository } from "./repositories/n8n-repository.js";
+export { PrismaN8nGrantRepository } from "./repositories/n8n-grant-repository.js";
+export { PrismaN8nAccessRepository } from "./repositories/n8n-access-repository.js";
 
 // UI V2 — per-user third-party credentials (encrypted envelopes at rest).
 export { PrismaCredentialRepository, type StoredCredential } from "./repositories/credential-repository.js";

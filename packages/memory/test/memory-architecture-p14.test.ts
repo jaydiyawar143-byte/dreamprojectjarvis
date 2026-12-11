@@ -137,6 +137,9 @@ describe("Phase 14 — one store, and no second manager", () => {
       "packages/tools/src/tools/memory-tools.ts: MemoryForgetTool",
       "packages/tools/src/tools/memory-tools.ts: MemoryListTool",
       "packages/tools/src/tools/memory-tools.ts: MemoryPurgeExpiredTool",
+      // UEE-4.2B — "InMemory" as in process-local: the n8n run store used when no
+      // database is configured. It never touches the Memory store.
+      "packages/tools/src/tools/n8n-mock.ts: InMemoryN8nRepository",
     ]);
   });
 });

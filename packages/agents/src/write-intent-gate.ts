@@ -95,6 +95,39 @@ const WRITE_IMPERATIVE = new RegExp(
   "i"
 );
 
+/**
+ * Completing, finishing or reopening a TASK, as an order.
+ *
+ * "complete", "finish" and "reopen" are not in `ACTION_VERBS` — as general verbs
+ * they would turn "finish the analysis" into a write order for every tool. But
+ * "Complete task <id>" and "Reopen the task" are plain orders on a person's own
+ * to-do list, and without this they were read as musings about a task and
+ * refused as unclear. Narrow on purpose: the verb must open a clause and the
+ * word "task" or "to-do" must follow it, and everything downstream (hedges, the
+ * information framings, the need for a target) still applies unchanged.
+ */
+const TASK_LIFECYCLE_ORDER = new RegExp(
+  `(?:^|[.;!]\\s+|,\\s*(?:and|then|aur|phir)?\\s*|\\b(?:and|then|please|kindly|ab|now)\\s+)` +
+    `(?:please\\s+|kindly\\s+)?(?:complete|finish|reopen|re-open|untick|tick\\s+off|check\\s+off|cross\\s+off)\\b` +
+    `[^.!?\\n]{0,60}?\\b(?:to-?dos?|tasks?)\\b`,
+  "i"
+);
+
+/**
+ * Asking for, deciding or withdrawing ACCESS to a workflow, as an order (n8n
+ * B.3). "revoke", "reject" and "request" are not in `ACTION_VERBS` — "the
+ * request was rejected" is not an order — so the verb must open a clause and
+ * "access", "request", "workflow" or "automation" must follow. "I want access
+ * to …" is the other plain way of asking. Hedges and questions still apply.
+ */
+const ACCESS_ORDER = new RegExp(
+  `(?:^|[.;!]\\s+|,\\s*(?:and|then)?\\s*|\\b(?:and|then|please|kindly|now)\\s+)` +
+    `(?:please\\s+|kindly\\s+)?(?:revoke|reject|deny|decline|request)\\b` +
+    `[^.!?\\n]{0,80}?\\b(?:access|request|workflow|automation)\\b`,
+  "i"
+);
+const ACCESS_ASK = /\bi\s+(?:want|need|would\s+like)\s+access\s+to\b[^.!?\n]{0,80}?\b(?:workflow|automation)s?\b/i;
+
 /** An action verb ANYWHERE. Used only with a request opener, never alone. */
 const ACTION_VERB_ANYWHERE = new RegExp(`\\b(?:${ACTION_VERBS})\\b`, "i");
 
@@ -191,7 +224,8 @@ export function classifyWriteIntent(message: string): WriteIntentVerdict {
   const hinglish = HINGLISH_IMPERATIVE.test(trimmed);
   const requested =
     REQUEST_OPENER.test(trimmed) && ACTION_VERB_ANYWHERE.test(trimmed);
-  const hasStrongAction = imperative || hinglish || requested;
+  const hasStrongAction =
+    imperative || hinglish || requested || TASK_LIFECYCLE_ORDER.test(trimmed) || ACCESS_ORDER.test(trimmed) || ACCESS_ASK.test(trimmed);
 
   // Confirmations — "yes", "haan kar do", "go ahead", "please do", "sure" —
   // are consent to an action the assistant already proposed. Same signal

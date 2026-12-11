@@ -1,17 +1,11 @@
 import { describe, it, expect, vi } from "vitest";
 import type { Router } from "express";
 import { createN8nConfig, signCallback, type N8nConfig } from "@jarvis/n8n";
-import { N8nTriggerWorkflowTool, MockN8nProvider, mockKeyDeriver } from "@jarvis/tools";
+import { MockN8nProvider, InMemoryN8nRepository, mockKeyDeriver } from "@jarvis/tools";
 import { ToolApprovalService, PermissionService } from "@jarvis/security";
-import type {
-  IN8nRepository,
-  N8nWorkflowRecord,
-  N8nExecutionRecord,
-  N8nCallbackEvent,
-  RecordCallbackResult,
-  ITool,
-} from "@jarvis/core";
+import type { ITool } from "@jarvis/core";
 import { createN8nRouter } from "../src/routes/n8n.js";
+import { preApprovedN8nTool } from "./helpers/preapproved-n8n.js";
 
 // ---------------------------------------------------------------------------
 // Sprint 5.4 — n8n API tests
@@ -36,12 +30,16 @@ const NOW = new Date("2026-09-05T12:00:00Z");
 const FRESH = new Date(NOW.getTime() - 30_000).toISOString();
 const STALE = new Date(NOW.getTime() - 3_600_000).toISOString();
 
-class MemoryN8nRepo implements IN8nRepository {
-  workflows: N8nWorkflowRecord[] = [
-    { id: "wf-1", userId: "user-1", name: "Daily report", webhookPath: "daily", isActive: true, createdAt: NOW },
-    { id: "wf-2", userId: "user-2", name: "Theirs", webhookPath: "theirs", isActive: true, createdAt: NOW },
-  ];
-  executions: N8nExecutionRecord[] = [
+// UEE-4.2B — the route tests use the shared in-memory repository, which obeys the
+// same conditional-write rules as the Prisma one, seeded with two TRANSMITTED runs.
+class MemoryN8nRepo extends InMemoryN8nRepository {
+  constructor() {
+    super();
+    this.workflows = [
+      { id: "wf-1", userId: "user-1", name: "Daily report", webhookPath: "daily", isActive: true, createdAt: NOW, tenantId: "org", instanceKey: "inst1" },
+      { id: "wf-2", userId: "user-2", name: "Theirs", webhookPath: "theirs", isActive: true, createdAt: NOW, tenantId: "org", instanceKey: "inst1" },
+    ];
+    this.executions = [
     {
       id: "exec-1",
       userId: "user-1",
@@ -56,6 +54,10 @@ class MemoryN8nRepo implements IN8nRepository {
       traceId: "trace-1",
       triggeredAt: NOW,
       completedAt: null,
+      transmittedAt: NOW,
+      timedOutAt: null,
+      toolExecutionId: null,
+      lifecycleVersion: 1,
     },
     {
       id: "exec-2",
@@ -71,49 +73,12 @@ class MemoryN8nRepo implements IN8nRepository {
       traceId: "trace-2",
       triggeredAt: NOW,
       completedAt: null,
+      transmittedAt: NOW,
+      timedOutAt: null,
+      toolExecutionId: null,
+      lifecycleVersion: 1,
     },
-  ];
-
-  async findWorkflowForUser(userId: string, workflowId: string) {
-    return this.workflows.find((w) => w.id === workflowId && w.userId === userId && w.isActive) ?? null;
-  }
-  async listWorkflowsForUser(userId: string) {
-    return this.workflows.filter((w) => w.userId === userId && w.isActive);
-  }
-  async beginExecution(): Promise<{ record: N8nExecutionRecord; created: boolean }> {
-    throw new Error("not used in route tests");
-  }
-  async markTriggered() {}
-  async markFailed() {}
-
-  async applyCallback(event: N8nCallbackEvent): Promise<RecordCallbackResult> {
-    const row = this.executions.find((e) => e.id === event.executionId);
-    if (!row) return { applied: false, duplicate: false, notFound: true };
-
-    // Attribution comes from the stored row, never from the payload.
-    const owner = { userId: row.userId, traceId: row.traceId };
-    if (row.callbackEventId !== null) {
-      return { applied: false, duplicate: true, notFound: false, ...owner };
-    }
-    // Mirrors the unique constraint on callback_event_id.
-    if (this.executions.some((e) => e.callbackEventId === event.eventId)) {
-      return { applied: false, duplicate: true, notFound: false, ...owner };
-    }
-    row.callbackEventId = event.eventId;
-    row.status = event.status === "success" ? "SUCCEEDED" : "FAILED";
-    row.resultSummary = event.summary ?? row.resultSummary;
-    row.errorCode = event.status === "error" ? "WORKFLOW_FAILED" : null;
-    row.completedAt = new Date();
-    return { applied: true, duplicate: false, notFound: false, ...owner };
-  }
-
-  async listExecutionsForUser(userId: string, options?: { workflowId?: string; limit?: number }) {
-    return this.executions
-      .filter((e) => e.userId === userId && (!options?.workflowId || e.workflowId === options.workflowId))
-      .slice(0, options?.limit ?? 50);
-  }
-  async findExecutionForUser(userId: string, executionId: string) {
-    return this.executions.find((e) => e.id === executionId && e.userId === userId) ?? null;
+    ];
   }
 }
 
@@ -227,6 +192,7 @@ function makeHarness() {
   };
   const router = createN8nRouter({ tokenService } as never, {
     repo,
+    access: { standing: async () => ({ read: true, scope: { tenantId: "org", instanceKey: "inst1" } }) },
     config,
     auditLogger: auditLogger as never,
     now: () => NOW,
@@ -541,7 +507,7 @@ describe("Sprint 5.4 — approval boundary", () => {
   }
 
   const triggerTool = (): ITool =>
-    new N8nTriggerWorkflowTool(
+    preApprovedN8nTool(
       new MockN8nProvider(),
       new MemoryN8nRepo(),
       mockKeyDeriver

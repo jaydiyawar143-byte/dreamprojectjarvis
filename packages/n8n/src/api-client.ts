@@ -3,8 +3,13 @@ import type { N8nConfig } from "./config.js";
 import {
   classifyN8nError,
   classifyTransportError,
+  redirectRefusedError,
+  responseTooLargeError,
+  destinationFailure,
   type ClassifiedN8nError,
 } from "./error-handler.js";
+import { isRedirect, N8N_MAX_API_RESPONSE_BYTES, readBoundedText, stripSecrets } from "./bounded-body.js";
+import { directOutbound, N8nDestinationError } from "./outbound.js";
 
 // ---------------------------------------------------------------------------
 // n8n Public REST API client (read-only)
@@ -13,6 +18,9 @@ import {
 // by callback. This module is the OTHER n8n surface: the Public REST API that
 // answers questions ABOUT the instance — is the key accepted, which workflows
 // exist, how an execution ended. It is deliberately READ-ONLY.
+//
+// Redirects are not followed (the key would go with them) and a reply is read
+// only up to `N8N_MAX_API_RESPONSE_BYTES` (n8n Phase B.4-1).
 //
 // Three properties, all of them deliberate:
 //
@@ -191,15 +199,16 @@ function buildApiUrl(
   return url.toString();
 }
 
-/** One GET against the Public API. Resolves with whatever n8n answered. */
+/** One GET against the Public API: what n8n answered, or why it was not read. */
 async function getJson(
   config: N8nConfig,
   url: string
-): Promise<{ status: number; body: unknown }> {
+): Promise<{ status: number; body: unknown } | { refused: ClassifiedN8nError }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), config.timeoutMs);
   try {
-    const response = await fetch(url, {
+    const dispatch = await (config.outbound ?? directOutbound).prepare(url, controller.signal);
+    const response = await dispatch({
       method: "GET",
       headers: {
         // Header form only — a key in the URL would be archived in access logs.
@@ -209,7 +218,17 @@ async function getJson(
       signal: controller.signal,
     });
 
-    const text = await response.text();
+    if (isRedirect(response)) {
+      await response.body?.cancel().catch(() => undefined);
+      return { refused: redirectRefusedError(response.status, false) };
+    }
+    const accepted = response.status >= 200 && response.status < 300;
+    const read = await readBoundedText(response, N8N_MAX_API_RESPONSE_BYTES);
+    if (!read.ok) {
+      return accepted ? { refused: responseTooLargeError() } : { status: response.status, body: null };
+    }
+    // Only an error's words are shown to anyone; workflow data is left as it is.
+    const text = accepted ? read.text : stripSecrets(read.text, [config.apiKey, config.callbackSecret]);
     let body: unknown = null;
     if (text.length > 0) {
       try {
@@ -343,12 +362,15 @@ export function createN8nApiClient(config: N8nConfig): N8nApiClient {
     id?: string
   ): Promise<N8nApiResult<T>> {
     try {
-      const { status, body } = await getJson(config, buildApiUrl(config, resource, query, id));
-      return interpret(status, body, normalize);
+      const answer = await getJson(config, buildApiUrl(config, resource, query, id));
+      if ("refused" in answer) return { ok: false, error: answer.refused };
+      return interpret(answer.status, answer.body, normalize);
     } catch (err) {
       // A GET cannot change state in n8n, so a transmitted-but-failed read is
       // never "possibly applied" — the caller may retry it.
-      return { ok: false, error: classifyTransportError(err, false) };
+      if (err instanceof N8nDestinationError) return { ok: false, error: destinationFailure(err, false) };
+      const error = classifyTransportError(err, false);
+      return { ok: false, error: { ...error, message: stripSecrets(error.message, [config.apiKey, config.callbackSecret]) } };
     }
   }
 

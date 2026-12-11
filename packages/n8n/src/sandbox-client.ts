@@ -1,5 +1,4 @@
 import {
-  createN8nSandboxConfig,
   N8N_SANDBOX_EXECUTION_GRACE_MS,
   type N8nSandboxConfig,
 } from "./sandbox-config.js";
@@ -185,8 +184,8 @@ export interface N8nSandboxClient {
 export type N8nSandboxFetch = (input: string, init?: RequestInit) => Promise<Response>;
 
 export interface N8nSandboxClientOptions {
-  /** Omitted: read and validate `N8N_SANDBOX_*` from the environment. */
-  config?: N8nSandboxConfig;
+  /** Required: the deployment's is built by `createN8nSandboxConfigFromEnv`. */
+  config: N8nSandboxConfig;
   /** Injected in tests. Defaults to the global `fetch`. */
   fetch?: N8nSandboxFetch;
 }
@@ -284,10 +283,10 @@ function validateEnvironment(env: Record<string, string>): Record<string, string
  * Builds the client. Extends nothing and registers nothing: building one is
  * not exposure, because no route, tool or agent is handed this instance yet.
  */
-export function createN8nSandboxClient(
-  options: N8nSandboxClientOptions = {}
-): N8nSandboxClient {
-  const config = options.config ?? createN8nSandboxConfig();
+export function createN8nSandboxClient(options: N8nSandboxClientOptions): N8nSandboxClient {
+  // n8n Phase B.4-1 — a client never picks up the deployment's key by itself.
+  const config: N8nSandboxConfig = options.config;
+  if (!config) throw new Error("n8n Sandbox configuration error: a config is required");
   const fetchImpl: N8nSandboxFetch =
     options.fetch ?? ((input, init) => globalThis.fetch(input, init));
 

@@ -32,8 +32,9 @@ import { Router, raw } from "express";
 import type { Response } from "express";
 import { createAuthMiddleware, type AuthenticatedRequest } from "../middleware/auth.js";
 import { asyncHandler } from "../middleware/error-handler.js";
+import { operationalLog } from "../services/observability/index.js";
 import type { Container } from "../services/container.js";
-import type { IN8nRepository, AuditLogger } from "@jarvis/core";
+import { isWorkflowBoundTo, type IN8nRepository, type AuditLogger, type N8nConnectionScope } from "@jarvis/core";
 import {
   verifyCallbackSignature,
   parseCallbackPayload,
@@ -41,9 +42,32 @@ import {
   type N8nConfig,
 } from "@jarvis/n8n";
 
+/** UEE-4.2B — a signed callback settled a run. Ids only: nothing the workflow said. */
+export interface N8nRunSettledInfo {
+  userId: string;
+  /** The executor call that triggered the run, when it had one. */
+  toolExecutionId: string | null;
+  status: "SUCCEEDED" | "FAILED";
+  /** Present when the run had been timed out and this late callback reconciled it. */
+  reconciledFrom?: "TIMED_OUT";
+}
+
 export interface N8nRouterDeps {
   repo: IN8nRepository;
+  /**
+   * Phase B.1/B.2 — whether the caller may see the connection's workflows, and
+   * which connection a listed row must be bound to. Absent: nobody may.
+   */
+  access?: { standing(userId: string): Promise<{ read: boolean; scope: N8nConnectionScope | null } | null> };
+  /**
+   * UEE-4.2B — told AFTER a callback was durably applied, so the task that was
+   * waiting on the run can be resolved. Swallowed: a hook failure never turns a
+   * delivered result into a retry.
+   */
+  onRunSettled?: (info: N8nRunSettledInfo) => Promise<void>;
   config: N8nConfig;
+  /** Where a callback's operational line goes. The operational log unless a test says otherwise. */
+  log?: (event: string, fields: Record<string, unknown>) => void;
   /** Optional: callbacks are recorded to the shared audit log when present. */
   auditLogger?: Pick<AuditLogger, "log">;
   now?: () => Date;
@@ -61,9 +85,13 @@ function fail(res: Response, status: number, code: string, message: string): voi
   });
 }
 
-function logEvent(event: string, fields: Record<string, unknown> = {}): void {
-  console.log(JSON.stringify({ level: "info", event, ...fields }));
-}
+/**
+ * A callback line, through the operational log: timestamped, stamped with the
+ * service and component, and redacted by the audit system's rules before it
+ * leaves the process. Fields are ids and reason kinds only — never the raw
+ * body, the signature, the secret or anything n8n said.
+ */
+const callbackLog = operationalLog.child("n8n-callback");
 
 /** Curated projection. Never exposes the payload hash's source or internals. */
 function serializeExecution(e: {
@@ -76,6 +104,7 @@ function serializeExecution(e: {
   traceId: string;
   triggeredAt: Date;
   completedAt: Date | null;
+  timedOutAt?: Date | null;
 }) {
   return {
     id: e.id,
@@ -87,6 +116,8 @@ function serializeExecution(e: {
     traceId: e.traceId,
     triggeredAt: e.triggeredAt.toISOString(),
     completedAt: e.completedAt ? e.completedAt.toISOString() : null,
+    // UEE-4.2B — when the 30-minute sweep timed the run out; kept after a late callback settles it.
+    timedOutAt: e.timedOutAt ? e.timedOutAt.toISOString() : null,
   };
 }
 
@@ -94,6 +125,18 @@ export function createN8nRouter(container: Container, deps: N8nRouterDeps): Rout
   const router = Router();
   const requireAuth = createAuthMiddleware(container.tokenService);
   const now = deps.now ?? (() => new Date());
+
+  // A log line is never allowed to decide the outcome of a callback. By the time
+  // the "applied" line is written the run is already stored, and a logger that
+  // throws (a closed stream, a field that cannot be serialised) must not stop
+  // the task from being settled or turn a delivered result into a retry.
+  const logEvent = (event: string, fields: Record<string, unknown> = {}): void => {
+    try {
+      (deps.log ?? ((e, f) => callbackLog.info(e, f)))(event, fields);
+    } catch {
+      // Nowhere left to report it.
+    }
+  };
 
   // Raw parser scoped to the callback path only, so body parsing for every
   // other route in the application is unchanged.
@@ -151,6 +194,12 @@ export function createN8nRouter(container: Container, deps: N8nRouterDeps): Rout
       logEvent("n8n_callback_duplicate", { eventId: event.eventId });
       return ok(res, { applied: false, reason: "duplicate" });
     }
+    if (result.ineligible) {
+      // Authentic, names a real run, but the run already SUCCEEDED or FAILED: a
+      // callback never rewrites a settled run. 200 stops a retry that could not succeed.
+      logEvent("n8n_callback_not_eligible", { eventId: event.eventId, executionId: event.executionId, status: result.status });
+      return ok(res, { applied: false, reason: "not_eligible" });
+    }
 
     // Audit trail. Attribution comes from the execution row the repository
     // resolved, NOT from the callback payload — an inbound event must never be
@@ -167,6 +216,9 @@ export function createN8nRouter(container: Container, deps: N8nRouterDeps): Rout
             executionId: event.executionId,
             eventId: event.eventId,
             remoteExecutionId: event.remoteExecutionId,
+            // UEE-4.2B — a late callback that reconciled a timed-out run says so.
+            // The timeout itself is already in the audit log (n8n.execution.timed_out).
+            ...(result.reconciledFrom ? { reconciledFrom: result.reconciledFrom } : {}),
           },
         } as never)
         .catch(() => {
@@ -178,7 +230,23 @@ export function createN8nRouter(container: Container, deps: N8nRouterDeps): Rout
       eventId: event.eventId,
       executionId: event.executionId,
       status: event.status,
+      ...(result.reconciledFrom ? { reconciledFrom: result.reconciledFrom } : {}),
     });
+
+    // UEE-4.2B — the run is settled: resolve the task that was waiting on it.
+    // Attribution comes from the row, never from the payload.
+    if (deps.onRunSettled && result.userId) {
+      await deps
+        .onRunSettled({
+          userId: result.userId,
+          toolExecutionId: result.toolExecutionId ?? null,
+          status: event.status === "success" ? "SUCCEEDED" : "FAILED",
+          ...(result.reconciledFrom ? { reconciledFrom: result.reconciledFrom } : {}),
+        })
+        .catch(() => {
+          // The result is stored. A task that cannot be moved now is not a failed callback.
+        });
+    }
     ok(res, { applied: true, status: event.status });
   }));
 
@@ -188,7 +256,11 @@ export function createN8nRouter(container: Container, deps: N8nRouterDeps): Rout
   router.get("/workflows", requireAuth, asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
     if (!req.auth) return fail(res, 401, "AUTHENTICATION_REQUIRED", "Authentication required");
 
-    const workflows = await deps.repo.listWorkflowsForUser(req.auth.userId);
+    const standing = await deps.access?.standing(req.auth.userId).catch(() => null);
+    if (!standing?.read) return fail(res, 403, "NOT_AVAILABLE", "n8n is not available to your account.");
+
+    // Only rows of the current Organization and instance.
+    const workflows = (await deps.repo.listWorkflowsForUser(req.auth.userId)).filter((w) => isWorkflowBoundTo(w, standing.scope));
     ok(res, {
       // webhookPath is deliberately omitted: it is the address of a live
       // automation endpoint and the client never needs it.

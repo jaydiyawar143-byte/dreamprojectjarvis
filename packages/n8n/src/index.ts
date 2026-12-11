@@ -1,5 +1,8 @@
 export {
   createN8nConfig,
+  createN8nConfigFromEnv,
+  createCustomerN8nConfig,
+  inspectN8nConfig,
   isN8nConfigured,
   validateWebhookPath,
   buildWebhookUrl,
@@ -8,6 +11,9 @@ export {
   N8N_DEFAULT_CALLBACK_MAX_AGE_MS,
   type N8nConfig,
   type N8nConfigInput,
+  type N8nConfigInspection,
+  type N8nConfigState,
+  type N8nConfigField,
 } from "./config.js";
 
 export {
@@ -58,6 +64,10 @@ export {
   type N8nWorkflowTraversal,
 } from "./api-client.js";
 
+export { N8N_MAX_API_RESPONSE_BYTES, N8N_MAX_WEBHOOK_RESPONSE_BYTES } from "./bounded-body.js";
+// The policy only. The transport and its test seam are not exported.
+export { checkN8nUrl, isProhibitedN8nAddress, N8N_ALLOWED_PORTS, type N8nUrlRefusal } from "./outbound.js";
+
 export {
   classifyN8nError,
   classifyTransportError,
@@ -83,6 +93,7 @@ export {
 
 export {
   createN8nMcpConfig,
+  createN8nMcpConfigFromEnv,
   resolveN8nMcpEndpoint,
   isN8nMcpEnabled,
   isN8nMcpConfigured,
@@ -124,6 +135,7 @@ export {
 // route, tool or agent receives one unless a later change wires it.
 export {
   createN8nSandboxConfig,
+  createN8nSandboxConfigFromEnv,
   isN8nSandboxConfigured,
   describeN8nSandboxStatus,
   N8N_SANDBOX_DEFAULT_REQUEST_TIMEOUT_MS,

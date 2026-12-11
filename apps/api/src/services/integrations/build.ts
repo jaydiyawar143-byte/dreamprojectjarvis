@@ -67,6 +67,8 @@ export interface BuildInput {
    * container's one `SharedConnectionAccess`. Absent: nobody may.
    */
   sharedAccess?: SharedConnectionAccessPort;
+  /** n8n Phase B.2 — passed to the command service for the n8n view. */
+  n8nAccess?: { standing(userId: string): Promise<{ read: boolean; execute: boolean } | null> };
 }
 
 /**
@@ -116,6 +118,16 @@ export function buildIntegrationCommandService(
           })
         );
         return null;
+      }
+    },
+    async inspect(userId, provider) {
+      const envelope = await credentialRepo.get(userId, provider);
+      if (!envelope) return "absent";
+      try {
+        JSON.parse(encryption.decrypt(envelope));
+        return "readable";
+      } catch {
+        return "unreadable";
       }
     },
     async write(userId, provider, values) {
@@ -190,6 +202,7 @@ export function buildIntegrationCommandService(
     rateLimiter: new DbBackedRateLimiter(input.auditLogger, "integration"),
     testBudget,
     ...(input.sharedAccess ? { sharedAccess: input.sharedAccess } : {}),
+    ...(input.n8nAccess ? { n8nAccess: input.n8nAccess } : {}),
     googleConnections: new PrismaGoogleConnectionRepository(input.prisma, encryption),
     oauthStates: new PrismaOAuthStateRepository(input.prisma),
     googleConfig,

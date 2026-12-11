@@ -25,14 +25,15 @@ import { Router } from "express";
 import type { Response } from "express";
 import { randomUUID } from "crypto";
 import { PendingActionConflictError, type PendingActionRefusal } from "@jarvis/agents";
-import { DESKTOP_CHAT_EXECUTION_TIMEOUT_MS, VOICE_TOOL_REFUSED_CODE, isDesktopChatTool, voiceConfirmationRefusal } from "@jarvis/core";
+import { DESKTOP_CHAT_EXECUTION_TIMEOUT_MS, N8N_TRIGGER_TOOL_ID, VOICE_TOOL_REFUSED_CODE, isDesktopChatTool, readWorkflowRunConfirmation, reportApprovedExecution, voiceConfirmationRefusal } from "@jarvis/core";
+import { runWithCardConfirmation } from "@jarvis/tools";
 import { createAuthMiddleware, type AuthenticatedRequest } from "../middleware/auth.js";
 import type { Container } from "../services/container.js";
 import {
   executeApprovedGoogleWrite,
   isGoogleWriteApprovalAction,
 } from "../services/google/execute-approved-action.js";
-import { clientPendingAction } from "../services/client-views.js";
+import { clientExecutionResult, clientPendingAction } from "../services/client-views.js";
 
 /**
  * How a refused answer is reported: a different action waiting, or an action
@@ -52,6 +53,14 @@ const CONFLICT_CODES = {
   NOT_MODIFIABLE: "PENDING_ACTION_NOT_MODIFIABLE",
   ALREADY_RESOLVED: "PENDING_ACTION_ALREADY_RESOLVED",
 } as const;
+
+/**
+ * A3 — this request is the card's Confirm: for a workflow run, and for nothing
+ * else, the execution is marked as such. It is the only place that does so.
+ */
+function asCardConfirm<T>(action: { toolId: string; approvalId: string }, userId: string, execute: () => Promise<T>): Promise<T> {
+  return action.toolId === N8N_TRIGGER_TOOL_ID ? runWithCardConfirmation({ approvalId: action.approvalId, userId }, execute) : execute();
+}
 
 export function createPendingActionsRouter(container: Container): Router {
   const router = Router();
@@ -185,10 +194,13 @@ export function createPendingActionsRouter(container: Container): Router {
         return;
       }
 
+      // A3 — this endpoint IS the card's Confirm button, naming one approval:
+      // the only confirmation an n8n workflow run accepts.
       const result = await container.pendingActionService.confirmPendingAction(
         conversationId,
         req.auth.userId,
-        String(req.params.id)
+        String(req.params.id),
+        { cardAction: true }
       );
 
       if (!result.success) {
@@ -224,27 +236,46 @@ export function createPendingActionsRouter(container: Container): Router {
                 // The on-screen Confirm: a spoken one was refused above.
                 voice: false,
               })
-            : await container.executor.execute({
-                toolId: result.pendingAction.toolId,
-                params: result.pendingAction.params,
-                userId: req.auth.userId,
-                role: req.auth.role,
-                conversationId,
-                traceId,
-                approvalId: result.pendingAction.approvalId,
-                // Phase 19.7 — a desktop tool waits for the computer's answer.
-                ...(isDesktopChatTool(result.pendingAction.toolId) ? { timeoutMs: DESKTOP_CHAT_EXECUTION_TIMEOUT_MS } : {}),
-              });
+            : await asCardConfirm(result.pendingAction, req.auth.userId, () =>
+                container.executor.execute({
+                  // Everything is the stored approval's. Nothing about what
+                  // runs is read from this request but the id that names it.
+                  toolId: result.pendingAction!.toolId,
+                  params: result.pendingAction!.params,
+                  userId: req.auth!.userId,
+                  role: req.auth!.role,
+                  conversationId,
+                  traceId,
+                  approvalId: result.pendingAction!.approvalId,
+                  // Phase 19.7 — a desktop tool waits for the computer's answer.
+                  ...(isDesktopChatTool(result.pendingAction!.toolId) ? { timeoutMs: DESKTOP_CHAT_EXECUTION_TIMEOUT_MS } : {}),
+                })
+              );
+
+          // UEE-4.2A — what was done, from the executor's own result, by the one
+          // helper the chat CONFIRM branch uses. `executionResult` above stays
+          // as it was (the tool's own return, for the callers that read it); the
+          // report beside it is what says whether the action is CONFIRMED. An
+          // accepted workflow trigger is `completed` there and `pending` here.
+          const reportedTool = {
+            id: isGoogleWrite ? result.pendingAction.action : result.pendingAction.toolId,
+            risk: result.pendingAction.riskLevel,
+          };
+          // UEE-4.2B — a workflow trigger is reported from the run JARVIS
+          // recorded (its status, scoped to this account), not from the tool's word.
+          const workflowRun = await readWorkflowRunConfirmation(executionResult, reportedTool, req.auth.userId, container.workflowRuns);
+          const approved = reportApprovedExecution(executionResult, reportedTool, workflowRun ? { workflowRun } : {});
 
           res.status(200).json({
             success: true,
             data: {
               pendingAction: clientPendingAction(result.pendingAction),
-              executionResult: {
-                status: executionResult.status,
-                result: executionResult.result,
-                error: executionResult.error,
-              },
+              // UEE-4.2A.1 — projected, not the executor's result: no provider
+              // sentence, payload or metadata goes to the browser.
+              executionResult: clientExecutionResult(executionResult, result.pendingAction.toolId),
+              executionState: approved.state,
+              executionVerified: approved.verified,
+              executionReport: { ...approved.report, message: approved.message },
             },
             traceId,
             timestamp: new Date().toISOString(),

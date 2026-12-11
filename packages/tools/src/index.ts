@@ -1,6 +1,7 @@
 export { ToolRegistry, type ToolHealth, type ToolFilter } from "./registry.js";
 export { BaseTool } from "./base-tool.js";
 export { ToolExecutor, DEFAULT_TOOL_EXECUTION_TIMEOUT_MS } from "./executor.js";
+export { exposeToolExecutionId, withToolExecutionId } from "./execution-context.js";
 export { MemoryExecutionJournal, isAmbiguousWriteError, classifyWriteOutcome } from "./execution-journal.js";
 export { SystemEchoTool } from "./tools/system-echo.js";
 export { WebResearchTool, type SearchProvider, type WebSearchResult } from "./tools/web-research.js";
@@ -134,8 +135,17 @@ export {
   type N8nTriggerProvider,
   type N8nTriggerOptions,
   type N8nKeyDeriver,
+  type N8nInputContractSource,
+  type N8nExecutionAccess,
+  // n8n Phase B.2
+  type N8nRunGuard,
+  type N8nRunVerdict,
 } from "./tools/n8n-tools.js";
-export { MockN8nProvider, mockKeyDeriver, type MockN8nProviderConfig } from "./tools/n8n-mock.js";
+// Phase B — n8n workflow discovery: the read-only tool and the port it asks.
+export { N8nListWorkflowsTool, type N8nDiscoveryPort } from "./tools/n8n-discovery-tool.js";
+export { createN8nAccessTools } from "./tools/n8n-access-tools.js";
+export { MockN8nProvider, InMemoryN8nRepository, VolatileN8nApprovals, mockKeyDeriver, type MockN8nProviderConfig } from "./tools/n8n-mock.js";
+export type { N8nApprovalGate, N8nApprovalPort } from "./tools/n8n-tools.js";
 
 // Phase 18.2 — the n8n workflow library: search, status, sync (through the one service)
 export {
@@ -209,6 +219,9 @@ export {
   SystemStatusTool,
   TimeNowTool,
   TasksListTool,
+  TasksCreateTool,
+  TasksUpdateTool,
+  TODO_PRIORITIES,
   createAmbientTools,
 } from "./tools/ambient-tools.js";
 export type {
@@ -217,6 +230,11 @@ export type {
   SystemPort,
   TasksPort,
   TaskReading,
+  TodoPort,
+  TodoView,
+  TodoPriority,
+  TodoChanges,
+  TodoUpdateCode,
   AmbientOutcome,
   WeatherReading,
   MarketQuote,
@@ -357,3 +375,5 @@ export {
   type PublishedPost,
   type PublisherErrorCode,
 } from "./tools/marketing-publisher.js";
+
+export { isConfirmedByCard, runWithCardConfirmation, spendCardConfirmation, type CardConfirmation } from "./n8n-card-confirmation.js";

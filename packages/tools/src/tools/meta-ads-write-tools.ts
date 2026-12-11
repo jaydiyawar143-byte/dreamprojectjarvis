@@ -1772,7 +1772,8 @@ export class MetaCreateCampaignTool extends BaseMetaCampaignTool {
     super(
       "meta.campaign.create",
       "Create Meta Campaign",
-      "Create a new Meta campaign from an AI-generated proposal. Requires human approval. Budget guardrails enforced. Campaigns start in PAUSED state by default.",
+      "Create a new campaign IN META from a proposal. This is an external write: it needs the Meta connection and human approval, budget guardrails are enforced, and campaigns start in PAUSED state by default (nothing spends while paused). " +
+        "It creates the campaign only — no ad sets, ads, creatives or targeting. It is NOT a way to save a draft: JARVIS has no store for a Meta proposal, so do not call this to 'save' one. Never say the campaign exists until the result reports it created and verified.",
       [
         { name: "accountId", type: "string", description: "Meta ad account ID. Use ONLY the account id supplied in your system context; never invent one and never copy an example id from documentation.", required: true },
         { name: "proposal", type: "object", description: "AI-generated campaign proposal (see CampaignProposal schema)", required: true },

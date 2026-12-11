@@ -311,6 +311,37 @@ const MARKETING_SIGNALS: RegExp[] = [
   /\breport\s+for\s+(the\s+|my\s+|our\s+)?client\b/i,
 ];
 
+/**
+ * Managing the user's own to-do list: "create three tasks", "add a to-do",
+ * "show my tasks".
+ *
+ * A request like this can carry marketing words — "tasks: write Instagram
+ * captions, plan the content calendar" — and used to be claimed by the
+ * marketing agent, which has no task tool and so used the nearest one it did
+ * have (`marketing.content.update`, with a priority as its status and a title
+ * as its id). The words that name the ACTIVITY on the list are the content of a
+ * task; the words that name the list are what decide where the request goes.
+ *
+ * Each pattern needs the word "task" or "to-do" in a management sentence, so a
+ * bare mention ("the task of writing captions is hard") is not enough.
+ */
+const TASK_MANAGEMENT_SIGNALS: RegExp[] = [
+  // "create / add / make / log … tasks" — the verb within a short reach of the noun.
+  /\b(?:create|add|make|new|log|record|save|set\s*up)\b[^.!?\n]{0,40}?\b(?:to-?dos?|tasks?)\b/i,
+  // Listing: "show my tasks", "what are my pending to-dos".
+  /\b(?:list|show|see|view|what\s+are|what's|whats|check)\b[^.!?\n]{0,25}?\b(?:my|our|pending|open|overdue)\s+(?:to-?do\s+list|to-?dos?|tasks?)\b/i,
+  /\bmy\s+(?:to-?do\s+list|to-?dos?|tasks?)\b/i,
+  // Hinglish.
+  /\b(?:to-?dos?|tasks?)\b[^.!?\n]{0,20}?\b(?:banao|bana\s+do|add\s+karo|create\s+karo|dikhao|batao)\b/i,
+  // Changing one: "mark the task as done", "complete task X", "reopen it",
+  // "update the task", "tick off the task". The TITLE of a task can be full of
+  // marketing words ("finalize the social media draft captions"); what decides
+  // where "mark it done" goes is that it is about a task.
+  /\b(?:mark|set|tick|untick|check|cross)\b[^.!?\n]{0,60}?\b(?:to-?dos?|tasks?)\b/i,
+  /\b(?:complete|finish|reopen|re-open|update|edit|rename|reschedule|prioriti[sz]e)\b[^.!?\n]{0,40}?\b(?:to-?dos?|tasks?)\b/i,
+  /\b(?:to-?dos?|tasks?)\b[^.!?\n]{0,80}?\b(?:as\s+(?:done|complete|completed|finished)|to\s+(?:done|complete|completed)|reopen|re-open|(?:high|low|normal)\s+priority)\b/i,
+];
+
 /** A message with every http(s) link replaced by a space. */
 function withoutLinks(text: string): string {
   return text.replace(/\bhttps?:\/\/[^\s<>"']+/gi, " ");
@@ -465,6 +496,18 @@ export function rankAgentCandidates(
   // changes place relative to another.
   const marketing = matches(MARKETING_SIGNALS, withoutLinks(text));
   const namesASystem = matches(AUTOMATION_SIGNALS, text) || matches(COMMUNICATION_SIGNALS, text);
+
+  // Managing the user's own to-do list goes to the assistant that holds the
+  // to-do tools, AHEAD of marketing. Not when a system is named outright
+  // ("add a task to the n8n workflow"): that still goes where it always did.
+  if (matches(TASK_MANAGEMENT_SIGNALS, text) && !namesASystem) {
+    candidates.push({
+      agentId: AGENT_IDS.general,
+      domain: "general",
+      confidence: 0.9,
+      reason: "message asks to create, list or manage the user's own tasks or to-dos",
+    });
+  }
   const marketingCandidate: RouteCandidate = {
     agentId: AGENT_IDS.marketing,
     domain: "marketing",
@@ -590,15 +633,19 @@ export function rankAgentCandidates(
     });
   }
 
-  candidates.push({
-    agentId: AGENT_IDS.general,
-    domain: "general",
-    confidence: candidates.length === 0 ? 0.5 : 0.2,
-    reason:
-      candidates.length === 0
-        ? "no domain signal matched"
-        : "fallback when no specialized agent is available",
-  });
+  // The terminal fallback — once. A task request already ranked the general
+  // assistant first, and a second entry for the same agent would only repeat it.
+  if (!candidates.some((c) => c.agentId === AGENT_IDS.general)) {
+    candidates.push({
+      agentId: AGENT_IDS.general,
+      domain: "general",
+      confidence: candidates.length === 0 ? 0.5 : 0.2,
+      reason:
+        candidates.length === 0
+          ? "no domain signal matched"
+          : "fallback when no specialized agent is available",
+    });
+  }
 
   return candidates;
 }

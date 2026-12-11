@@ -31,7 +31,8 @@
 // reach — no more. The extra allowlist check below narrows that further.
 // ---------------------------------------------------------------------------
 
-import type { InputMode, Role, ToolExecutionResult } from "@jarvis/core";
+import { capabilityRefForTool, outcomeFromToolExecution, readWorkflowRunConfirmation } from "@jarvis/core";
+import type { InputMode, Role, ToolExecutionResult, WorkflowRunReader } from "@jarvis/core";
 import type { IToolExecutor } from "@jarvis/core";
 import type { TaskRecord } from "@jarvis/db";
 import type { TaskService } from "./task-service.js";
@@ -71,9 +72,18 @@ export type TaskExecutionRefusal =
 export type TaskExecutionOutcome =
   | {
       ok: true;
-      /** COMPLETED or FAILED — the task's state after the run. */
+      /**
+       * COMPLETED or FAILED — the task's state after the run; RUNNING when
+       * `awaiting` is true.
+       */
       task: TaskRecord;
       execution: ToolExecutionResult;
+      /**
+       * UEE-4.2B — a workflow trigger was accepted (or its outcome is not known)
+       * and nothing has confirmed it finished. The task is left RUNNING, neither
+       * completed nor failed, until the run's signed callback settles it.
+       */
+      awaiting?: boolean;
     }
   | {
       ok: false;
@@ -107,6 +117,11 @@ export interface TaskExecutionDeps {
    * Optional: without it no assignment is recorded, as before VO-3.1.
    */
   assignAgent?: (toolId: string) => string | null;
+  /**
+   * UEE-4.2B — what JARVIS recorded about an n8n run, by the caller's own user
+   * id. Used only to read a workflow trigger's outcome; never to run anything.
+   */
+  workflowRuns?: WorkflowRunReader;
 }
 
 export class TaskExecutionService {
@@ -215,9 +230,35 @@ export class TaskExecutionService {
       ...(request.inputMode ? { inputMode: request.inputMode } : {}),
     });
 
+    // 5b. UEE-4.2B — a workflow trigger that returned success has only been
+    //     ACCEPTED. What the run did is the run's own record to say (a signed
+    //     callback, or the 30-minute sweep), so the task is neither completed
+    //     nor failed on the trigger's word: it stays RUNNING until that record
+    //     settles it, and an outcome nobody can state is not called a failure.
+    //     Every other tool is settled exactly as before.
+    const workflowTool = capabilityRefForTool({ id: request.toolId, risk: "EXTERNAL_SIDE_EFFECT" });
+    let workflowSucceeded = false;
+    if (workflowTool.kind === "n8n_workflow") {
+      const workflowRun = await readWorkflowRunConfirmation(
+        execution,
+        { id: request.toolId, risk: "EXTERNAL_SIDE_EFFECT" },
+        userId,
+        this.deps.workflowRuns
+      );
+      const outcome = outcomeFromToolExecution(execution, workflowTool, workflowRun ? { workflowRun } : {});
+      const accepted = outcome.status === "pending" && outcome.reason === "awaiting_confirmation";
+      if (accepted || outcome.status === "uncertain") {
+        return { ok: true, task: claimed.task, execution, awaiting: true };
+      }
+      workflowSucceeded = outcome.status === "succeeded";
+    }
+
     // 6. Settle. A run that did not produce a successful result is a failure,
     //    whatever shape it arrived in.
-    const succeeded = execution.status === "completed" && execution.result?.success === true;
+    const succeeded =
+      workflowTool.kind === "n8n_workflow"
+        ? workflowSucceeded
+        : execution.status === "completed" && execution.result?.success === true;
 
     if (succeeded) {
       const done = await this.deps.tasks.completeTask(userId, taskId);

@@ -598,13 +598,15 @@ export class PrismaTaskRepository {
   async findStaleRunning(
     createdBy: string,
     startedBefore: Date,
-    limit = 20
+    limit = 20,
+    /** UEE-4.2C — read only tasks that started AFTER this, so a caller can page past ones it leaves RUNNING. */
+    after?: Date
   ): Promise<TaskRecord[]> {
     return this.prisma.task.findMany({
       where: {
         createdBy,
         status: "RUNNING",
-        startedAt: { not: null, lt: startedBefore },
+        startedAt: { not: null, lt: startedBefore, ...(after ? { gt: after } : {}) },
       },
       orderBy: { startedAt: "asc" },
       take: Math.min(limit, 100),
@@ -742,6 +744,18 @@ export class PrismaTaskRepository {
   async findOwned(userId: string, taskId: string): Promise<TaskRecord | null> {
     return this.prisma.task.findFirst({
       where: { id: taskId, userId },
+    }) as unknown as Promise<TaskRecord | null>;
+  }
+
+  /**
+   * UEE-4.2B — the task one execution is running, by the executor's id, scoped
+   * to the caller. `executionId` is written with PENDING -> RUNNING, so a
+   * workflow's confirmed callback can find the task that is waiting on it.
+   * Another account's task reads as absent.
+   */
+  async findByExecutionId(userId: string, executionId: string): Promise<TaskRecord | null> {
+    return this.prisma.task.findFirst({
+      where: { userId, executionId },
     }) as unknown as Promise<TaskRecord | null>;
   }
 

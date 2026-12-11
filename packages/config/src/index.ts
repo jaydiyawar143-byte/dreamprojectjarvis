@@ -162,6 +162,12 @@ const baseEnvSchema = z.object({
     .max(86400000)
     .default(21600000),
 
+  // UEE-4.2B - how often the n8n execution sweep looks for runs that never
+  // reported back. A transmitted run older than 30 minutes with no callback becomes
+  // TIMED_OUT (uncertain); the 30 minutes is fixed in code, not configured here.
+  // 0 disables the sweep: runs then stay TRIGGERED until a callback settles them.
+  JARVIS_N8N_SWEEP_INTERVAL_MS: z.coerce.number().int().min(0).max(3600000).default(60000),
+
   // Task Engine V2.2 - how old a scheduler claim must be before it is treated
   // as abandoned and re-armed. 0 disables claim recovery.
   //

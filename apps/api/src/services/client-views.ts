@@ -23,6 +23,8 @@ import {
   MARKETING_TOOL_IDS,
   isComputerControlAction,
   isGoogleWriteAction,
+  isSafeToSurface,
+  classifyToolFailure,
   type Approval,
   type PendingAction,
 } from "@jarvis/core";
@@ -157,8 +159,9 @@ export function clientWritePlan(toolId: string, params: unknown): ClientWritePla
 /** An approval row minus its raw parameters, plus the displayable plan. */
 export function clientApproval(
   approval: Approval
-): Omit<Approval, "params" | "tenantId" | "decidedById"> & { plan?: ClientWritePlan } {
-  const { params, tenantId: _tenantId, decidedById: _decidedById, ...rest } = approval;
+): Omit<Approval, "params" | "tenantId" | "decidedById" | "binding"> & { plan?: ClientWritePlan } {
+  // A3 — `binding` holds a hash of the webhook path: it stays on the server.
+  const { params, tenantId: _tenantId, decidedById: _decidedById, binding: _binding, ...rest } = approval;
   const plan = clientWritePlan(approval.toolId, params);
   return { ...rest, ...(plan ? { plan } : {}) };
 }
@@ -176,6 +179,9 @@ function pendingPreview(toolId: string, params: Record<string, unknown>): Record
   // selected value, nested submitted fields. Never project any of it, even a
   // key whose name happens to look safe.
   if (isComputerControlAction(toolId)) return {};
+  // A3 — an n8n run is shown from the server's `n8nRun` only: its parameters
+  // are the model's, and a `name` among them is not the workflow's.
+  if (toolId === "n8n.trigger") return {};
 
   if (toolId === MARKETING_TOOL_IDS.contentPublish) {
     const out: Record<string, unknown> = {};
@@ -252,6 +258,11 @@ export function clientPendingActionRecord(value: unknown): Record<string, unknow
     if (value[key] !== undefined) out[key] = value[key];
   }
   const toolId = typeof value.toolId === "string" ? value.toolId : null;
+  const run = toolId === "n8n.trigger" && isRecord(value.n8nRun) ? value.n8nRun : null;
+  if (run) {
+    const { workflowName, workflowId, version, connection, payloadFields } = run;
+    out.n8nRun = { workflowName, workflowId, version, connection, payloadFields };
+  }
   out.params = toolId && isRecord(value.params) ? pendingPreview(toolId, value.params) : {};
   return out;
 }
@@ -274,4 +285,72 @@ export function clientMessageMetadata<T>(metadata: T): T {
     copy().model = { ...model, pendingAction: clientPendingActionRecord(model.pendingAction) };
   }
   return (out ?? metadata) as T;
+}
+
+// ---------------------------------------------------------------------------
+// UEE-4.2A.1 — what a client may be told about the result of an approved action.
+//
+// `executionResult` used to be the executor's result as it came: the tool's own
+// `error` (which a provider's words can reach), its whole `data`, and any
+// metadata. The Confirm button needs three things from it — whether it ran, the
+// tool's reason when it did not, and the one sentence a desktop action says —
+// and the report beside it says what to believe. So the client gets exactly
+// those, projected through an allowlist:
+//
+//   • `status`, as before;
+//   • `error`, only when it reads as a sentence written for a person
+//     (`isSafeToSurface`); anything else is replaced by the classifier's fixed
+//     wording, never by what the provider said;
+//   • `result.success` (a boolean), `result.error` likewise, and in `result.data`
+//     only the few primitive fields clients read: `message`, `outcome`, `status`
+//     and `verified`. A payload, an id, a list, a nested object never go out.
+//
+// The executor's own result is untouched and still what the server acts on.
+// ---------------------------------------------------------------------------
+
+/** Fields of a tool's `data` a client may read, and the shape each must have. */
+const CLIENT_RESULT_DATA_FIELDS: Record<string, (value: unknown) => boolean> = {
+  message: (value) => typeof value === "string" && isSafeToSurface(value),
+  outcome: (value) => typeof value === "string" && /^[A-Za-z_-]{1,40}$/.test(value),
+  status: (value) => typeof value === "string" && /^[A-Za-z_]{1,40}$/.test(value),
+  verified: (value) => typeof value === "boolean",
+};
+
+/** A tool's error as a client may read it: its own sentence if it is safe prose, else fixed wording. */
+export function clientSafeErrorText(value: unknown, toolId?: string): string | undefined {
+  if (typeof value !== "string" || value.trim().length === 0) return undefined;
+  return isSafeToSurface(value) ? value.trim() : classifyToolFailure(value, toolId).message;
+}
+
+export interface ClientExecutionResult {
+  status: string;
+  error?: string;
+  result?: { success?: boolean; error?: string; data?: Record<string, string | boolean> };
+}
+
+export function clientExecutionResult(
+  execution: { status?: unknown; error?: unknown; result?: unknown } | null | undefined,
+  toolId?: string
+): ClientExecutionResult {
+  const out: ClientExecutionResult = { status: typeof execution?.status === "string" ? execution.status : "unknown" };
+  const error = clientSafeErrorText(execution?.error, toolId);
+  if (error) out.error = error;
+
+  const result = isRecord(execution?.result) ? execution.result : null;
+  if (result) {
+    const projected: NonNullable<ClientExecutionResult["result"]> = {};
+    if (typeof result.success === "boolean") projected.success = result.success;
+    const resultError = clientSafeErrorText(result.error, toolId);
+    if (resultError) projected.error = resultError;
+    if (isRecord(result.data)) {
+      const data: Record<string, string | boolean> = {};
+      for (const [key, accepts] of Object.entries(CLIENT_RESULT_DATA_FIELDS)) {
+        const value = result.data[key];
+        if (accepts(value)) data[key] = value as string | boolean;
+      }
+      if (Object.keys(data).length > 0) projected.data = data;
+    }
+    out.result = projected;
+  }
+  return out;
 }

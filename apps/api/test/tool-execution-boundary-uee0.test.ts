@@ -87,6 +87,9 @@ const EXECUTOR_RECEIVER = /(?:^|\.)(?:tool)?[Ee]xecutor$/;
  * through by a common word.
  */
 const SERVICE_CALLS = new Set<string>([
+  // Phase 2A: the legacy routes are adapters over the one IntegrationCommandService.
+  "apps/api/src/routes/credentials.ts :: commands", // IntegrationCommandService.execute(command, context)
+  "apps/api/src/routes/google-auth.ts :: deps.commands", // IntegrationCommandService.execute(command, context)
   "apps/api/src/routes/google-writes.ts :: writes", // GoogleWriteService.execute(approvalId, …)
   "apps/api/src/routes/integrations.ts :: commands", // IntegrationCommandService.execute(command, context)
   "apps/api/src/routes/marketing.ts :: deps.publishFlow", // the publish flow's own execute

@@ -112,11 +112,15 @@ export function createMemoryRouter(container: MemoryRouterDeps): Router {
    * user never confirmed is cancelled when they make another. Cancelling is
    * the safe direction — it can only stop a change, never make one.
    */
-  async function screenConversation(userId: string): Promise<string> {
+  async function screenConversation(userId: string, res: Response): Promise<string | null> {
     const conversation = await container.conversationRepo.findOrCreateTitled(userId, MEMORY_SCREEN_CONVERSATION_TITLE);
-    if (await container.pendingActionService!.getActivePendingAction(conversation.id, userId)) {
-      await container.pendingActionService!.rejectPendingAction(conversation.id, userId);
+    const waiting = await container.pendingActionService!.getActivePendingAction(conversation.id, userId);
+    // A3 — except a workflow run, which nothing replaces.
+    if (waiting?.toolId === "n8n.trigger") {
+      fail(res, 409, "PENDING_ACTION_ALREADY_WAITING", "A workflow run is waiting in this conversation. Resolve it first.");
+      return null;
     }
+    if (waiting) await container.pendingActionService!.rejectPendingAction(conversation.id, userId);
     return conversation.id;
   }
 
@@ -223,7 +227,8 @@ export function createMemoryRouter(container: MemoryRouterDeps): Router {
       if (!memory) return;
       if (!container.pendingActionService) return fail(res, 503, "CONFIRMATION_UNAVAILABLE", "Confirmations aren't available on this server.");
 
-      const conversationId = await screenConversation(userId);
+      const conversationId = await screenConversation(userId, res);
+      if (!conversationId) return;
       const turn = await proposeMemoryForget(container.pendingActionService, { conversationId, userId, memories: [memory] });
       await container.memoryManagement.recordCommand(userId, "FORGET", "PROPOSED", 1);
       proposed(res, conversationId, turn);
@@ -251,7 +256,8 @@ export function createMemoryRouter(container: MemoryRouterDeps): Router {
       if (!container.pendingActionService) return fail(res, 503, "CONFIRMATION_UNAVAILABLE", "Confirmations aren't available on this server.");
       if (!container.memoryCorrections) return fail(res, 503, "MEMORY_CORRECTION_UNAVAILABLE", "Memory correction isn't available on this server.");
 
-      const conversationId = await screenConversation(userId);
+      const conversationId = await screenConversation(userId, res);
+      if (!conversationId) return;
 
       // Asked BEFORE anything is saved or proposed. The ids are placeholders —
       // the answer does not depend on them — and the writer asks again, with

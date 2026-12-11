@@ -13,12 +13,34 @@ import {
   computerControlApprovalRecord,
   sealsApprovalParams,
   sharedConnectionOfTool,
+  N8N_TRIGGER_TOOL_ID,
+  N8nApprovalAlreadyWaitingError,
+  N8nApprovalBindingSchema,
+  n8nApprovalBinding,
 } from "@jarvis/core";
 import { Prisma } from "@prisma/client";
 import type { PrismaClient } from "@prisma/client";
 import { PrismaTenantRepository, TENANT_ROLE_TO_DB } from "./tenant-repository.js";
 
 type DbTenantRole = (typeof TENANT_ROLE_TO_DB)[TenantRole];
+
+/** What waits for an answer in a conversation: see findPendingByConversationId. */
+function waitingIn(conversationId: string, userId: string): Prisma.ApprovalWhereInput {
+  return {
+    conversationId,
+    userId,
+    expiresAt: { gt: new Date() },
+    OR: [
+      { status: "PENDING" },
+      { status: "APPROVED", tenantId: { not: null }, decidedById: { not: null }, NOT: [{ decidedById: userId }] },
+    ],
+  };
+}
+
+// A3 — where an n8n.trigger approval's destination is kept beside its
+// parameters. Written and read only here: it is taken out of the parameters
+// every caller sees, and a caller's own copy is never believed.
+const N8N_BINDING_KEY = "__jarvisN8nBinding";
 
 /** Core roles as stored. An unknown value maps to nothing, so it matches no row. */
 function dbRoles(roles: readonly TenantRole[] | undefined): DbTenantRole[] {
@@ -157,6 +179,11 @@ export class PrismaApprovalRepository implements IApprovalRepository {
    */
   private present(row: Parameters<typeof toApproval>[0] & { sealedParams?: { sealed: string } | null }): Approval {
     const approval = toApproval(row);
+    if (approval.toolId === N8N_TRIGGER_TOOL_ID) {
+      const { [N8N_BINDING_KEY]: stored, ...params } = approval.params ?? {};
+      const binding = N8nApprovalBindingSchema.safeParse(stored);
+      return { ...approval, params, ...(binding.success ? { binding: binding.data } : {}) };
+    }
     if (!sealsApprovalParams(approval.toolId)) return approval;
     const exact = this.unseal(row.sealedParams?.sealed, approval.paramsHash);
     return exact ? { ...approval, params: exact } : approval;
@@ -198,6 +225,18 @@ export class PrismaApprovalRepository implements IApprovalRepository {
   }
 
   /**
+   * A3 — an n8n.trigger approval's stored parameters: what was asked for, and
+   * the destination read from the requester's own row now. No such row: no
+   * destination is recorded, and the tool refuses to send on it.
+   */
+  private async withN8nDestination(userId: string, requested: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const { [N8N_BINDING_KEY]: _callerSupplied, ...params } = requested;
+    const id = typeof params.workflowId === "string" ? params.workflowId.trim() : "";
+    const row = id ? await this.prisma.n8nWorkflow.findFirst({ where: { id, userId, isActive: true } }) : null;
+    return row ? { ...params, [N8N_BINDING_KEY]: n8nApprovalBinding(row) } : params;
+  }
+
+  /**
    * Phase 17 — an approval for a WRITE through a shared connection
    * (`SHARED_CONNECTION_TOOLS`) belongs, from the moment it exists, to the
    * Organization that owns the connection: read here, from the owner record —
@@ -234,23 +273,47 @@ export class PrismaApprovalRepository implements IApprovalRepository {
       params = record;
     }
 
-    const row = await this.prisma.approval.create({
-      data: {
-        userId: data.userId,
-        agentId: data.agentId ?? null,
-        conversationId: data.conversationId ?? null,
-        toolId: data.toolId,
-        action: data.action,
-        params: params as Prisma.InputJsonValue,
-        paramsHash: data.paramsHash ?? null,
-        riskLevel: data.riskLevel ?? null,
-        status: "PENDING",
-        expiresAt: new Date(data.expiresAt),
-        tenantId,
-        ...(sealed !== null ? { sealedParams: { create: { sealed, expiresAt: new Date(data.expiresAt) } } } : {}),
-      },
-      include: WITH_SEALED,
-    });
+    if (data.toolId === N8N_TRIGGER_TOOL_ID) params = await this.withN8nDestination(data.userId, data.params);
+
+    const insert = (db: Pick<PrismaClient, "approval">) =>
+      db.approval.create({
+        data: {
+          userId: data.userId,
+          agentId: data.agentId ?? null,
+          conversationId: data.conversationId ?? null,
+          toolId: data.toolId,
+          action: data.action,
+          params: params as Prisma.InputJsonValue,
+          paramsHash: data.paramsHash ?? null,
+          riskLevel: data.riskLevel ?? null,
+          status: "PENDING",
+          expiresAt: new Date(data.expiresAt),
+          tenantId,
+          ...(sealed !== null ? { sealedParams: { create: { sealed, expiresAt: new Date(data.expiresAt) } } } : {}),
+        },
+        include: WITH_SEALED,
+      });
+
+    // A3 — a waiting n8n run is exclusive in its conversation: nothing else is
+    // created beside it, and it is not created beside anything. The advisory
+    // lock makes the look and the insert one step across every API instance: it
+    // is held to the end of this transaction, and the next holder sees what
+    // this one wrote. Every approval of a conversation takes it.
+    const conversationId = data.conversationId;
+    const row = conversationId
+      ? await this.prisma.$transaction(async (tx) => {
+          const lockKey = `approval-conversation:${data.userId}:${conversationId}`;
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`;
+          const waiting = waitingIn(conversationId, data.userId);
+          if ((await tx.approval.count({ where: { ...waiting, toolId: N8N_TRIGGER_TOOL_ID } })) > 0) {
+            throw new N8nApprovalAlreadyWaitingError("run");
+          }
+          if (data.toolId === N8N_TRIGGER_TOOL_ID && (await tx.approval.count({ where: waiting })) > 0) {
+            throw new N8nApprovalAlreadyWaitingError("other");
+          }
+          return insert(tx);
+        })
+      : await insert(this.prisma);
 
     // What earlier approvals left behind goes as new ones arrive.
     if (sealed !== null) await this.purgeExpiredSealedParams().catch(() => 0);
@@ -715,26 +778,27 @@ export class PrismaApprovalRepository implements IApprovalRepository {
     conversationId: string,
     userId: string
   ): Promise<Approval | null> {
-    const now = new Date();
     const row = await this.prisma.approval.findFirst({
-      where: {
-        conversationId,
-        userId,
-        expiresAt: { gt: now },
-        OR: [
-          { status: "PENDING" },
-          {
-            status: "APPROVED",
-            tenantId: { not: null },
-            decidedById: { not: null },
-            NOT: [{ decidedById: userId }],
-          },
-        ],
-      },
+      where: waitingIn(conversationId, userId),
       orderBy: { createdAt: "desc" },
       include: WITH_SEALED,
     });
     return row ? this.present(row) : null;
+  }
+
+  /** A3 — the waiting n8n run, wherever it sits among what is waiting. */
+  async findWaitingN8n(conversationId: string, userId: string): Promise<Approval | null> {
+    const row = await this.prisma.approval.findFirst({
+      where: { ...waitingIn(conversationId, userId), toolId: N8N_TRIGGER_TOOL_ID },
+      orderBy: { createdAt: "desc" },
+      include: WITH_SEALED,
+    });
+    return row ? this.present(row) : null;
+  }
+
+  /** A3 — more than one can only be rows an earlier release stacked. */
+  async countWaitingN8n(conversationId: string, userId: string): Promise<number> {
+    return this.prisma.approval.count({ where: { ...waitingIn(conversationId, userId), toolId: N8N_TRIGGER_TOOL_ID } });
   }
 
   // -------------------------------------------------------------------------
@@ -820,7 +884,9 @@ export class PrismaApprovalRepository implements IApprovalRepository {
     try {
       // Phase 19.5 — new parameters for a browser or desktop approval are
       // sealed like the first ones, in one transaction with the record.
-      const current = await this.prisma.approval.findUnique({ where: { id }, select: { toolId: true, expiresAt: true } });
+      const current = await this.prisma.approval.findUnique({ where: { id }, select: { toolId: true, expiresAt: true, userId: true } });
+      // A3 — changed parameters are a new intent: the destination is read again.
+      const stored = current?.toolId === N8N_TRIGGER_TOOL_ID ? await this.withN8nDestination(current.userId, params) : params;
       if (current && sealsApprovalParams(current.toolId)) {
         const record = computerControlApprovalRecord(current.toolId, params);
         if (!record || !this.sealer) return null;
@@ -844,7 +910,7 @@ export class PrismaApprovalRepository implements IApprovalRepository {
       const result = await this.prisma.approval.updateMany({
         where: { id, status: "PENDING" },
         data: {
-          params: params as unknown as Prisma.InputJsonValue,
+          params: stored as unknown as Prisma.InputJsonValue,
           paramsHash,
         },
       });

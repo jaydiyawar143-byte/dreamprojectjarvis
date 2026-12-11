@@ -36,6 +36,7 @@ import {
   type MemoryStatus,
   type ProjectItem,
 } from "@/lib/api";
+import { readExecutionVerdict } from "@/lib/execution-verdict";
 import { PageContainer, PageHeader, PanelGrid } from "@/components/dashboard/page-container";
 import { Panel, StatPanel } from "@/components/dashboard/panel";
 import { EmptyState, ErrorState, LoadingState } from "@/components/dashboard/states";
@@ -168,10 +169,19 @@ export default function MemoryPage() {
     }
     const result = res.data;
     const execution = result.executionResult as { status?: string; error?: string; result?: { success?: boolean; error?: string } } | undefined;
-    if (execution?.status === "completed" && execution.result?.success) {
+    // UEE-4.2A.1 — the server's own report, when it sent one, decides what counts as done.
+    const verdict = readExecutionVerdict(result);
+    const confirmed = verdict.kind === "absent" || (verdict.kind === "report" && verdict.confirmed);
+    if (confirmed && execution?.status === "completed" && execution.result?.success) {
       setNotice(waiting.kind === "forget" ? "The memory was forgotten." : "The memory was changed.");
     } else {
-      setActionError(execution?.result?.error ?? execution?.error ?? "Nothing was changed.");
+      setActionError(
+        verdict.kind === "absent"
+          ? (execution?.result?.error ?? execution?.error ?? "Nothing was changed.")
+          : verdict.kind === "report" && verdict.message
+            ? verdict.message
+            : (execution?.result?.error ?? execution?.error ?? "That change could not be confirmed.")
+      );
     }
     setWaiting(null);
     await load();

@@ -1,0 +1,25 @@
+-- UEE-4.2C — which lifecycle wrote an n8n run.
+--
+-- ADDITIVE: one NOT NULL column with a constant default, on "N8nExecution". No
+-- row is rewritten and nothing is altered or dropped, so a release from before
+-- this stage starts against this database unchanged: it never names the column,
+-- so every row it inserts takes the DEFAULT, 0.
+--
+--   lifecycle_version  0 = written before the UEE-4.2B lifecycle existed, or by a
+--                         release that does not know it (every existing row, and
+--                         anything an older API inserts, including after a rollback).
+--                         transmitted_at on such a row proves NOTHING: an old
+--                         release never wrote it, so NULL does not mean "never sent".
+--                      1 = written by code that records transmitted_at immediately
+--                         before the request is dispatched. Set EXPLICITLY by that
+--                         code; never inferred from another column.
+--
+-- Only version 1 may be retried after a failure that never left, or be marked
+-- NOT_SENT by the stale-run sweep. Version 0 is never retried and never
+-- classified NOT_SENT, so a run an older release already sent cannot become a
+-- duplicate external workflow run.
+--
+-- Generated with `prisma migrate diff` from the schema before and after.
+
+-- AlterTable
+ALTER TABLE "N8nExecution" ADD COLUMN     "lifecycle_version" INTEGER NOT NULL DEFAULT 0;
