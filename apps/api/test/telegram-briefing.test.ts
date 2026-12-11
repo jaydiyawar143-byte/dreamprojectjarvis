@@ -214,7 +214,7 @@ describe("startTelegramBriefingLoop", () => {
     const loop = startTelegramBriefingLoop({
       service, settings, lifecycle, now: () => new Date("2026-12-12T02:00:00Z"), checkIntervalMs: 3_600_000, log: quiet,
     });
-    lifecycle.beginDraining?.();
+    lifecycle.beginDraining("test");
     await loop.check();
     expect(service.sendBriefing).not.toHaveBeenCalled();
     await loop.stop();
