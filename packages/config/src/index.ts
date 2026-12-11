@@ -98,6 +98,16 @@ const baseEnvSchema = z.object({
   WHATSAPP_VERIFY_TOKEN: z.string().optional(),
   WHATSAPP_API_VERSION: z.string().optional(),
 
+  // Telegram — daily briefing channel (docs/TELEGRAM.md). All optional: with
+  // any of them missing the briefing stays off and the API boots normally.
+  // `@jarvis/telegram` validates the token and chat id shape when it is used.
+  TELEGRAM_BOT_TOKEN: z.string().optional(),
+  TELEGRAM_ALLOWED_CHAT_ID: z.string().optional(),
+  TELEGRAM_BRIEFING_ENABLED: z.string().optional(),
+  TELEGRAM_BRIEFING_USER_ID: z.string().optional(),
+  TELEGRAM_BRIEFING_TIME: z.string().optional(),
+  TELEGRAM_BRIEFING_TZ: z.string().optional(),
+
   CORS_ORIGIN: z.string().default("http://localhost:3000"),
   API_PORT: z.coerce.number().default(3001),
 

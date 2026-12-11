@@ -76,6 +76,7 @@ COPY packages/meta-graph/package.json ./packages/meta-graph/
 COPY packages/n8n/package.json ./packages/n8n/
 COPY packages/omniroute/package.json ./packages/omniroute/
 COPY packages/security/package.json ./packages/security/
+COPY packages/telegram/package.json ./packages/telegram/
 COPY packages/tools/package.json ./packages/tools/
 COPY packages/whatsapp/package.json ./packages/whatsapp/
 
