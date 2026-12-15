@@ -446,6 +446,9 @@ describe("navigation model", () => {
       // report reads the same ad account; it is where marketing work is kept,
       // not a control over the ad platform.
       "Marketing",
+      // Proposals — client proposals, beside Marketing: the builder, and the
+      // proposals JARVIS saved when asked in chat.
+      "Proposals",
       // Phase 12 — real read-only Gmail, Drive and Calendar. Filed under
       // Intelligence because it is a source JARVIS reads FROM, alongside the
       // knowledge base and the ad platforms, rather than a control surface.

@@ -148,6 +148,7 @@ import {
   PrismaPreferenceRepository,
   PrismaProjectRepository,
   PrismaMarketingRepository,
+  PrismaProposalRepository,
   PrismaTenantRepository,
   PrismaDesktopRepository,
   PrismaAutomationLibraryRepository,
@@ -216,6 +217,10 @@ import {
   type MarketingPort,
 } from "@jarvis/tools";
 import { MarketingService, PAGE_RESEARCH_OFF } from "./marketing/marketing-service.js";
+// Proposals — client proposals from the Proposals page or a sentence: one
+// service, held by the `proposal.*` tools as their port.
+import { createProposalPageTools, createProposalTools, type ProposalPort } from "@jarvis/tools";
+import { ProposalService } from "./proposals/proposal-service.js";
 import { googleAdsReportSource } from "./marketing/google-ads-source.js";
 import { MarketingPublishFlow } from "./marketing/publish-flow.js";
 import { AtomicRateLimiter, RATE_LIMIT_NAMESPACES } from "./rate-limiter.js";
@@ -1861,6 +1866,44 @@ export function getContainer(options?: {
     // allowlist, so no model is offered it.
     for (const tool of createMarketingDecisionTools(marketingPort)) toolRegistry.register(tool);
   }
+
+  // ---------------------------------------------------------------------------
+  // Proposals — the client-proposal builder.
+  //
+  //   proposal.list / get / create   reads and the one own-store write. On the
+  //                                  general and marketing agents' allowlists.
+  //                                  A saved proposal is a draft: nothing is
+  //                                  sent to anyone.
+  //   proposal.settings.get / update the Proposals page's own. On no agent's
+  //                                  allowlist: they carry the bank details,
+  //                                  which no model is given.
+  //
+  // The bank details are sealed with the deployment's key. With no key the
+  // service refuses to store them rather than keep them in the clear.
+  // ---------------------------------------------------------------------------
+  let proposalSealer: { encrypt(p: string): string; decrypt(e: string): string } | null = null;
+  if (process.env.JARVIS_ENCRYPTION_KEY) {
+    try {
+      const sealing = EncryptionService.fromEnv();
+      proposalSealer = { encrypt: (p) => sealing.encrypt(p), decrypt: (e) => sealing.decrypt(e) };
+    } catch {
+      proposalSealer = null;
+    }
+  }
+  const proposalService = new ProposalService({
+    settings: new PrismaPreferenceRepository(prisma, "prefs:proposals"),
+    store: new PrismaProposalRepository(prisma),
+    sealer: proposalSealer,
+  });
+  const proposalPort: ProposalPort = {
+    getSettings: (userId) => proposalService.getSettings(userId),
+    updateSettings: (userId, settings) => proposalService.updateSettings(userId, settings),
+    create: (userId, input) => proposalService.create(userId, input),
+    list: (userId) => proposalService.list(userId),
+    get: (userId, proposalId) => proposalService.get(userId, proposalId),
+  };
+  for (const tool of createProposalTools(proposalPort)) toolRegistry.register(tool);
+  for (const tool of createProposalPageTools(proposalPort)) toolRegistry.register(tool);
 
   // ---------------------------------------------------------------------------
   // Phase 18, Stage 18.1 — the Automation Library.

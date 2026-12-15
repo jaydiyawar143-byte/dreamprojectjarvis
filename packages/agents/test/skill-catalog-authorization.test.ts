@@ -57,6 +57,8 @@ const IMPLEMENTATION_SOURCE: string = [
   new URL("../../core/src/automation-library.ts", import.meta.url),
   // Phase 18.4 — the planning tool ids, likewise (AUTOMATION_PLANNING_TOOL_IDS).
   new URL("../../core/src/automation-planning.ts", import.meta.url),
+  // Proposals — the proposal tool ids are declared once (PROPOSAL_TOOL_IDS).
+  new URL("../../core/src/proposal.ts", import.meta.url),
 ]
   .map((u) => readFileSync(u, "utf8"))
   .join(" ");

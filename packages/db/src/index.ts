@@ -126,6 +126,7 @@ export {
   type ResearchWrite,
   type ReportWrite,
 } from "./repositories/marketing-repository.js";
+export { PrismaProposalRepository, type ProposalRow, type ProposalSummaryRow } from "./repositories/proposal-repository.js";
 
 // Phase 17 Stage 3A — tenants (Organizations). The repository READS what an
 // authorization boundary asks on every protected request. The writer is

@@ -369,6 +369,17 @@ export {
   type MarketingCallContext,
 } from "./tools/marketing-tools.js";
 export {
+  ProposalListTool,
+  ProposalGetTool,
+  ProposalCreateTool,
+  ProposalSettingsGetTool,
+  ProposalSettingsUpdateTool,
+  createProposalTools,
+  createProposalPageTools,
+  type ProposalPort,
+  type ProposalCallContext,
+} from "./tools/proposal-tools.js";
+export {
   PublisherError,
   isAmbiguousPublisherError,
   type ContentPublisher,

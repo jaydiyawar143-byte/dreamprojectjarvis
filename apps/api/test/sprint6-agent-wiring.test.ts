@@ -231,6 +231,11 @@ const ALL_REGISTERED_TOOLS = [
   "marketing.competitor.analyze",
   "marketing.publish.prepare",
   "marketing.content.publish",
+  // Proposals — registered on every deployment; the page's settings tools are
+  // registered too but on no agent's allowlist.
+  "proposal.list",
+  "proposal.get",
+  "proposal.create",
 ];
 
 function fakeTool(overrides: Partial<ITool> & { id: string }): ITool {

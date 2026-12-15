@@ -120,6 +120,8 @@ export const OBJECTIVE_SKILL_VOCABULARY = Object.freeze({
     "content calendar", "content plan", "social media", "post", "posts", "caption", "captions",
     "hashtag", "hashtags", "seo", "competitor", "competitors", "client report", "marketing",
   ]),
+  // Proposals — client proposals and quotations.
+  proposals: Object.freeze(["proposal", "proposals", "quotation", "quotations", "quote", "quotes"]),
 } as const satisfies Record<string, readonly string[]>);
 
 /**

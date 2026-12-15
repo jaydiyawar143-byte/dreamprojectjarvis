@@ -62,7 +62,8 @@ describe("the MCP grant", () => {
     // Every other allowlist is the size it was.
     expect(sizes).toEqual({
       // Phase 1F/1G — plus `tasks.create` and `tasks.update`, the to-do writes, general assistant only.
-      "conversational-assistant": 74 + 15 + 2 + 1 + MCP_READ_TOOLS.length,
+      // Proposals — plus proposal.list, proposal.get and proposal.create.
+      "conversational-assistant": 74 + 15 + 2 + 1 + 3 + MCP_READ_TOOLS.length,
       "meta-ads-agent": 27,
       "google-ads-agent": 40,
       "knowledge-agent": 5,
@@ -74,7 +75,7 @@ describe("the MCP grant", () => {
       "communication-agent": 13,
       "browser-agent": 15,
       "location-agent": 20,
-      "marketing-agent": 35,
+      "marketing-agent": 35 + 3,
       // Phase 19.7 — new: the two desktop tools, the 4 capability tools and
       // self.describe. It holds nothing that reads the outside world.
       "desktop-agent": 7,
