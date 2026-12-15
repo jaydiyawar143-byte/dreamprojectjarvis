@@ -107,6 +107,8 @@ model User {
   contentItems       ContentItem[]
   marketingReports   MarketingReport[]
   marketingResearch  MarketingResearch[]
+  // Client proposals JARVIS made from a sentence.
+  proposals          Proposal[]
   // Phase 17 — the tenants (Organizations) this account is a member of. A
   // relation only: no column, and `role` above keeps its meaning.
   tenantMemberships TenantMembership[]
@@ -1812,4 +1814,27 @@ model DesktopPairingAttempt {
 
   @@index([sourceHash, createdAt])
   @@map("DesktopPairingAttempt")
+}
+
+// ---------------------------------------------------------------------------
+// Proposals — a client proposal JARVIS made from a sentence.
+//
+// `document` holds what was decided: the client, the services and quantities,
+// the quote as priced at that moment, the brand and the options. It is a
+// record and is never re-priced. It holds NO payment details: those stay in
+// the owner's proposal settings (UserSetting `prefs:proposals`, encrypted) and
+// are added only when a file is rendered for the owner.
+// ---------------------------------------------------------------------------
+model Proposal {
+  id         String   @id @default(cuid())
+  userId     String   @map("user_id")
+  reference  String
+  clientName String   @map("client_name")
+  document   Json
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("Proposal")
 }

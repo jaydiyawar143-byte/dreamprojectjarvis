@@ -352,7 +352,8 @@ describe("the rest of the catalogue is where S1 left it", () => {
       "monitoring",
       "integrations",
     ]);
-    expect(ids.slice(8)).toEqual(["marketing"]);
+    // Phase 15 appended marketing; Proposals appended proposals after it.
+    expect(ids.slice(8)).toEqual(["marketing", "proposals"]);
   });
 
   it("the appended skill takes no tool away from an S1 skill", () => {

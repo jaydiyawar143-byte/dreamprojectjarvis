@@ -21,6 +21,8 @@ import {
   BROWSER_ACTION_TOOL_IDS,
   DESKTOP_CHAT_TOOL_IDS,
   MARKETING_PUBLISH_TOOL_IDS,
+  PROPOSAL_READ_TOOL_IDS,
+  PROPOSAL_WORKSPACE_TOOL_IDS,
   MARKETING_READ_TOOL_IDS,
   MARKETING_RESEARCH_TOOL_IDS,
   MARKETING_WORKSPACE_TOOL_IDS,
@@ -356,6 +358,13 @@ export const MARKETING_WORKSPACE_TOOLS: readonly string[] = MARKETING_WORKSPACE_
 export const MARKETING_RESEARCH_TOOLS: readonly string[] = MARKETING_RESEARCH_TOOL_IDS;
 export const MARKETING_PUBLISH_TOOLS: readonly string[] = MARKETING_PUBLISH_TOOL_IDS;
 
+/**
+ * Proposals — client proposals. The reads and the one own-store write
+ * (`proposal.create` saves a draft; nothing is sent to anyone). The page's
+ * settings tools are on NO agent's allowlist: they carry bank details.
+ */
+export const PROPOSAL_TOOLS: readonly string[] = [...PROPOSAL_READ_TOOL_IDS, ...PROPOSAL_WORKSPACE_TOOL_IDS];
+
 // ---------------------------------------------------------------------------
 // Policies
 // ---------------------------------------------------------------------------
@@ -415,6 +424,9 @@ const GENERAL_POLICY = policy({
     ...MARKETING_READ_TOOLS,
     ...MARKETING_WORKSPACE_TOOLS,
     ...MARKETING_RESEARCH_TOOLS,
+    // Proposals — "Legaacy ke liye Growth proposal banao" is a conversation
+    // with the assistant as often as with the marketing agent.
+    ...PROPOSAL_TOOLS,
   ],
   requiredPermissions: ["read"],
   writesRequireApproval: true,
@@ -635,6 +647,7 @@ const MARKETING_POLICY = policy({
     ...MARKETING_WORKSPACE_TOOLS,
     ...MARKETING_RESEARCH_TOOLS,
     ...MARKETING_PUBLISH_TOOLS,
+    ...PROPOSAL_TOOLS,
     ...META_READ_TOOLS,
     ...INTEGRATION_READ_TOOLS,
     ...CAPABILITY_TOOLS,

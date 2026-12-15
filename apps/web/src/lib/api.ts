@@ -3451,3 +3451,41 @@ export function confirmDesktopCommand(deviceId: string, approvalId: string): Pro
 export function listDesktopCommands(deviceId: string): Promise<ApiResponse<DesktopCommand[]>> {
   return request(`/desktop/devices/${encodeURIComponent(deviceId)}/commands`);
 }
+
+// ---------------------------------------------------------------------------
+// Proposals — the client-proposal builder. The builder itself is a static page
+// (public/proposal-builder) shown in an iframe; it receives the API base and
+// the current access token from the Proposals page by postMessage.
+// ---------------------------------------------------------------------------
+
+export interface ProposalSummary {
+  id: string;
+  reference: string;
+  clientName: string;
+  createdAt: string;
+  total: string;
+}
+
+export interface ProposalDetail extends ProposalSummary {
+  brand: string;
+  months: number;
+  monthly: string | null;
+  oneTime: string | null;
+  yearly: string | null;
+  services: { id: string; name: string; amount: string }[];
+  billedAtActuals: string[];
+  builderState: Record<string, unknown>;
+}
+
+/** The API base the builder iframe calls. Never a secret. */
+export function proposalsApiBase(): string {
+  return API_BASE;
+}
+
+export function listProposals(): Promise<ApiResponse<{ proposals: ProposalSummary[] }>> {
+  return request("/proposals");
+}
+
+export function getProposal(id: string): Promise<ApiResponse<{ proposal: ProposalDetail }>> {
+  return request(`/proposals/${encodeURIComponent(id)}`);
+}

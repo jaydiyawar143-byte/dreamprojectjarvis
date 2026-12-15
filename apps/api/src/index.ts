@@ -22,6 +22,7 @@ import { createKnowledgeRouter } from "./routes/knowledge.js";
 import { createMemoryRouter } from "./routes/memory.js";
 import { createProjectsRouter } from "./routes/projects.js";
 import { createMarketingRouter } from "./routes/marketing.js";
+import { createProposalsRouter } from "./routes/proposals.js";
 import { startMemoryRetentionSweep, type MemoryRetentionScheduler } from "./services/memory-retention-scheduler.js";
 import { N8nExecutionSweep, startN8nExecutionSweep, type N8nExecutionSweepScheduler } from "./services/n8n-execution-sweeper.js";
 import { createDashboardRouter } from "./routes/dashboard.js";
@@ -323,6 +324,9 @@ app.use(
     metaAvailable: async (userId) => (await metaAvailability(container.sharedAccess, userId)) === "available",
   })
 );
+// Proposals — the client-proposal builder. Every endpoint runs one proposal
+// tool through the executor; the router implements nothing of its own.
+app.use("/api/v1/proposals", createProposalsRouter({ tokenService: container.tokenService, executor: container.executor }));
 app.use("/api/v1/dashboard", createDashboardRouter(container));
 // UI V2 — read-only windows on data the server already owns. Both are
 // auth-gated; activity is scoped to the caller's own rows.

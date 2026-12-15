@@ -290,6 +290,18 @@ export const SKILL_CATALOG: readonly SkillDefinition[] = [
       { requires: "marketing.content.publish", text: "publish a ready post to your Facebook Page (with your approval)" },
     ],
   },
+  // Proposals — client proposals priced from the catalogue and the owner's
+  // rates. Declared after marketing; nothing else claims the `proposal.` prefix.
+  {
+    id: "proposals",
+    title: "Client proposals",
+    summary: "Price and save client proposals from your service catalogue, ready to open and download on the Proposals page.",
+    prefixes: ["proposal."],
+    phrases: [
+      { requires: "proposal.create", text: "make a client proposal from your packages and rates" },
+      { requires: "proposal.list", text: "show the proposals you have made" },
+    ],
+  },
 ];
 
 /**

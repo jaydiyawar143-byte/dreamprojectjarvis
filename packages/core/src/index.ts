@@ -251,6 +251,7 @@ export * from "./marketing-content.js";
 export * from "./seo-audit.js";
 export * from "./marketing-report.js";
 export * from "./marketing-recommendations.js";
+export * from "./proposal.js";
 export * from "./speech-preparation.js";
 export * from "./tool-failure-classifier.js";
 export * from "./integration-health-snapshot.js";
