@@ -209,6 +209,12 @@ details.cat summary b{background:var(--pink);color:#fff;border-radius:10px;paddi
   </div>
 
   <div class="panel">
+    <h2>Extra work rate card</h2>
+    <p class="note" style="margin-top:0">Proposal me alag section banta hai — sirf rate dikhte hain, total me add nahi hote. Rates "Edit rates" aur extra content rates se aate hain.</p>
+    <div id="rcList" style="display:flex;flex-direction:column;gap:4px"></div>
+  </div>
+
+  <div class="panel">
     <h2>Pricing</h2>
     <div class="two">
       <div><label for="tMonths">Contract (months)</label><select id="tMonths"><option>1</option><option selected>3</option><option>6</option><option>12</option></select></div>
@@ -382,16 +388,15 @@ const BRANDS={
    theme:{ink:'#0b2a55',h:'#0f5fcf',accent:'#0a86f2',soft:'#eaf3ff',bar:'linear-gradient(90deg,#0f5fcf,#0094ff)'}}
 };
 const TITLES=['Digital Marketing & Business Growth Proposal','3-Month Marketing Partnership Proposal','90-Day Integrated Marketing & Community Growth Strategy','Pre-Launch Campaign Proposal','Lead Management & Automation Proposal','Website & Technology Proposal','Video Marketing Proposal','MLM / Network Launch Proposal'];
-const QK=[['static','Banners'],['carousel','Carousel'],['reels','Reels'],['graphics','Graphics'],['blogs','Blogs']];
-const QLBL={static:'banners',carousel:'carousel posts',reels:'reels / short videos',graphics:'graphics / story designs',blogs:'short blogs'};
+const QK=[['static','Static'],['carousel','Carousel'],['reels','Reels'],['graphics','Graphics'],['blogs','Blogs']];
+const QLBL={static:'static graphics',carousel:'carousel posts',reels:'reels',graphics:'story designs',blogs:'blogs'};
 const XDEF={static:300,carousel:500,reels:600,graphics:300,blogs:500};
 
 const CATS=['Social media & content','Ads & lead generation','Community & events','CallVexo / LeadVexo','Website & development','Video marketing'];
 const CAT_ORDER=[0,5,1,2,3,4];
 const DEF=[
- {c:0,id:'smm20',smm:{static:7,carousel:4,reels:4,graphics:0,blogs:0},name:'Social Media Marketing – Standard',price:20000,bill:'month',del:['Social media strategy and planning','Content creation and graphic designing','{QTY}','Caption writing and hashtag research','Content scheduling and publishing','Audience engagement and page management','Monthly performance reporting']},
- {c:0,id:'smm50',smm:{static:10,carousel:5,reels:6,graphics:0,blogs:0},name:'Social Media Marketing – Premium (5 platforms)',price:50000,bill:'month',del:['Platforms: Facebook, Instagram, X (Twitter), YouTube, Telegram','{QTY}','Daily 2 social media updates distributed across platforms','X/Twitter daily content and account management','Telegram announcements and updates','Monthly content calendar and community engagement','Monthly performance report and strategy review'],note:'Minimum term 3 months'},
- {c:0,id:'smm24',smm:{static:8,carousel:4,reels:7,graphics:0,blogs:4},name:'Social Media Marketing – Launch (6 platforms)',price:50000,bill:'month',del:['Platforms: X, Facebook, Instagram, Telegram, Medium, YouTube','{QTY}','Blogs published on Medium and shared across platforms','1 dedicated 1-minute project explainer video per month','Monthly content calendar shared in advance for approval','Platform-wise adaptation, posting and scheduling','YouTube uploads with titles, descriptions and thumbnails','Content in Hindi and English; monthly report and strategy review']},
+ {c:0,id:'smm20',smm:{static:12,carousel:2,reels:6,graphics:0,blogs:0},name:'Basic Social Media Marketing Package',price:20000,bill:'month',del:['Platforms: Instagram, Facebook, YouTube','Professional account creation and setup on all platforms','{QTY}','Content creation, caption writing and hashtag research','Posting and scheduling throughout the month','1 content calendar at the start of the month','1 monthly performance report at the end of the month']},
+ {c:0,id:'smmC',smm:{static:12,carousel:2,reels:6,graphics:0,blogs:4},name:'Crypto Marketing Package',price:50000,bill:'month',del:['Platforms: Instagram, Facebook, X (Twitter), Telegram (group and channel), Medium','Professional account creation and setup on all platforms','{QTY}','Blogs published on Medium and shared across platforms','Content creation, caption writing and hashtag research','Posting and scheduling throughout the month','1 content calendar at the start of the month','1 monthly performance report at the end of the month']},
  {c:0,id:'brand',name:'Brand Strategy & Storytelling',price:20000,bill:'once',del:['Brand positioning and marketing strategy','Brand / mascot identity and origin story','Vision, utility and roadmap communication','Brand messaging and communication guidelines','Competitor and market research','Social account setup and landing page strategy','Initial creative direction']},
  {c:0,id:'logo',name:'Logo Design',price:1200,bill:'once',del:['Professional brand logo creation','Creative concepts and design','Final logo files for digital usage']},
  {c:0,id:'xgfx',name:'Extra Graphic Design',price:300,bill:'once',unit:'graphic',qty:10,del:['Additional custom graphics beyond the monthly plan','Sized for the required platforms']},
@@ -431,6 +436,8 @@ const DEF=[
 
  {c:4,id:'landing',name:'Single Landing Page Development',price:5000,bill:'once',del:['Professional, mobile-responsive landing page','Modern UI/UX design','Lead enquiry form integration','WhatsApp contact integration','Basic on-page SEO structure','Deployment and website launch']},
  {c:4,id:'web',name:'Website Development (multi-page)',price:40000,bill:'once',s:1,del:['Up to 6 page responsive website','Lead capture form + WhatsApp button','Basic on-page SEO','Speed optimisation and hosting setup','1 month free support']},
+ {c:4,id:'wpC',name:'Whitepaper Content Creation (up to 50 pages)',price:20000,bill:'once',del:['Research and structuring of the whitepaper','Professional content writing, up to 50 pages','Project vision, problem, solution, technology, tokenomics and roadmap sections as applicable','Two revision rounds']},
+ {c:4,id:'wpD',name:'Whitepaper Graphic Design (A4, presentable)',price:300,bill:'once',unit:'page',qty:50,del:['Presentable A4 page layout and design','Custom graphics, charts and infographics','Brand colours and typography','Print-ready and digital PDF']},
  {c:4,id:'uiux',name:'UI/UX Design (Figma)',price:25000,bill:'once',s:1,del:['User flow and wireframes','High-fidelity Figma screens','Clickable prototype','Design handoff for developers']},
  {c:4,id:'app',name:'Mobile App Development',price:150000,bill:'once',s:1,del:['Android and iOS app (cross-platform)','Admin panel','Push notifications','Store publishing','2 months free support']},
  {c:4,id:'ai',name:'AI Chatbot & Automation',price:35000,bill:'once',s:1,del:['WhatsApp / website AI chatbot','Trained on your business FAQs','CRM / Google Sheet integration','Automated follow-up messages']},
@@ -440,7 +447,7 @@ const DEF=[
 
 const IND={
  'Real Estate':{p:['Generate more qualified leads','Improve lead quality','Faster follow-up on every enquiry','Build a strong social media presence','Convert more site visits into bookings','Build brand trust'],r:['smm20','meta10','cvlm']},
- 'Crypto / Token Project':{p:['Grow an active Telegram community','Build pre-launch buzz','Reach audiences in multiple languages','Build project credibility and trust','Host professional presentation meetings','Acquire users through airdrop and referral','Run ads within platform policies'],r:['brand','smm50','meta15','tg','zoom4']},
+ 'Crypto / Token Project':{p:['Grow an active Telegram community','Build pre-launch buzz','Reach audiences in multiple languages','Build project credibility and trust','Host professional presentation meetings','Acquire users through airdrop and referral','Run ads within platform policies'],r:['brand','smmC','meta15','tg','zoom4']},
  'Restaurant / Cafe':{p:['Increase footfall','Improve Instagram engagement','Grow online orders','Reach the local audience','Get more customer reviews'],r:['smm20','meta10']},
  'Clinic / Healthcare':{p:['Increase appointments','Rank above competitors in online search','A modern website','Timely follow-up on enquiries'],r:['smm20','meta10','landing']},
  'Education / Coaching':{p:['More admission enquiries','Faster calling of every enquiry','Stronger brand awareness','A website or app'],r:['smm20','meta10','cvlm']},
@@ -449,17 +456,24 @@ const IND={
  'Local Business / Other':{p:['Win new customers','Build an online presence','Stand out from competitors','Hands-off marketing'],r:['smm20','meta10','landing','logo']}
 };
 const PKGS=[
- {n:'Starter',ids:['smm20']},
+ {n:'Basic social media',ids:['smm20']},
+ {n:'Crypto marketing',ids:['smmC']},
  {n:'Growth',ids:['smm20','meta10','landing']},
  {n:'Lead machine',ids:['smm20','meta10','cvlm']},
- {n:'Crypto launch',ids:['brand','smm50','meta15','tg','zoom4']},
+ {n:'Crypto launch',ids:['brand','smmC','meta15','tg','zoom4']},
  {n:'Video marketing',ids:['smm20',['vShort',{qty:8}],['vLong',{qty:4}]]},
  {n:'MLM launch',ids:['vMlm','vPres',['vShort',{qty:6}],'zoom4','wa']},
- {n:'Multi-language launch',ids:[['vLong',{qty:3,lang:5}],['vMlm',{lang:5}],'smm24','infl']},
+ {n:'Multi-language launch',ids:[['vLong',{qty:3,lang:5}],['vMlm',{lang:5}],'smmC','infl']},
  {n:'CallVexo',ids:['cvlm']},
  {n:'LeadVexo',ids:['lvx']}
 ];
-const SECS=[['scope','Project scope table'],['over','Executive overview'],['need','What we understood'],['road','3-month roadmap'],['pay','Payment details & UPI QR'],['accept','Accept link + signature'],['about','About company & contact'],['next','Next steps']];
+const TIERS={crypto:[['smmC'],['smmC','meta15','tg'],['brand','smmC','meta15','tg','zoom4','wpC']],def:[['smm20'],['smm20','meta10','landing'],['smm20','meta10','web','cvlm']]};
+const RC=[{x:'static',name:'Extra static graphic',unit:'graphic'},{x:'reels',name:'Extra reel',unit:'reel'},{x:'carousel',name:'Extra carousel post',unit:'post'},{x:'blogs',name:'Extra blog',unit:'blog'},
+ {id:'aivid',name:'AI video',unit:'minute'},{id:'vYt',name:'YouTube explainer video',unit:'minute'},{id:'vShort',name:'Short video / reel (up to 30 sec)',unit:'video'},{id:'fp30',name:'Foreign presenter short video',unit:'video'},
+ {id:'wpD',name:'Whitepaper graphic design (A4)',unit:'page'},{id:'wpC',name:'Whitepaper content (up to 50 pages)'},{id:'pr',name:'Press release writing',unit:'release'},{id:'logo',name:'Logo design'},{id:'landing',name:'Landing page'},{id:'zoom1',name:'Zoom session hosting',unit:'session'}];
+const RC_DEF=['static','reels','carousel','blogs','aivid','wpD','wpC','pr','logo'];
+const rcKey=r=>r.x||r.id;
+const SECS=[['scope','Project scope table'],['over','Executive overview'],['need','What we understood'],['road','3-month roadmap'],['rc','Extra work rate card'],['pay','Payment details & UPI QR'],['accept','Accept link + signature'],['about','About company & contact'],['next','Next steps']];
 const TERMS=[
  'Work will commence after confirmation and advance payment.',
  'Monthly service charges are payable in advance.',
@@ -506,20 +520,23 @@ const svcs=()=>DEF.map(d=>({cur:'INR',...d,...(cfg.rates[d.id]||{})}));
 const svc=id=>svcs().find(s=>s.id===id);
 
 /* ---------- proposal state ---------- */
-const blank=()=>({brand:'dob',cName:'',cCo:'',cCity:'',cPhone:'',cWeb:'',cStatus:'',cStatusX:'',cBy:'',cInd:'Real Estate',cIndX:'',pTitle:TITLES[0],pTitleX:'',clientLogo:null,creators:['Sirish Diyawar'],wl:{on:false,name:'',phone:'',email:'',site:'',logo:null},mk:0,pains:[],cPainX:'',sel:{},opt:{on:false,act:1,sels:[{},{},{}],names:[...ONAMES]},tMonths:'3',tDisc:'0',tGst:'18',tValid:'15',tNote:'',pOver:'',pAbout:'',tExtra:'',secs:SECS.map(s=>s[0]),terms:DEF_TERMS.map(i=>TERMS[i])});
+const blank=()=>({brand:'dob',cName:'',cCo:'',cCity:'',cPhone:'',cWeb:'',cStatus:'',cStatusX:'',cBy:'',cInd:'Real Estate',cIndX:'',pTitle:TITLES[0],pTitleX:'',clientLogo:null,creators:['Sirish Diyawar'],wl:{on:false,name:'',phone:'',email:'',site:'',logo:null},mk:0,pains:[],cPainX:'',sel:{},opt:{on:false,act:1,sels:[{},{},{}],names:[...ONAMES]},tMonths:'3',tDisc:'0',tGst:'18',tValid:'15',tNote:'',pOver:'',pAbout:'',tExtra:'',rc:[...RC_DEF],secs:SECS.map(s=>s[0]),terms:DEF_TERMS.map(i=>TERMS[i])});
 function fix(s){
   const b=blank();s={...b,...s};
   if(!BRANDS[s.brand])s.brand='dob';
   if(!Array.isArray(s.secs))s.secs=b.secs;
   if(!s.secs.includes('pay')&&!s._v2){s.secs=[...s.secs,'pay','accept']}
   s._v2=1;
+  if(!s._v3&&!s.secs.includes('rc'))s.secs=[...s.secs,'rc'];
+  s._v3=1;
+  if(!Array.isArray(s.rc))s.rc=[...RC_DEF];
   if(!Array.isArray(s.terms))s.terms=b.terms;
   if(!s.opt||!Array.isArray(s.opt.sels))s.opt=b.opt;
   if(!Array.isArray(s.opt.names))s.opt.names=[...ONAMES];
   if(!Array.isArray(s.creators))s.creators=b.creators;
   s.wl={...b.wl,...(s.wl||{})};s.mk=Math.max(0,+s.mk||0);
   if(!IND[s.cInd]&&s.cInd!==CUSTOM)s.cInd='Real Estate';
-  const clean=o=>{for(const id of Object.keys(o))if(!svc(id))delete o[id];else{if(!svc(id).unit)delete o[id].qty;if(!svc(id).ml)delete o[id].lang}return o};
+  const clean=o=>{for(const old of ['smm50','smm24'])if(o[old]){if(!o.smmC)o.smmC={...o[old],smm:undefined};delete o[old]}for(const id of Object.keys(o))if(!svc(id))delete o[id];else{if(!svc(id).unit)delete o[id].qty;if(!svc(id).ml)delete o[id].lang}return o};
   clean(s.sel);s.opt.sels.forEach(clean);
   return s;
 }
@@ -604,7 +621,9 @@ function drawTabs(){
   $('#onames').hidden=!st.opt.on;
   if(!st.opt.on)return;
   if(st.opt.on&&!(document.activeElement&&document.activeElement.closest('#onames')))$('#onames').innerHTML=onames().map((n,i)=>`<input data-on="${i}" value="${esc(st.opt.names[i]||'')}" placeholder="${ONAMES[i]}" aria-label="Option ${i+1} name">`).join('');
-  t.innerHTML=onames().map((n,i)=>{const c=calc(st.opt.sels[i]);return `<button data-tab="${i}" aria-pressed="${i===st.opt.act}">${n}<small>${c.rows.length} services · ${c.hasM?c.join('mNet')+'/mo':c.join('total')}</small></button>`}).join('');
+  const sig=x=>JSON.stringify(Object.keys(x).sort().map(k=>[k,x[k]]));const sg=st.opt.sels.map(sig);
+  const dup=sg[0]===sg[1]||sg[1]===sg[2]||sg[0]===sg[2];
+  t.innerHTML=(dup?'<p class="note" style="color:#e0a100;margin:0 0 6px;flex-basis:100%">Do options me same services hain — tab kholke badlo, warna client ko fark nahi dikhega.</p>':'')+onames().map((n,i)=>{const c=calc(st.opt.sels[i]);return `<button data-tab="${i}" aria-pressed="${i===st.opt.act}">${n}<small>${c.rows.length} services · ${c.hasM?c.join('mNet')+'/mo':c.join('total')}</small></button>`}).join('');
 }
 const openCats=new Set([0,1]);
 function smmQ(s,x){return{...s.smm,...((x&&x.smm)||{})}}
@@ -626,10 +645,11 @@ function drawSvcs(){
         <label class="nm" for="ck_${s.id}">${esc(s.name)}${s.s?'<span class="tag">CHECK RATE</span>':''}${s.note?`<small>${esc(s.note)}</small>`:''}${line&&line.extra?`<small>+ ${money(line.extra,'INR')} extra content</small>`:''}${line&&+st.mk&&line.amt?`<small>Client ko: ${money(line.price,s.cur)}${per}</small>`:''}</label>
         <span class="pr">${pr||line?.extra?money((line?line.price:pr),s.cur)+per:'Included'}</span>
         <div class="ed">${editing?`<input class="full" value="${esc(s.name)}" data-k="name" aria-label="Service name">`:''}<input type="number" min="0" step="any" value="${pr}" data-k="price" aria-label="Rate">${s.unit?`<input type="number" min="1" value="${qty}" data-k="qty" aria-label="Quantity">`:editing?`<select data-k="bill" aria-label="Billing"><option value="month" ${s.bill==='month'?'selected':''}>/month</option><option value="year" ${s.bill==='year'?'selected':''}>/year</option><option value="once" ${s.bill==='once'?'selected':''}>one-time</option></select>`:'<span></span>'}
+        ${on&&!editing&&+st.tGst>0&&(s.cur||'INR')==='INR'?`<label class="full" style="margin:0;display:flex;gap:6px;align-items:center" for="g_${s.id}"><input id="g_${s.id}" type="checkbox" data-k="gst" ${x.gst!==false?'checked':''} style="width:18px;height:18px;min-height:0;flex:none"> GST ${st.tGst}% add karo</label>`:''}
         ${s.ml&&!editing?`<label class="full" style="margin:0" for="l_${s.id}">Languages: <input id="l_${s.id}" type="number" min="1" max="30" value="${lang}" data-k="lang" style="width:80px;display:inline-block;min-height:36px"></label>`:''}
         ${editing?`<textarea class="full" data-k="del" rows="4" aria-label="Deliverables, one per line">${esc(s.del.join('\n'))}</textarea>`:''}
         ${qq?`<div class="qty">${QK.map(([k,l])=>`<div><label for="q_${s.id}_${k}">${l}</label><input id="q_${s.id}_${k}" type="number" min="0" value="${qq[k]}" data-q="${k}"></div>`).join('')}</div>`:''}
-        <span class="hint">${editing?'Naam, rate, billing aur deliverables (ek line = ek point) — poori team ke liye save hoga':'Sirf is proposal ke liye rate'}${s.unit?' · right box = qty ('+esc(s.unit)+'s)':''}${qq?` · Total ${Object.values(qq).reduce((a,b)=>a+(+b||0),0)} pieces/month (default: ${QK.map(([k])=>s.smm[k]).join('/')})`:''}</span></div></div>`}).join('')}</details>`}).join('');
+        <span class="hint">${editing?'Naam, rate, billing aur deliverables (ek line = ek point) — poori team ke liye save hoga':'Sirf is proposal ke liye rate'}${s.unit?' · right box = qty ('+esc(s.unit)+'s)':''}${qq?` · Total ${Object.values(qq).reduce((a,b)=>a+(+b||0),0)} pieces/month (default: ${QK.map(([k])=>s.smm[k]).join('/')}) · default se zyada har piece: ${QK.filter(([k])=>s.smm[k]).map(([k,l])=>l+' '+money(cfg.extra[k],'INR')).join(', ')}`:''}</span></div></div>`}).join('')}</details>`}).join('');
 }
 function drawSaved(){
   const list=store.get('pb_saved',[]);
@@ -647,19 +667,22 @@ function lineOf(s,x,noMk){
 function calc(sel,noMk){
   sel=sel||S();
   const m=+st.tMonths||1,d=Math.min(Math.max(+st.tDisc||0,0),90)/100,g=+st.tGst;
-  const rows=svcs().filter(s=>sel[s.id]).map(s=>{const l=lineOf(s,sel[s.id],noMk);return{...s,...l,period:s.bill==='month'?l.amt*m:l.amt}});
+  const rows=svcs().filter(s=>sel[s.id]).map(s=>{const l=lineOf(s,sel[s.id],noMk);return{...s,...l,gst:sel[s.id].gst!==false,period:s.bill==='month'?l.amt*m:l.amt}});
   const curs=[...new Set(rows.map(r=>r.cur))].sort((a,b)=>a==='INR'?-1:1);
   const by=curs.map(cur=>{
     const rs=rows.filter(r=>r.cur===cur);
     const monthly=rs.filter(r=>r.bill==='month').reduce((a,r)=>a+r.amt,0);
     const once=rs.filter(r=>r.bill==='once').reduce((a,r)=>a+r.amt,0);
     const yearly=rs.filter(r=>r.bill==='year').reduce((a,r)=>a+r.amt,0);
-    const sub=monthly*m+once+yearly,disc=sub*d,taxable=sub-disc,tax=cur==='INR'&&g>0?taxable*g/100:0;
+    const sub=monthly*m+once+yearly,disc=sub*d,taxable=sub-disc;
+    const gBase=rs.filter(r=>r.gst!==false).reduce((a,r)=>a+r.period,0)*(1-d);
+    const tax=cur==='INR'&&g>0?gBase*g/100:0;
     return{cur,monthly,once,sub,disc,taxable,tax,total:taxable+tax,mNet:monthly*(1-d),oNet:once*(1-d),yNet:yearly*(1-d)};
   });
   const join=f=>by.filter(b=>b[f]>0).map(b=>money(b[f],b.cur)).join(' + ')||money(0,'INR');
   const act=[...new Set(rows.flatMap(r=>r.act||[]))];
-  return{rows,m,d,g,by,join,act,hasM:rows.some(r=>r.bill==='month'),hasO:rows.some(r=>r.bill==='once'),hasY:rows.some(r=>r.bill==='year'),usd:curs.includes('USD')};
+  const noG=g>0?rows.filter(r=>!r.gst&&r.cur==='INR'&&r.amt).map(r=>r.name):[];
+  return{rows,m,d,g,by,join,act,noG,hasM:rows.some(r=>r.bill==='month'),hasO:rows.some(r=>r.bill==='once'),hasY:rows.some(r=>r.bill==='year'),usd:curs.includes('USD')};
 }
 function delOf(r){
   return r.del.map(d=>{
@@ -668,6 +691,21 @@ function delOf(r){
     const tot=QK.reduce((a,[k])=>a+(+q[k]||0),0);
     return `${parts.join(' + ')} — ${tot} content pieces per month`;
   }).concat(r.lang>1?[`Delivered in ${r.lang} languages`]:[]);
+}
+
+/* ---------- extra work rate card ---------- */
+function rcRows(excl){
+  const mk=Math.max(0,+st.mk||0)/100;
+  return RC.filter(r=>st.rc.includes(rcKey(r))&&!(r.id&&excl&&excl.has(r.id))).map(r=>{
+    let p,cur='INR',unit=r.unit;
+    if(r.x)p=+cfg.extra[r.x]||0;else{const s=svc(r.id);if(!s)return null;p=+s.price||0;cur=s.cur||'INR';unit=r.unit||s.unit}
+    if(mk)p=mkRound(p*(1+mk),cur);
+    return p?[r.name,money(p,cur)+(unit?' / '+unit:'')]:null}).filter(Boolean);
+}
+function drawRC(){
+  const el=$('#rcList');if(!el)return;
+  el.innerHTML=RC.map(r=>{const k=rcKey(r);let p,cur='INR',unit=r.unit;if(r.x)p=+cfg.extra[r.x]||0;else{const s=svc(r.id);p=s?+s.price||0:0;cur=s?s.cur||'INR':'INR'}
+    return `<label class="tg" style="margin:0"><input type="checkbox" data-rc="${k}" ${st.rc.includes(k)?'checked':''}>${esc(r.name)} — ${money(p,cur)}${unit?' / '+unit:''}</label>`}).join('');
 }
 
 /* ---------- payment / QR ---------- */
@@ -733,7 +771,7 @@ function model(){
       if(cs.some(x=>x.hasO))tot.push(['One-time'+(c.d?' (after discount)':''),...cs.map(x=>x.hasO?x.join('oNet'):'—')]);
       if(c.g>0)tot.push([`GST ${c.g}%`,...cs.map(x=>x.join('tax'))]);
       tot.push([`Total${anyM?' for '+c.m+' month'+(c.m>1?'s':''):''}${gTxt}`,...cs.map(x=>x.join('total'))]);
-      const notes=[];if(c.g===0)notes.push('All amounts are exclusive of GST.');if(cs.some(x=>x.usd))notes.push('USD components are settled in USD or the agreed INR equivalent on the payment date.');
+      const notes=[];if(c.g===0)notes.push('All amounts are exclusive of GST.');{const ng=[...new Set(cs.flatMap(x=>x.noG))];if(ng.length)notes.push('GST not applicable on: '+ng.join(', ')+'.')}if(cs.some(x=>x.usd))notes.push('USD components are settled in USD or the agreed INR equivalent on the payment date.');
       blocks.push({type:'table',head,widths:[40,20,20,20],rows,totals:tot,note:notes.join(' ')});
     }else{
       const big=[];
@@ -753,11 +791,16 @@ function model(){
       });
       const notes=[];
       if(c.g===0)notes.push('All amounts are exclusive of GST.');
+      if(c.noG.length)notes.push('GST not applicable on: '+c.noG.join(', ')+'.');
       if(c.usd)notes.push('USD components are shown separately and are settled in USD or the agreed INR equivalent on the payment date'+(c.g>0?'; GST applies to INR services.':'.'));
       blocks.push({type:'table',head:['Service','Basis','Amount'],widths:[56,22,22],rows,totals:tot,note:notes.join(' ')});
     }
     const act=[...new Set(cs.flatMap(x=>x.act))];
     if(act.length)blocks.push({h:'Billed at actuals (client approval required)',type:'ul',items:act});
+  }
+  if(on('rc')){
+    const excl=new Set(union.map(r=>r.id));const rr=rcRows(excl);
+    if(rr.length)blocks.push({h:'Additional work – rate card',type:'table',head:['Service','Rate'],widths:[65,35],rows:rr,note:'These rates apply only if extra work is requested and approved. They are not included in the totals above.'+(c.g>0?` GST ${c.g}% extra.`:c.g===0?' Exclusive of GST.':'')});
   }
   if(st.tNote.trim())blocks.push({h:'Special offer',type:'p',items:[st.tNote.trim()]});
   const P=cfg.pay;
@@ -860,7 +903,7 @@ function render(){
   const ph=digits(st.cPhone);$('#waLink').href=`https://wa.me/${ph}?text=${encodeURIComponent(waText())}`;
   drawTabs();drawMkSum();
 }
-function full(){toForm();drawPains();drawSvcs();drawSaved();cfgToForm();render()}
+function full(){toForm();drawPains();drawSvcs();drawRC();drawSaved();cfgToForm();render()}
 
 /* ---------- capabilities ---------- */
 let dl=null,mcp=null,sample=null;
@@ -956,7 +999,7 @@ Reply with ONLY one JSON object, no other text, with these keys (omit a key if t
 "pains":[short client needs in clear professional English, 3-7 words each, max 6],
 "services":[{"id":catalogue id,"qty":number only for per-unit services,"languages":number only for video services when several languages are asked,"price":number only if the notes state a negotiated price,"content":{"static":n (banners),"carousel":n,"reels":n,"graphics":n,"blogs":n} only for social media ids when the notes give counts}],
 "months":1|3|6|12,"discount":number percent,"offer":string special offer in English,"overview":2-3 sentence executive overview in English addressed to the client}
-Pick services that match what the client asked for; do not add services nobody mentioned, except that a lead-generation need may use meta10 and a social media need smm20 (or smm50 for crypto/multi-platform).
+Pick services that match what the client asked for; do not add services nobody mentioned, except that a lead-generation need may use meta10 and a social media need smm20 (or smmC for crypto).
 Catalogue (id: name — rate):
 ${cat}
 
@@ -1058,7 +1101,7 @@ $('#mlist').addEventListener('click',e=>{const b=e.target.closest('[data-mid]');
 });
 
 /* ---------- events ---------- */
-FIELDS.forEach(f=>$('#'+f).addEventListener('input',e=>{st[f]=e.target.value;render()}));
+FIELDS.forEach(f=>$('#'+f).addEventListener('input',e=>{st[f]=e.target.value;if(f==='tGst'||f==='cInd')drawSvcs();render()}));
 $('#cInd').addEventListener('change',e=>{
   st.cInd=e.target.value;
   if(!Object.keys(S()).length&&IND[st.cInd])IND[st.cInd].r.forEach(id=>S()[id]={});
@@ -1105,6 +1148,7 @@ $('#q').addEventListener('input',drawSvcs);
 $('#svcs').addEventListener('toggle',e=>{const d=e.target;if(d.dataset&&d.dataset.cat){d.open?openCats.add(+d.dataset.cat):openCats.delete(+d.dataset.cat)}},true);
 $('#svcs').addEventListener('change',e=>{
   const row=e.target.closest('.svc');if(!row)return;const id=row.dataset.id;const sel=S();
+  if(e.target.dataset.k==='gst'){if(sel[id]){if(e.target.checked)delete sel[id].gst;else sel[id].gst=false}drawSvcs();render();return}
   if(e.target.type==='checkbox'){if(e.target.checked)sel[id]={};else delete sel[id];drawSvcs();render();return}
   const v=+e.target.value;
   if(e.target.dataset.q){const k=e.target.dataset.q;if(sel[id]){sel[id].smm={...(sel[id].smm||{}),[k]:Math.max(0,Math.round(v||0))}}drawSvcs();render();return}
@@ -1117,17 +1161,22 @@ $('#svcs').addEventListener('change',e=>{
   if(k==='qty'){if(editing){cfg.rates[id]={...(cfg.rates[id]||{}),qty:Math.max(1,v)};saveCfg()}else if(sel[id])sel[id].qty=Math.max(1,v||1)}
   drawSvcs();render();
 });
-$('#bEditP').addEventListener('click',()=>{editing=!editing;drawSvcs();if(!editing)toast(dbDoc?'Rates poori team ke liye saved':'Rates saved')});
+$('#bEditP').addEventListener('click',()=>{editing=!editing;drawSvcs();drawRC();if(!editing)toast(dbDoc?'Rates poori team ke liye saved':'Rates saved')});
 $('#optOn').addEventListener('change',e=>{
-  if(e.target.checked){const cur=clone(st.sel);st.opt={on:true,act:1,sels:[clone(cur),clone(cur),clone(cur)],names:st.opt.names||[...ONAMES]};toast('Teeno options me abhi same services hain — har tab me badlo')}
+  if(e.target.checked){const cur=clone(st.sel);const T=TIERS[indKey()==='Crypto / Token Project'?'crypto':'def'];
+    const mk=ids=>Object.fromEntries(ids.map(id=>[id,{}]));
+    const b0=mk(T[0]),b1={...mk(T[1]),...cur},b2={...mk(T[2]),...clone(b1)};
+    st.opt={on:true,act:1,sels:[b0,clone(b1),b2],names:st.opt.names||[...ONAMES]};
+    toast('3 alag options bana diye — har tab me check karke badal sakte ho')}
   else{st.sel=clone(st.opt.sels[st.opt.act]);st.opt.on=false}
   drawSvcs();render();
 });
 $('#tabs').addEventListener('click',e=>{const b=e.target.closest('[data-tab]');if(!b)return;st.opt.act=+b.dataset.tab;drawSvcs();render()});
+$('#rcList').addEventListener('change',e=>{const k=e.target.dataset.rc;if(!k)return;st.rc=e.target.checked?[...new Set([...st.rc,k])]:st.rc.filter(x=>x!==k);render()});
 $('#secs').addEventListener('change',e=>{const k=e.target.dataset.sec;st.secs=e.target.checked?[...st.secs,k]:st.secs.filter(x=>x!==k);render()});
 $('#terms').addEventListener('change',e=>{const t=TERMS[+e.target.dataset.term];st.terms=e.target.checked?[...st.terms,t]:st.terms.filter(x=>x!==t);render()});
 document.querySelectorAll('[data-pay]').forEach(i=>{i.addEventListener('input',()=>{cfg.pay[i.dataset.pay]=i.value.trim();render()});i.addEventListener('change',()=>{saveCfg();cfgToForm()})});
-$('#xRates').addEventListener('change',e=>{const k=e.target.dataset.x;if(!k)return;cfg.extra[k]=Math.max(0,+e.target.value||0);saveCfg();drawSvcs();render()});
+$('#xRates').addEventListener('change',e=>{const k=e.target.dataset.x;if(!k)return;cfg.extra[k]=Math.max(0,+e.target.value||0);saveCfg();drawSvcs();drawRC();render()});
 $('#bNew').addEventListener('click',()=>{st=fix({});IND[st.cInd].r.forEach(id=>st.sel[id]={});$('#aiNotes').value='';aiS('');full();$('#cName').focus();toast('Naya proposal')});
 $('#bSave').addEventListener('click',()=>{const list=store.get('pb_saved',[]);const d=new Date();if(!st._id)st._id=String(Date.now());const item={...clone(st),_at:d.toLocaleDateString('en-IN')+' '+d.toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'})};const i=list.findIndex(p=>p._id===st._id);if(i>=0)list[i]=item;else list.unshift(item);store.set('pb_saved',list.slice(0,50));drawSaved();render();toast('Saved')});
 $('#saved').addEventListener('click',e=>{const list=store.get('pb_saved',[]);const l=e.target.closest('[data-load]'),d=e.target.closest('[data-del]');

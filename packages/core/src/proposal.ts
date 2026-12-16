@@ -38,11 +38,11 @@ export type ProposalBrand = "dob" | "callvexo" | "leadvexo";
 
 export const PROPOSAL_CONTENT_KEYS: readonly ProposalContentKey[] = Object.freeze(["static", "carousel", "reels", "graphics", "blogs"]);
 export const PROPOSAL_CONTENT_LABELS: Readonly<Record<ProposalContentKey, string>> = Object.freeze({
-  static: "banners",
+  static: "static graphics",
   carousel: "carousel posts",
-  reels: "reels / short videos",
-  graphics: "graphics / story designs",
-  blogs: "short blogs",
+  reels: "reels",
+  graphics: "story designs",
+  blogs: "blogs",
 });
 export const PROPOSAL_SOCIAL_KEYS = Object.freeze(["website", "instagram", "facebook", "linkedin", "youtube", "x", "telegram", "whatsapp"] as const);
 export type ProposalSocialKey = (typeof PROPOSAL_SOCIAL_KEYS)[number];
@@ -69,75 +69,50 @@ export const PROPOSAL_CATALOG: readonly ProposalCatalogEntry[] = Object.freeze([
   {
     "id": "smm20",
     "category": "Social media & content",
-    "name": "Social Media Marketing – Standard",
+    "name": "Basic Social Media Marketing Package",
     "price": 20000,
     "currency": "INR",
     "billing": "month",
     "content": {
-      "static": 7,
-      "carousel": 4,
-      "reels": 4,
-      "graphics": 0,
-      "blogs": 0
-    },
-    "deliverables": [
-      "Social media strategy and planning",
-      "Content creation and graphic designing",
-      "{QTY}",
-      "Caption writing and hashtag research",
-      "Content scheduling and publishing",
-      "Audience engagement and page management",
-      "Monthly performance reporting"
-    ]
-  },
-  {
-    "id": "smm50",
-    "category": "Social media & content",
-    "name": "Social Media Marketing – Premium (5 platforms)",
-    "price": 50000,
-    "currency": "INR",
-    "billing": "month",
-    "content": {
-      "static": 10,
-      "carousel": 5,
+      "static": 12,
+      "carousel": 2,
       "reels": 6,
       "graphics": 0,
       "blogs": 0
     },
-    "note": "Minimum term 3 months",
     "deliverables": [
-      "Platforms: Facebook, Instagram, X (Twitter), YouTube, Telegram",
+      "Platforms: Instagram, Facebook, YouTube",
+      "Professional account creation and setup on all platforms",
       "{QTY}",
-      "Daily 2 social media updates distributed across platforms",
-      "X/Twitter daily content and account management",
-      "Telegram announcements and updates",
-      "Monthly content calendar and community engagement",
-      "Monthly performance report and strategy review"
+      "Content creation, caption writing and hashtag research",
+      "Posting and scheduling throughout the month",
+      "1 content calendar at the start of the month",
+      "1 monthly performance report at the end of the month"
     ]
   },
   {
-    "id": "smm24",
+    "id": "smmC",
     "category": "Social media & content",
-    "name": "Social Media Marketing – Launch (6 platforms)",
+    "name": "Crypto Marketing Package",
     "price": 50000,
     "currency": "INR",
     "billing": "month",
     "content": {
-      "static": 8,
-      "carousel": 4,
-      "reels": 7,
+      "static": 12,
+      "carousel": 2,
+      "reels": 6,
       "graphics": 0,
       "blogs": 4
     },
     "deliverables": [
-      "Platforms: X, Facebook, Instagram, Telegram, Medium, YouTube",
+      "Platforms: Instagram, Facebook, X (Twitter), Telegram (group and channel), Medium",
+      "Professional account creation and setup on all platforms",
       "{QTY}",
       "Blogs published on Medium and shared across platforms",
-      "1 dedicated 1-minute project explainer video per month",
-      "Monthly content calendar shared in advance for approval",
-      "Platform-wise adaptation, posting and scheduling",
-      "YouTube uploads with titles, descriptions and thumbnails",
-      "Content in Hindi and English; monthly report and strategy review"
+      "Content creation, caption writing and hashtag research",
+      "Posting and scheduling throughout the month",
+      "1 content calendar at the start of the month",
+      "1 monthly performance report at the end of the month"
     ]
   },
   {
@@ -704,6 +679,36 @@ export const PROPOSAL_CATALOG: readonly ProposalCatalogEntry[] = Object.freeze([
     ]
   },
   {
+    "id": "wpC",
+    "category": "Website & development",
+    "name": "Whitepaper Content Creation (up to 50 pages)",
+    "price": 20000,
+    "currency": "INR",
+    "billing": "once",
+    "deliverables": [
+      "Research and structuring of the whitepaper",
+      "Professional content writing, up to 50 pages",
+      "Project vision, problem, solution, technology, tokenomics and roadmap sections as applicable",
+      "Two revision rounds"
+    ]
+  },
+  {
+    "id": "wpD",
+    "category": "Website & development",
+    "name": "Whitepaper Graphic Design (A4, presentable)",
+    "price": 300,
+    "currency": "INR",
+    "billing": "once",
+    "unit": "page",
+    "defaultQty": 50,
+    "deliverables": [
+      "Presentable A4 page layout and design",
+      "Custom graphics, charts and infographics",
+      "Brand colours and typography",
+      "Print-ready and digital PDF"
+    ]
+  },
+  {
     "id": "uiux",
     "category": "Website & development",
     "name": "UI/UX Design (Figma)",
@@ -778,16 +783,21 @@ export interface ProposalPackage {
 }
 
 export const PROPOSAL_PACKAGES: readonly ProposalPackage[] = Object.freeze([
-  { name: "Starter", items: [{ id: "smm20" }] },
+  { name: "Basic social media", items: [{ id: "smm20" }] },
+  { name: "Crypto marketing", items: [{ id: "smmC" }] },
   { name: "Growth", items: [{ id: "smm20" }, { id: "meta10" }, { id: "landing" }] },
   { name: "Lead machine", items: [{ id: "smm20" }, { id: "meta10" }, { id: "cvlm" }] },
-  { name: "Crypto launch", items: [{ id: "brand" }, { id: "smm50" }, { id: "meta15" }, { id: "tg" }, { id: "zoom4" }] },
+  { name: "Crypto launch", items: [{ id: "brand" }, { id: "smmC" }, { id: "meta15" }, { id: "tg" }, { id: "zoom4" }] },
   { name: "Video marketing", items: [{ id: "smm20" }, { id: "vShort", qty: 8 }, { id: "vLong", qty: 4 }] },
   { name: "MLM launch", items: [{ id: "vMlm" }, { id: "vPres" }, { id: "vShort", qty: 6 }, { id: "zoom4" }, { id: "wa" }] },
-  { name: "Multi-language launch", items: [{ id: "vLong", qty: 3, languages: 5 }, { id: "vMlm", languages: 5 }, { id: "smm24" }, { id: "infl" }] },
+  { name: "Multi-language launch", items: [{ id: "vLong", qty: 3, languages: 5 }, { id: "vMlm", languages: 5 }, { id: "smmC" }, { id: "infl" }] },
   { name: "CallVexo", items: [{ id: "cvlm" }] },
   { name: "LeadVexo", items: [{ id: "lvx" }] },
 ]);
+
+/** Retired names, so an older request or saved proposal still finds its replacement. */
+export const PROPOSAL_PACKAGE_ALIASES: Readonly<Record<string, string>> = Object.freeze({ starter: "Basic social media" });
+export const PROPOSAL_SERVICE_ALIASES: Readonly<Record<string, string>> = Object.freeze({ smm50: "smmC", smm24: "smmC" });
 
 /** The builder's industry list. Anything else is stored as a custom industry. */
 export const PROPOSAL_INDUSTRIES: readonly string[] = Object.freeze([
