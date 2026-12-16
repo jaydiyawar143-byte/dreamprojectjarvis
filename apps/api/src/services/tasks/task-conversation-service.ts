@@ -115,6 +115,26 @@ const MAX_TITLE = 200;
 const MAX_RESULT_TEXT = 4000;
 
 /**
+ * Masks identifiers in a JSON value, leaf by leaf. Never over the serialized
+ * text: a masked number is not a JSON number, so the text would not parse back.
+ */
+function maskJsonValue(value: unknown): unknown {
+  if (typeof value === "string") return maskIdentifiersInText(value);
+  if (typeof value === "number") {
+    const text = String(value);
+    const masked = maskIdentifiersInText(text);
+    return masked === text ? value : masked;
+  }
+  if (Array.isArray(value)) return value.map(maskJsonValue);
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, inner]) => [maskIdentifiersInText(key), maskJsonValue(inner)])
+    );
+  }
+  return value;
+}
+
+/**
  * What a confirmed read returned, made safe to show: secrets redacted
  * (`sanitizeToolResult`), identifiers masked, and the text bounded. Only the
  * tool's `data` is read; its metadata never reaches the reply.
@@ -124,7 +144,7 @@ function shownReadResult(execution: ToolExecutionResult): { data: unknown; text:
   if (data === undefined || data === null) return null;
   const sanitized = sanitizeToolResult({ success: true, data });
   if (!sanitized.result.success) return null;
-  const safeData: unknown = JSON.parse(maskIdentifiersInText(JSON.stringify(sanitized.result.data)));
+  const safeData = maskJsonValue(JSON.parse(JSON.stringify(sanitized.result.data)));
   const full = JSON.stringify(safeData, null, 2);
   const text = full.length > MAX_RESULT_TEXT ? `${full.slice(0, MAX_RESULT_TEXT)}\n[...truncated]` : full;
   return { data: safeData, text };

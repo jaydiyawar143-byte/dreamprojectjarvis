@@ -118,8 +118,9 @@ const IDENTIFIER_PATTERNS: RegExp[] = [
   /\bAIza[0-9A-Za-z_-]{20,}\b/g,
   // Meta long-lived tokens.
   /\bEAA[0-9A-Za-z]{20,}\b/g,
-  // WhatsApp phone number ids and other long bare digit runs of 12+.
-  /\b\d{12,}\b/g,
+  // WhatsApp phone number ids and other long bare digit runs of 12+. Not the
+  // decimals of a number: "-0.8234567890123456" is a measurement.
+  /(?<!\d\.)\b\d{12,}\b/g,
 ];
 
 /**
