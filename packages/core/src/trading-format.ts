@@ -15,7 +15,22 @@ export function formatTradingResult(data: unknown): string | null {
   if (typeof d.skill === "string" && typeof d.output === "string") {
     return d.output.slice(0, 4000);
   }
-  if ("trend" in d && "asOf" in d) {
+  if ("verdict" in d && Array.isArray(d.concerns) && Array.isArray(d.missing)) {
+    const heading: Record<string, string> = {
+      wrong_price: "The price or symbol looks wrong",
+      problems_found: "Problems found in this plan",
+      incomplete: "The plan is incomplete",
+      no_obvious_problem: "No obvious fault in the plan",
+    };
+    lines = [
+      `${String(d.symbol)} ${String(d.side)} at ${rs(d.entry)}: ${heading[String(d.verdict)] ?? String(d.verdict)}`,
+      `• Last close: ${rs(d.lastClose)} on ${String(d.asOf)}, trend ${String(d.trend)}`,
+      ...d.concerns.map((c) => `• ${String(c)}`),
+      ...(typeof d.lossAtStop === "number" ? [`• Estimated loss at stop, costs included: ${rs(d.lossAtStop)}`] : []),
+      ...(d.missing.length ? [`• Still needed: ${d.missing.join(", ")}`] : []),
+      "This checks the plan. It cannot tell where the price will go.",
+    ];
+  } else if ("trend" in d && "asOf" in d) {
     lines = [
       `${String(d.symbol)} (${String(d.exchange)}), as of ${String(d.asOf)}`,
       `• Close: ${rs(d.close)} (${show(d.changePct)}%)`,

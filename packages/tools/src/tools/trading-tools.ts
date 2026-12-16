@@ -2,6 +2,7 @@
 // The price history client is injected; this package performs no HTTP.
 import {
   TRADE_BROKERS,
+  checkTradeIdea,
   positionSize,
   riskReward,
   technicalSnapshot,
@@ -123,6 +124,8 @@ export class TradingAnalysisTool extends BaseTool {
       "trading.analyze",
       "Trading Analysis",
       "Indian cash-equity analysis on NSE/BSE. It never places orders. Actions: " +
+        "'check_trade' (symbol, side, entry; stop, target, quantity when the user gave them) = check a trade " +
+        "the user proposes against the latest daily prices; " +
         "'technical' (symbol) = daily trend, moving averages, RSI, ATR, MACD, 52-week range; " +
         "'position_size' (capital, riskPct, entry, stop) = how many shares. In the answer, give riskBudget " +
         "(riskPct of capital) and riskAmount (estimated loss at the stop, costs included) as two different " +
@@ -141,10 +144,11 @@ export class TradingAnalysisTool extends BaseTool {
         "about method. This is analysis, not investment advice.",
       "research",
       [
-        { name: "action", type: "string", description: `technical, position_size, risk_reward, charges, ${SHORTCUTS.join(", ")}, skills, guide or run`, required: true },
+        { name: "action", type: "string", description: `check_trade, technical, position_size, risk_reward, charges, ${SHORTCUTS.join(", ")}, skills, guide or run`, required: true },
         optional("NSE symbol such as RELIANCE, or NIFTY, BANKNIFTY, SENSEX", "symbol", "string"),
         optional("'NSE' (default) or 'BSE'", "exchange", "string"),
         optional("Trading capital in rupees", "capital"),
+        optional("check_trade: 'buy' or 'sell'", "side", "string"),
         optional("Percent of capital to risk on the trade, e.g. 1", "riskPct"),
         optional("Most of the capital one stock may take, percent. Default 20", "maxAllocationPct"),
         optional("Entry price per share", "entry"),
@@ -179,6 +183,7 @@ export class TradingAnalysisTool extends BaseTool {
     if (exchange !== "NSE" && exchange !== "BSE") return this.failure("exchange must be NSE or BSE.");
     try {
       if (action === "technical") return await this.technical(params, exchange);
+      if (action === "check_trade") return await this.checkTrade(params, exchange);
       if (action === "position_size") {
         return this.done(
           positionSize({
@@ -224,7 +229,7 @@ export class TradingAnalysisTool extends BaseTool {
       if (action === "skills" || action === "guide" || action === "run") {
         return await this.skill(action, params, exchange);
       }
-      return this.failure("action must be technical, position_size, risk_reward, charges, skills, guide or run.");
+      return this.failure("action must be check_trade, technical, position_size, risk_reward, charges, skills, guide or run.");
     } catch (error) {
       return this.failure(error instanceof Error ? error.message : "The calculation failed.");
     }
@@ -264,6 +269,27 @@ export class TradingAnalysisTool extends BaseTool {
       exchange,
     });
     return result.ok ? this.done({ skill, output: result.output }) : this.failure(result.output);
+  }
+
+  private async checkTrade(params: Record<string, unknown>, exchange: "NSE" | "BSE"): Promise<ToolResult> {
+    const symbol = String(params.symbol ?? "").trim().toUpperCase().replace(/\s/g, "");
+    if (!/^[A-Z0-9&-]{1,20}$/.test(symbol)) return this.failure("Name one NSE or BSE symbol, e.g. RELIANCE.");
+    const side = String(params.side ?? "").trim().toLowerCase();
+    if (side !== "buy" && side !== "sell") return this.failure("side must be 'buy' or 'sell'.");
+    const given = (name: "stop" | "target" | "quantity") =>
+      params[name] === undefined || params[name] === null || params[name] === ""
+        ? {}
+        : { [name]: toNumber(params[name]) };
+    const result = await this.history.daily(symbol, exchange);
+    if (!result.data) return this.failure(result.reason ?? `No price history for ${symbol}.`);
+    const check = checkTradeIdea(result.data, {
+      side,
+      entry: toNumber(params.entry),
+      ...given("stop"),
+      ...given("target"),
+      ...given("quantity"),
+    });
+    return this.done({ symbol, exchange, ...check }, result.source);
   }
 
   private async technical(params: Record<string, unknown>, exchange: "NSE" | "BSE"): Promise<ToolResult> {

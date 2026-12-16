@@ -260,3 +260,92 @@ export function technicalSnapshot(candles: Candle[]) {
     candlesUsed: candles.length,
   };
 }
+
+/** An entry this far from the last close is treated as a mistake, not a plan. */
+const WRONG_PRICE_GAP_PCT = 20;
+/** An entry this far from the last close may wait a long time to be reached. */
+const FAR_PRICE_GAP_PCT = 5;
+
+export interface TradeIdeaInput {
+  side: "buy" | "sell";
+  entry: number;
+  stop?: number;
+  target?: number;
+  quantity?: number;
+}
+
+export type TradeVerdict = "wrong_price" | "problems_found" | "incomplete" | "no_obvious_problem";
+
+/**
+ * Checks a trade the user proposes against daily prices. It finds faults in the
+ * plan; it does not predict where the price will go.
+ */
+export function checkTradeIdea(candles: Candle[], idea: TradeIdeaInput) {
+  const { side, entry, stop, target, quantity } = idea;
+  positive("entry", entry);
+  if (stop !== undefined) positive("stop", stop);
+  if (target !== undefined) positive("target", target);
+  if (quantity !== undefined) positive("quantity", quantity);
+
+  const market = technicalSnapshot(candles);
+  const priceGapPct = ((entry - market.close) / market.close) * 100;
+  const base = {
+    side,
+    entry,
+    lastClose: market.close,
+    asOf: market.asOf,
+    priceGapPct: paise(priceGapPct),
+    trend: market.trend,
+    rsi14: market.rsi14,
+    atr14: market.atr14,
+  };
+  if (Math.abs(priceGapPct) > WRONG_PRICE_GAP_PCT) {
+    return {
+      ...base,
+      verdict: "wrong_price" as TradeVerdict,
+      concerns: [
+        `The entry is ${paise(Math.abs(priceGapPct))}% ${priceGapPct < 0 ? "below" : "above"} the last close. ` +
+          "The symbol or the price is probably wrong. Ask what was meant.",
+      ],
+      missing: [] as string[],
+      lossAtStop: null,
+      rewardToRisk: null,
+    };
+  }
+
+  const concerns: string[] = [];
+  const missing: string[] = [];
+  const long = side === "buy";
+  if (Math.abs(priceGapPct) > FAR_PRICE_GAP_PCT) {
+    concerns.push(`The entry is ${paise(Math.abs(priceGapPct))}% away from the last close.`);
+  }
+  if (long && market.trend === "downtrend") concerns.push("This buys against a downtrend.");
+  if (!long && market.trend === "uptrend") concerns.push("This sells against an uptrend.");
+  if (market.rsi14 !== null && long && market.rsi14 >= 70) concerns.push("RSI is 70 or more: the share is stretched upward.");
+  if (market.rsi14 !== null && !long && market.rsi14 <= 30) concerns.push("RSI is 30 or less: the share is stretched downward.");
+
+  let lossAtStop: number | null = null;
+  let rewardToRisk: number | null = null;
+  const stopValid = stop !== undefined && (long ? stop < entry : stop > entry);
+  if (stop === undefined) missing.push("stop-loss");
+  else if (!stopValid) concerns.push(`The stop-loss must be ${long ? "below" : "above"} the entry for a ${side}.`);
+  if (quantity === undefined) missing.push("quantity");
+
+  if (stopValid) {
+    const perShare = Math.abs(entry - stop);
+    if (market.atr14 !== null && perShare < market.atr14) {
+      concerns.push("The stop-loss is closer than one day's usual movement (ATR), so ordinary noise can hit it.");
+    }
+    if (quantity !== undefined) lossAtStop = paise(quantity * (perShare + (entry * ASSUMED_COST_PCT) / 100));
+  }
+  if (target === undefined) missing.push("target");
+  else if (long ? target <= entry : target >= entry) {
+    concerns.push(`The target must be ${long ? "above" : "below"} the entry for a ${side}.`);
+  } else if (stopValid) {
+    rewardToRisk = paise(riskReward({ entry, stop, target }).ratioAfterCosts);
+    if (rewardToRisk < 1.5) concerns.push(`Reward is only ${rewardToRisk} times the risk after costs.`);
+  }
+
+  const verdict: TradeVerdict = concerns.length ? "problems_found" : missing.length ? "incomplete" : "no_obvious_problem";
+  return { ...base, verdict, concerns, missing, lossAtStop, rewardToRisk };
+}
