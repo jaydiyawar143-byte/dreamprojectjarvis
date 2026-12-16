@@ -11,7 +11,19 @@ describe("trading routing", () => {
     expect(rankAgentCandidates(message).map((c) => c.domain)).toEqual(["general"]);
   });
 
-  it("leaves a map request with the location agent", () => {
-    expect(rankAgentCandidates("Balaghat se Gondia ka route dikhao")[0]!.domain).toBe("location");
+  it.each([
+    "meri aane wali market events batao",
+    "is hafte ke market events kya hain",
+    "upcoming market events",
+    "market ke events batao",
+  ])("sends %s to the general assistant alone", (message) => {
+    expect(rankAgentCandidates(message).map((c) => c.domain)).toEqual(["general"]);
   });
+
+  it.each(["Balaghat se Gondia ka route dikhao", "market ke paas events kahan hain", "events near the market"])(
+    "leaves %s with the location agent",
+    (message) => {
+      expect(rankAgentCandidates(message)[0]!.domain).toBe("location");
+    },
+  );
 });

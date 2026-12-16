@@ -401,7 +401,7 @@ export { isConfirmedByCard, runWithCardConfirmation, spendCardConfirmation, type
 export {
   createTradingTools,
   splitArgs,
-  TRADING_COMMANDS,
+  TRADING_COMMANDS, normalizeTradingParams,
   type TradingSkillsPort,
   TradingAnalysisTool,
   type PriceHistoryPort,

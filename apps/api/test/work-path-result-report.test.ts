@@ -27,6 +27,7 @@ import type {
   ToolExecutionResult,
   ToolResult,
 } from "@jarvis/core";
+import { maskIdentifiersInText } from "@jarvis/core";
 import type { TaskRecord } from "@jarvis/db";
 import { TaskService } from "../src/services/tasks/task-service.js";
 import { TaskPlannerService } from "../src/services/tasks/task-planner-service.js";
@@ -61,6 +62,16 @@ class LeakyReadTool extends BaseTool {
       { note: "token: abc123SECRETVALUE", key: "sk-abcdefghijklmnopqrstuvwxyz0123", value: 7 },
       { internalTrace: "do-not-show-this-metadata" }
     );
+  }
+}
+
+/** A READ_ONLY tool shaped like a market read: long decimals and a large count. */
+class NumericReadTool extends BaseTool {
+  constructor() {
+    super("data.numeric", "Numeric read", "A read that returns computed numbers.", "system", [], false, ["read"], "READ_ONLY");
+  }
+  async execute(): Promise<ToolResult> {
+    return this.success({ changePct: -0.8234567890123456, volume: 123456789012, account: "act_2478566669291624" });
   }
 }
 
@@ -134,10 +145,10 @@ function harness(toolId: string, options: { system?: SystemPort; executor?: (rea
   const store = makeStore();
   const tasks = new TaskService({ tasks: store });
   const registry = new ToolRegistry();
-  for (const tool of [new SystemStatusTool(options.system ?? systemPort()), new LeakyReadTool(), new FailingReadTool(), new WriteTool()]) {
+  for (const tool of [new SystemStatusTool(options.system ?? systemPort()), new LeakyReadTool(), new NumericReadTool(), new FailingReadTool(), new WriteTool()]) {
     registry.register(tool);
   }
-  const allowedToolIds = new Set(["system.status", "data.leaky", "data.broken", "data.write"]);
+  const allowedToolIds = new Set(["system.status", "data.leaky", "data.numeric", "data.broken", "data.write"]);
   const real = new ToolExecutor(
     registry,
     { hasPermission: () => true },
@@ -189,6 +200,25 @@ describe("work path — a confirmed read-only result is shown", () => {
     expect(result.message).not.toContain("do-not-show-this-metadata");
     expect(JSON.stringify(result.result)).not.toContain("abc123SECRETVALUE");
     expect(JSON.stringify(result.result)).not.toContain("internalTrace");
+  });
+
+  // Masking used to run over the serialized JSON, so a float with 12+ decimal
+  // digits became invalid JSON and the turn answered 500 after the tool had run.
+  it("shows a result with long decimals and a 12-digit number, still masking identifiers", async () => {
+    const h = harness("data.numeric");
+    const result = await run(h, "Check the numeric source");
+
+    expect(result.message).toMatch(/^Done — I ran data\.numeric/);
+    expect(result.result).toEqual({
+      toolId: "data.numeric",
+      data: { changePct: -0.8234567890123456, volume: "1234••••••9012", account: "act_2478••••••1624" },
+    });
+    expect(result.message).not.toContain("2478566669291624");
+  });
+
+  it("does not take the decimals of a number for an identifier", () => {
+    expect(maskIdentifiersInText("change -0.8234567890123456%")).toBe("change -0.8234567890123456%");
+    expect(maskIdentifiersInText("phone id 123456789012345.")).toBe("phone id 1234••••••2345.");
   });
 
   it("shows no data for a tool that is not READ_ONLY, and none when the risk is unknown", async () => {

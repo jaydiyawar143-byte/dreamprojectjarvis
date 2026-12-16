@@ -66,38 +66,186 @@ export const TRADING_COMMANDS: ReadonlyArray<readonly [string, string, string]> 
 
 const COMMAND_HELP = TRADING_COMMANDS.map(([skill, command, args]) => `${skill}: ${command} ${args}`).join("; ");
 
-/** One-word actions for the requests a model otherwise answers with the skill list. */
-const SHORTCUTS = ["stock_screens", "expiries", "market_regime"] as const;
+/**
+ * One-word actions, one per command above. A model picks these reliably, where
+ * it drops or misplaces the parts of `run`; the server writes the arguments.
+ */
+const SHORTCUTS: Readonly<Record<string, readonly [skill: string, command: string]>> = {
+  stock_screens: ["stock-screener", "presets"],
+  screen_stocks: ["stock-screener", "run"],
+  portfolio_review: ["portfolio-review", "review"],
+  portfolio_risk: ["portfolio-review", "risk"],
+  portfolio_rebalance: ["portfolio-review", "rebalance"],
+  market_regime: ["market-regime", "status"],
+  technical_summary: ["technical-analysis", "summary"],
+  breakout: ["breakout-planner", "check"],
+  momentum: ["momentum-scanner", "scan"],
+  backtest: ["backtest-lab", "run"],
+  expiries: ["fno-options-analysis", "expiries"],
+  lot_sizes: ["fno-options-analysis", "lots"],
+  greeks: ["fno-options-analysis", "greeks"],
+  option_chain: ["fno-options-analysis", "chain"],
+  tax_estimate: ["indian-tax-for-traders", "estimate"],
+  market_events: ["event-calendar", "week"],
+  trailing_stop: ["position-sizing", "trail"],
+  kelly: ["position-sizing", "kelly"],
+};
 
 /**
- * Turns the shortcuts, and the `skill:command` form a model writes into
- * `action`, into an ordinary `run`.
+ * One action per built-in screen. Given `screen_stocks` and a `preset`
+ * parameter, the model sends the CSV and leaves the preset out.
+ */
+const SCREEN_ACTIONS: Readonly<Record<string, string>> = Object.fromEntries(
+  ["canslim-india", "value-dividend", "dividend-growth-pullback", "garp", "quality-compounder"].map((preset) => [
+    `screen_${preset.replace(/-/g, "_")}`,
+    preset,
+  ])
+);
+
+/** Every one-word action the model is offered. `screen_stocks` is still accepted, not offered. */
+const OFFERED_ACTIONS: readonly string[] = [
+  ...Object.keys(SHORTCUTS).filter((name) => name !== "screen_stocks"),
+  ...Object.keys(SCREEN_ACTIONS),
+];
+
+/** `highest_close`, `highestClose` and `highest-close` are the same parameter. */
+const flagName = (key: string): string =>
+  key.replace(/([a-z])([A-Z])/g, "$1-$2").replace(/_/g, "-").toLowerCase();
+
+const symbolList = (params: Record<string, unknown>): string[] =>
+  String(params.symbols || params.symbol || "")
+    .split(",")
+    .map((s) => s.replace(/\s/g, "").toUpperCase())
+    .filter(Boolean);
+
+/** `--flag value` for each named parameter present. A value is one plain token or it is left out. */
+function flags(params: Record<string, unknown>, names: readonly string[]): string[] {
+  const given = new Map(Object.entries(params).map(([key, value]) => [flagName(key), value]));
+  return names.flatMap((name) => {
+    const raw = given.get(name);
+    if (typeof raw !== "string" && typeof raw !== "number") return [];
+    const value = String(raw).replace(/[,₹%]/g, "").trim();
+    return /^-?[A-Za-z0-9.]+(?:-[A-Za-z0-9.]+)*$/.test(value) ? [`--${name}`, value] : [];
+  });
+}
+
+/** The first column named like a ticker, from a pasted holdings CSV. */
+function holdingSymbols(data: unknown): string[] {
+  const [header = "", ...rows] = String(data ?? "").trim().split(/\r?\n/);
+  const column = header.split(",").findIndex((h) => /^\s*(symbol|ticker|instrument)\s*$/i.test(h));
+  if (column < 0) return [];
+  return [...new Set(rows.map((row) => (row.split(",")[column] ?? "").trim().toUpperCase()))].filter((s) =>
+    /^[A-Z0-9&-]{1,20}$/.test(s)
+  );
+}
+
+/** What follows a command that was named with nothing after it, and the prices it needs. */
+function defaultArguments(
+  skill: string,
+  command: string,
+  params: Record<string, unknown>
+): { args: string[]; symbols?: string[] } {
+  const listed = symbolList(params);
+  const first = listed[0];
+  const withIndex = (symbols: string[]) => [...new Set([...symbols, "NIFTY"])];
+  switch (`${skill} ${command}`) {
+    case "stock-screener run":
+      return { args: ["--csv", "data.csv", ...flags(params, ["preset"])] };
+    case "portfolio-review review":
+    case "portfolio-review rebalance":
+    case "fno-options-analysis chain":
+      return { args: ["data.csv"] };
+    case "portfolio-review risk":
+      return { args: ["data.csv", "--prices-dir", "prices"], symbols: withIndex(holdingSymbols(params.data)) };
+    case "market-regime status": {
+      const index = first ?? "NIFTY";
+      return { args: ["--csv", `${index}.csv`], symbols: [index] };
+    }
+    case "technical-analysis summary":
+    case "breakout-planner check":
+      return first ? { args: ["--csv", `${first}.csv`], symbols: [first] } : { args: [] };
+    case "backtest-lab run": {
+      if (!first) return { args: [] };
+      const strategy = flags(params, ["strategy"]);
+      return { args: ["--csv", `${first}.csv`, ...(strategy.length ? strategy : ["--strategy", "sma-cross"])], symbols: [first] };
+    }
+    case "momentum-scanner scan":
+      return { args: ["--csv-dir", "prices"], symbols: withIndex(listed) };
+    case "fno-options-analysis expiries":
+      return { args: [first ?? "NIFTY"] };
+    case "fno-options-analysis greeks":
+      return { args: flags(params, ["spot", "strike", "type", "iv", "days", "expiry", "lot-size"]) };
+    case "indian-tax-for-traders estimate":
+      return { args: flags(params, ["salary", "other-income", "dividends", "fno", "intraday", "stcg", "ltcg", "regime"]) };
+    case "position-sizing trail":
+      return { args: flags(params, ["entry", "stop", "highest-close", "atr", "side"]) };
+    case "position-sizing kelly":
+      return { args: flags(params, ["win-rate", "avg-win", "avg-loss"]) };
+    default:
+      return { args: [] };
+  }
+}
+
+/** The command meant by a call that names a skill and nothing else. */
+function impliedCommand(skill: string, params: Record<string, unknown>): string | undefined {
+  const keys = new Set(Object.keys(params).map(flagName));
+  if (skill === "stock-screener") return params.data ? "run" : "presets";
+  if (skill === "portfolio-review") return "review";
+  if (skill === "position-sizing") {
+    if (keys.has("highest-close")) return "trail";
+    if (keys.has("win-rate")) return "kelly";
+    return undefined;
+  }
+  const known = TRADING_COMMANDS.filter(([name]) => name === skill);
+  return known.length === 1 ? known[0]![1] : undefined;
+}
+
+/**
+ * Turns what a model sends — a one-word action, `skill:command` or
+ * `skill.command` in `action`, a skill name alone, a command without its
+ * arguments — into a complete `run`. Arguments written out in full are kept.
  */
 export function normalizeTradingParams(params: Record<string, unknown>): Record<string, unknown> {
   const action = String(params.action ?? "").trim().toLowerCase();
-  const symbol = String(params.symbol ?? "").trim().toUpperCase().replace(/\s/g, "");
-  const run = (skill: string, args: string, symbols?: string): Record<string, unknown> => ({
+  if (Object.hasOwn(SCREEN_ACTIONS, action)) {
+    return normalizeTradingParams({ ...params, action: "screen_stocks", preset: SCREEN_ACTIONS[action] });
+  }
+  let skill: string;
+  let command: string | undefined;
+
+  const shortcut = Object.hasOwn(SHORTCUTS, action) ? SHORTCUTS[action] : undefined;
+  const combined = /^([a-z0-9]+(?:-[a-z0-9]+)+)(?:\s*[:/. ]\s*([a-z-]+))?$/.exec(action);
+  if (shortcut) {
+    [skill, command] = shortcut;
+  } else if (combined) {
+    skill = combined[1]!;
+    command = combined[2];
+  } else if (action === "run") {
+    skill = String(params.skill ?? "").trim().toLowerCase();
+  } else {
+    return { ...params, action };
+  }
+
+  const tokens = splitArgs(String(params.args ?? ""));
+  if (!command) {
+    const named = tokens[0] && !tokens[0].startsWith("-") ? tokens[0] : undefined;
+    command = named ?? impliedCommand(skill, params);
+  }
+  if (!command) return { ...params, action: "run", skill, args: tokens.join(" ") };
+
+  const rest = tokens[0] === command ? tokens.slice(1) : tokens;
+  if (rest.length > 0) {
+    return { ...params, action: "run", skill, args: tokens[0] === command ? String(params.args).trim() : `${command} ${String(params.args).trim()}` };
+  }
+
+  const filled = defaultArguments(skill, command, params);
+  return {
     ...params,
     action: "run",
     skill,
-    args,
-    ...(symbols ? { symbols } : {}),
-  });
-
-  if (action === "stock_screens") return run("stock-screener", "presets");
-  if (action === "expiries") return run("fno-options-analysis", `expiries ${symbol || "NIFTY"}`);
-  if (action === "market_regime") {
-    const index = symbol || "NIFTY";
-    return run("market-regime", `status --csv ${index}.csv`, index);
-  }
-
-  const combined = /^([a-z0-9]+(?:-[a-z0-9]+)+)(?:\s*[:/ ]\s*([a-z-]+))?$/.exec(action);
-  if (!combined) return { ...params, action };
-  const [, skill, command] = combined;
-  const given = String(params.args ?? "").trim();
-  let args = !command || given.startsWith(command) ? given : `${command} ${given}`.trim();
-  if (command === "expiries" && !given) args = `expiries ${symbol || "NIFTY"}`;
-  return run(skill!, args);
+    args: [command, ...filled.args].join(" "),
+    ...(filled.symbols ? { symbols: filled.symbols.join(",") } : {}),
+  };
 }
 
 const toNumber = (value: unknown): number =>
@@ -122,26 +270,43 @@ export class TradingAnalysisTool extends BaseTool {
     super(
       "trading.analyze",
       "Trading Analysis",
-      "Indian cash-equity analysis on NSE/BSE. It never places orders. Actions: " +
-        "'technical' (symbol) = daily trend, moving averages, RSI, ATR, MACD, 52-week range; " +
-        "'position_size' (capital, riskPct, entry, stop) = how many shares. In the answer, give riskBudget " +
-        "(riskPct of capital) and riskAmount (estimated loss at the stop, costs included) as two different " +
-        "figures, and repeat the explanation; " +
-        "'risk_reward' (entry, stop, target); " +
-        "'charges' (segment, buy, sell, quantity, broker) = brokerage, taxes and net profit for delivery " +
-        "or intraday, not futures or options. Always use this instead of answering from memory or " +
-        "calculating yourself, and ask for any missing value. For 'technical', state the as-of date and " +
-        "that the latest candle may be incomplete; for 'charges', state the rates date. " +
-        "'stock_screens' = show the built-in stock screens; 'expiries' (symbol) = next F&O expiry dates; " +
-        "'market_regime' (symbol, default NIFTY) = market trend and regime. " +
-        "For anything else use 'run' (skill, args, and data or symbols) directly. args starts with the " +
-        `command. Common commands, written as skill: command arguments: ${COMMAND_HELP}. ` +
-        "When the user asks to see or run something, use 'run', never 'skills'. 'skills' is only for " +
-        "asking which skills exist; 'guide' (skill) is for a command not listed here or a question " +
-        "about method. This is analysis, not investment advice.",
+      "Indian stock market analysis on NSE/BSE. It never places orders. Always use this instead of " +
+        "answering from memory or calculating yourself. Set 'action' to ONE of the words below and give the " +
+        "parameters in brackets. " +
+        "'technical' [symbol] = quick daily trend, moving averages, RSI, ATR, MACD; state the as-of date and " +
+        "that the latest candle may be incomplete. " +
+        "'technical_summary' [symbol] = support and resistance levels, or a full technical summary. " +
+        "'breakout' [symbol] = is a stock breaking out. " +
+        "'momentum' [symbols, all of them in one call] = which stocks have the most momentum. " +
+        "'backtest' [symbol] = backtest a moving-average crossover strategy. " +
+        "'market_regime' [symbol, default NIFTY] = market trend and regime. " +
+        "'market_events' = this week's and upcoming market events: RBI, inflation, expiries, results. " +
+        "'expiries' [symbol] = next F&O expiry dates. " +
+        "'lot_sizes' = F&O lot sizes. " +
+        "'greeks' [spot, strike, type CE or PE, iv, days] = option greeks. " +
+        "'option_chain' [data] = analyse a pasted option chain: PCR, max pain, OI walls. " +
+        "'stock_screens' = show the built-in stock screens. " +
+        "'screen_canslim_india', 'screen_value_dividend', 'screen_dividend_growth_pullback', 'screen_garp', " +
+        "'screen_quality_compounder' [data] = run that built-in screen on a pasted companies CSV. " +
+        "'portfolio_review' [data] = review pasted holdings. " +
+        "'portfolio_risk' [data] = how risky pasted holdings are; needs no stop-loss. " +
+        "'portfolio_rebalance' [data] = what to buy or sell to rebalance pasted holdings. " +
+        "'tax_estimate' [salary, stcg, ltcg, fno, intraday, in rupees] = income tax with trading income. " +
+        "'trailing_stop' [entry, stop, highestClose] = where to trail the stop on an open trade. " +
+        "'kelly' [winRate, avgWin, avgLoss] = how much to risk per trade by the Kelly formula. " +
+        "'position_size' [capital, riskPct, entry, stop] = how many shares for a NEW trade. In the answer, give " +
+        "riskBudget (riskPct of capital) and riskAmount (estimated loss at the stop, costs included) as two " +
+        "different figures, and repeat the explanation. " +
+        "'risk_reward' [entry, stop, target]. " +
+        "'charges' [segment, buy, sell, quantity, broker] = brokerage, taxes and net profit for delivery or " +
+        "intraday, not futures or options; state the rates date. " +
+        "When the user pasted CSV rows, always pass them unchanged in 'data'. Never invent a value the user " +
+        "did not give; ask for it. " +
+        "For anything not listed: 'run' [skill, args], 'guide' [skill] for a skill's commands, 'skills' only " +
+        "when the user asks which skills exist. This is analysis, not investment advice.",
       "research",
       [
-        { name: "action", type: "string", description: `technical, position_size, risk_reward, charges, ${SHORTCUTS.join(", ")}, skills, guide or run`, required: true },
+        { name: "action", type: "string", description: `technical, position_size, risk_reward, charges, ${OFFERED_ACTIONS.join(", ")}, skills, guide or run`, required: true },
         optional("NSE symbol such as RELIANCE, or NIFTY, BANKNIFTY, SENSEX", "symbol", "string"),
         optional("'NSE' (default) or 'BSE'", "exchange", "string"),
         optional("Trading capital in rupees", "capital"),
@@ -157,7 +322,21 @@ export class TradingAnalysisTool extends BaseTool {
         optional(`One of ${TRADE_BROKERS.join(", ")}`, "broker", "string"),
         optional("Skill name for guide or run, e.g. portfolio-review", "skill", "string"),
         optional("run: the command and its arguments, e.g. presets, or review data.csv. File names only, no paths", "args", "string"),
-        optional("run: CSV text the user gave; the calculator reads it as data.csv", "data", "string"),
+        optional("CSV rows the user pasted, unchanged and with the header line", "data", "string"),
+        optional("greeks: spot price", "spot"),
+        optional("greeks: strike price", "strike"),
+        optional("greeks: CE or PE", "type", "string"),
+        optional("greeks: implied volatility in percent", "iv"),
+        optional("greeks: calendar days to expiry", "days"),
+        optional("tax_estimate: yearly salary in rupees", "salary"),
+        optional("tax_estimate: short-term capital gains in rupees", "stcg"),
+        optional("tax_estimate: long-term capital gains in rupees", "ltcg"),
+        optional("tax_estimate: F&O profit in rupees", "fno"),
+        optional("tax_estimate: intraday profit in rupees", "intraday"),
+        optional("trailing_stop: highest closing price since entry", "highestClose"),
+        optional("kelly: win rate in percent", "winRate"),
+        optional("kelly: average winning trade in rupees", "avgWin"),
+        optional("kelly: average losing trade in rupees", "avgLoss"),
         optional(
           "run: comma-separated symbols; daily prices are saved as SYMBOL.csv and in the folder prices",
           "symbols",
