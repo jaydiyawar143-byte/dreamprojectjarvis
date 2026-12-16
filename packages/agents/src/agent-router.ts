@@ -208,6 +208,7 @@ const TRADING_SIGNALS: RegExp[] = [
   /\b(?:nifty|banknifty|sensex)\b/i,
   /\bstock\s+screen(?:s|er|ers)?\b/i,
   /\bmarket\s+regime\b/i,
+  /\bmarket(?:\s+(?:ke|ki|ka|mein|me))?\s+events?\b/i,
   /\boption\s+chain\b/i,
   /\bfii\b[^.!?]{0,8}\bdii\b/i,
 ];
