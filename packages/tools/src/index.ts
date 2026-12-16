@@ -400,6 +400,8 @@ export { isConfirmedByCard, runWithCardConfirmation, spendCardConfirmation, type
 
 export {
   createTradingTools,
+  splitArgs,
+  type TradingSkillsPort,
   TradingAnalysisTool,
   type PriceHistoryPort,
 } from "./tools/trading-tools.js";
