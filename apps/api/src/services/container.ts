@@ -32,6 +32,7 @@ import {
   createTodosPort,
   createWeatherPort,
 } from "./ambient-adapter.js";
+import { createPriceHistoryPort } from "./providers/price-history-provider.js";
 import { MapsUsageGuard, resolveMonthlyLimit, setMapsUsageGuard } from "./maps-usage-guard.js";
 import { OpenAIAdapter, OpenAIEmbeddingProvider, NotConfiguredAIProvider } from "@jarvis/ai-openai";
 import { isOpenAIConfigured } from "@jarvis/config";
@@ -67,6 +68,7 @@ import {
   createDesktopTools,
   createMapsTools,
   createAmbientTools,
+  createTradingTools,
 } from "@jarvis/tools";
 import {
   artifactStoreFor,
@@ -1297,6 +1299,10 @@ function createMetaToolRegistry(
       event: "capability_tools_disabled",
       reason: "integration state unavailable (JARVIS_ENCRYPTION_KEY is not set)",
     }));
+  }
+
+  for (const tool of createTradingTools(createPriceHistoryPort())) {
+    registry.register(tool);
   }
 
   const todoRepository = new PrismaTaskRepository(prisma);

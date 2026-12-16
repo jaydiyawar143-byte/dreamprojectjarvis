@@ -257,6 +257,12 @@ export const AMBIENT_TOOLS = [
 ] as const;
 
 /**
+ * Indian equity analysis: position size, risk-reward, charges, daily technicals.
+ * One READ_ONLY tool. It places no order.
+ */
+export const TRADING_TOOLS = ["trading.analyze"] as const;
+
+/**
  * Creating a to-do on the user's own list ("create three high-priority tasks").
  *
  * Granted to the GENERAL assistant only, for the reason `TASK_TOOLS` is: writing
@@ -397,6 +403,7 @@ const GENERAL_POLICY = policy({
     ...ANALYSIS_TOOLS,
     ...MAPS_TOOLS,
     ...AMBIENT_TOOLS,
+    ...TRADING_TOOLS,
     // Setup conversations land here: "Google connect karo" matches no domain
     // signal, so the fallback is the agent that has to be able to do it.
     ...INTEGRATION_READ_TOOLS,

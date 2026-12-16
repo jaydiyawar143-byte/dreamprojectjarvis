@@ -60,10 +60,11 @@ describe("the MCP grant", () => {
     //     reads, the 7 integration reads, the 4 capability tools and
     //     self.describe = 35.
     // Every other allowlist is the size it was.
+    // `trading.analyze` (read-only) added one more to the general assistant.
     expect(sizes).toEqual({
       // Phase 1F/1G — plus `tasks.create` and `tasks.update`, the to-do writes, general assistant only.
       // Proposals — plus proposal.list, proposal.get and proposal.create.
-      "conversational-assistant": 74 + 15 + 2 + 1 + 3 + MCP_READ_TOOLS.length,
+      "conversational-assistant": 74 + 15 + 2 + 1 + 3 + 1 + MCP_READ_TOOLS.length,
       "meta-ads-agent": 27,
       "google-ads-agent": 40,
       "knowledge-agent": 5,

@@ -136,6 +136,7 @@ const LABEL_OVERRIDES: Record<string, string> = {
   "weather.current": "Current weather",
   "market.quote": "Market and crypto prices",
   "system.status": "This machine's telemetry",
+  "trading.analyze": "NSE/BSE analysis, position size and charges",
   "time.now": "Current date and time",
   "tasks.list": "List your tasks",
   "tasks.create": "Add a to-do to your list",

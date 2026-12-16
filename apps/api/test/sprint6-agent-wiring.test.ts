@@ -192,6 +192,8 @@ const ALL_REGISTERED_TOOLS = [
   // failing on `weather.current`.
   "weather.current",
   "market.quote",
+  // Read-only NSE/BSE analysis, registered beside the ambient tools.
+  "trading.analyze",
   "system.status",
   "time.now",
   "tasks.list",
