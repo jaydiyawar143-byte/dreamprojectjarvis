@@ -206,7 +206,7 @@ export const SKILL_CATALOG: readonly SkillDefinition[] = [
     id: "research",
     title: "Research and information",
     summary: "Look things up — on the open web, in your own documents, or in the world right now.",
-    prefixes: ["browser.", "knowledge.", "weather.", "market.", "pdf.", "data."],
+    prefixes: ["browser.", "knowledge.", "weather.", "market.", "trading.", "pdf.", "data."],
     // S2 audit. `web.research` and `document.analyze` are research tools that
     // no prefix here reaches. They are members because membership is SEMANTIC;
     // no agent policy grants either one today, so `CapabilityService` drops
@@ -220,6 +220,7 @@ export const SKILL_CATALOG: readonly SkillDefinition[] = [
     phrases: [
       { requires: "weather.current", text: "check the weather anywhere" },
       { requires: "market.quote", text: "look up a stock or crypto price" },
+      { requires: "trading.analyze", text: "analyse an NSE or BSE stock" },
       { requires: "data.csv.analyze", text: "analyse a CSV you share" },
     ],
   },

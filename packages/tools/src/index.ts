@@ -388,3 +388,9 @@ export {
 } from "./tools/marketing-publisher.js";
 
 export { isConfirmedByCard, runWithCardConfirmation, spendCardConfirmation, type CardConfirmation } from "./n8n-card-confirmation.js";
+
+export {
+  createTradingTools,
+  TradingAnalysisTool,
+  type PriceHistoryPort,
+} from "./tools/trading-tools.js";

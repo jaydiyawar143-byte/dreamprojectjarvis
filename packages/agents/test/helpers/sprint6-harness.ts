@@ -277,6 +277,7 @@ export function productionLikeTools(): ITool[] {
     // anything the user's dashboard could not already see.
     read("weather.current"),
     read("market.quote"),
+    read("trading.analyze"),
     read("system.status"),
     read("time.now"),
     read("tasks.list"),
