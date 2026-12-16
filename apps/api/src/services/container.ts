@@ -29,8 +29,10 @@ import {
   createMarketPort,
   createSystemPort,
   createTasksPort,
+  createTodosPort,
   createWeatherPort,
 } from "./ambient-adapter.js";
+import { createPriceHistoryPort } from "./providers/price-history-provider.js";
 import { MapsUsageGuard, resolveMonthlyLimit, setMapsUsageGuard } from "./maps-usage-guard.js";
 import { OpenAIAdapter, OpenAIEmbeddingProvider, NotConfiguredAIProvider } from "@jarvis/ai-openai";
 import { isOpenAIConfigured } from "@jarvis/config";
@@ -61,11 +63,13 @@ import {
   WhatsAppSendMessageTool,
   RepositoryRecipientAuthorizer,
   N8nTriggerWorkflowTool,
+  N8nListWorkflowsTool,
   createBrowserTools,
   createDesktopTools,
   createMapsTools,
   createAmbientTools,
   WebResearchTool,
+  createTradingTools,
 } from "@jarvis/tools";
 import {
   artifactStoreFor,
@@ -104,9 +108,9 @@ import {
 import { createWhatsAppProvider, createWhatsAppConfig, isWhatsAppConfigured } from "@jarvis/whatsapp";
 import {
   createN8nProvider,
-  createN8nConfig,
+  createN8nConfigFromEnv,
   isN8nConfigured,
-  createN8nMcpConfig,
+  createN8nMcpConfigFromEnv,
   createN8nMcpConnector,
   isN8nMcpConfigured,
   type N8nMcpConnector,
@@ -141,6 +145,8 @@ import {
   PrismaGoogleConnectionRepository,
   PrismaWhatsAppRepository,
   PrismaN8nRepository,
+  PrismaN8nGrantRepository,
+  PrismaN8nAccessRepository,
   PrismaMapsUsageRepository,
   PrismaTaskRepository,
   type TaskRecord,
@@ -148,6 +154,7 @@ import {
   PrismaPreferenceRepository,
   PrismaProjectRepository,
   PrismaMarketingRepository,
+  PrismaProposalRepository,
   PrismaTenantRepository,
   PrismaDesktopRepository,
   PrismaAutomationLibraryRepository,
@@ -158,7 +165,7 @@ import { createMemoryToolPort } from "./memory-tool-port.js";
 import type { MemoryCorrectionCheckPort } from "../routes/memory-commands.js";
 import { IntegrationCommandService } from "./integrations/command-service.js";
 import { createIntegrationTools, type IntegrationCommandPort } from "@jarvis/tools";
-import { createAutomationLibraryAllowlistTool, createAutomationLibraryTools, createAutomationPlanningTools } from "@jarvis/tools";
+import { createAutomationLibraryAllowlistTool, createAutomationLibraryTools, createAutomationPlanningTools, createN8nAccessTools } from "@jarvis/tools";
 import { AutomationPlanningService } from "./automation-library/planning-service.js";
 import { LibraryAllowlistFlow } from "./automation-library/allowlist-flow.js";
 import { RecentTranscripts } from "./recent-transcripts.js";
@@ -190,6 +197,7 @@ import { buildGoogleWriteService } from "./google/build-write-service.js";
 import { DbBackedRateLimiter } from "./rate-limiter.js";
 import { CapabilityService, allowedToolIdsOfRegisteredAgents } from "./capabilities/capability-service.js";
 import { CapabilityRegistry, policiesOfRegisteredAgents } from "./capabilities/capability-registry.js";
+import { CapabilityDiagnosticsService } from "./capabilities/diagnostics-service.js";
 import {
   buildSkillContext,
   FallbackAIProvider,
@@ -215,10 +223,26 @@ import {
   type MarketingPort,
 } from "@jarvis/tools";
 import { MarketingService, PAGE_RESEARCH_OFF } from "./marketing/marketing-service.js";
+// Proposals — client proposals from the Proposals page or a sentence: one
+// service, held by the `proposal.*` tools as their port.
+import { createProposalPageTools, createProposalTools, type ProposalPort } from "@jarvis/tools";
+import { ProposalService } from "./proposals/proposal-service.js";
 import { googleAdsReportSource } from "./marketing/google-ads-source.js";
 import { MarketingPublishFlow } from "./marketing/publish-flow.js";
 import { AtomicRateLimiter, RATE_LIMIT_NAMESPACES } from "./rate-limiter.js";
 import { buildIntegrationCommandService } from "./integrations/build.js";
+import {
+  DeploymentN8nConnectionProvider,
+  N8nDiscoveryService,
+  authorizedWorkflowReader,
+  n8nConnectionAccess,
+  storedInputContracts,
+  n8nRunGuard,
+  type N8nAccessOptions,
+  type N8nConnectionAccess,
+} from "./n8n-discovery-service.js";
+import { N8nPermissionService } from "./n8n-permission-service.js";
+import { N8nWorkflowAccessService } from "./n8n-access-service.js";
 import {
   SharedConnectionAccess,
   createBrowserSessionTenantResolver,
@@ -241,7 +265,7 @@ import { DesktopControlService } from "./desktop/desktop-control-service.js";
 import { loadN8nSandboxConfig } from "./n8n-sandbox/config.js";
 import { N8nSandboxService } from "./n8n-sandbox/sandbox-service.js";
 import { mcpToolUnavailable } from "./integration-registry.js";
-import { libraryInstanceKey, type LibraryPageSource, type LibraryTriggerTargetSource } from "@jarvis/core";
+import { libraryInstanceKey, n8nEntryIdOfRef, AUTOMATION_LIBRARY_PROVIDER, type LibraryPageSource, type LibraryTriggerTargetSource } from "@jarvis/core";
 import { AutomationLibraryService, LIBRARY_SYNC_BUDGETS } from "./automation-library/library-service.js";
 
 export interface Container {
@@ -451,6 +475,12 @@ export interface Container {
    */
   capabilityRegistry: CapabilityRegistry;
   /**
+   * UEE Phase 1D — the operator-only capability diagnostics. Null where
+   * `capabilities` is (no integration command service, so no integration
+   * state to compose). Authorized against the `deployment` shared connection.
+   */
+  capabilityDiagnostics: CapabilityDiagnosticsService | null;
+  /**
    * Task Planner V1.1 — the conversational entry point to work.
    *
    * Sequences the three services above for a chat turn that asks JARVIS to DO
@@ -512,6 +542,12 @@ export interface Container {
    * implementation; the library router only translates HTTP into its calls.
    */
   automationLibrary: AutomationLibraryService;
+  /** Phase B.1/B.2 — the n8n connection's read and execute questions: role, then grant. */
+  n8nAccess: N8nConnectionAccess;
+  /** Phase B.2 — the grant management service. */
+  n8nPermissions: N8nPermissionService;
+  /** Phase B.3 — owner self-service, access requests and assignments. */
+  n8nWorkflowAccess: N8nWorkflowAccessService;
   /**
    * Phase 18.2 — what the server transcribed a moment ago, per account (hashes
    * only). The voice router remembers; the chat route marks a turn whose text
@@ -710,7 +746,9 @@ function createMetaToolRegistry(
    * write tools are not registered: the store would refuse every one of their
    * approvals, and a tool that can never run is not offered.
    */
-  browserWritesSealed: boolean
+  browserWritesSealed: boolean,
+  /** n8n Phase B.2 — where workflow grants are read, and the configured instance. */
+  n8nGrantOptions: N8nAccessOptions
 ): ToolRegistry {
   const registry = new ToolRegistry();
   // Phase 19.1 — the browser tools resolve the owning Organization through the
@@ -851,12 +889,56 @@ function createMetaToolRegistry(
   // do anything its author wired up, so ToolApprovalService demands a human
   // decision exactly as it does for the Meta write tools and whatsapp.send.
   // -------------------------------------------------------------------------
+  // Phase B — discovery is registered on EVERY deployment, configured or not: its
+  // job includes saying, honestly, that n8n is not set up. It reads the caller's
+  // own registered workflows, after the shared-connection check; the one request
+  // it makes to n8n is a fresh connection check (B.1), never a remembered one.
+  // Where the connection comes from is the provider's business, so a hosted
+  // connection can replace this one without the tool or the engine changing.
+  registry.register(
+    new N8nListWorkflowsTool(
+      new N8nDiscoveryService({
+        connections: new DeploymentN8nConnectionProvider({
+          access: sharedAccess,
+          ...n8nGrantOptions,
+          probe: async () => (await createN8nProvider({ config: createN8nConfigFromEnv() }).checkConnection()).ok,
+        }),
+        workflows: new PrismaN8nRepository(prisma),
+        // B.2 — the version the last library sync saw. A database read.
+        catalogVersion: async (scope, row) => {
+          const entryId = n8nEntryIdOfRef(row.libraryEntryRef, scope.instanceKey);
+          if (!entryId) return null;
+          const entry = await new PrismaAutomationLibraryRepository(prisma).findEntry(
+            { tenantId: scope.tenantId, providerId: AUTOMATION_LIBRARY_PROVIDER, instanceKey: scope.instanceKey },
+            entryId
+          );
+          return entry?.versionId ?? null;
+        },
+      })
+    )
+  );
+
   if (isN8nConfigured()) {
     try {
       const n8nRepo = new PrismaN8nRepository(prisma);
-      const n8nProvider = createN8nProvider({ config: createN8nConfig() });
+      const n8nProvider = createN8nProvider({ config: createN8nConfigFromEnv() });
       registry.register(
-        new N8nTriggerWorkflowTool(n8nProvider, n8nRepo, { hashPayload, buildIdempotencyKey })
+        new N8nTriggerWorkflowTool(
+          n8nProvider,
+          n8nRepo,
+          { hashPayload, buildIdempotencyKey },
+          storedInputContracts(n8nRepo),
+          n8nConnectionAccess(sharedAccess, n8nGrantOptions),
+          // B.2 — connection identity and version, before and immediately before the send.
+          n8nRunGuard({
+            workflows: n8nRepo,
+            observer: n8nRepo,
+            access: n8nConnectionAccess(sharedAccess, n8nGrantOptions),
+            versions: createN8nLibraryTriggerTargetSource(n8nProvider),
+          }),
+          // A3 — each approval is spent once, with a claim on the durable journal.
+          { approvals: approvalConsumption, journal: new PrismaToolExecutionRepository(prisma) }
+        )
       );
     } catch (err) {
       console.log(JSON.stringify({
@@ -886,7 +968,7 @@ function createMetaToolRegistry(
   // -------------------------------------------------------------------------
   if (isN8nMcpConfigured()) {
     try {
-      const mcpConfig = createN8nMcpConfig();
+      const mcpConfig = createN8nMcpConfigFromEnv();
       const transport = new HttpMcpConnection({
         url: mcpConfig.endpoint,
         // A bearer token goes in a header and never in the URL, where it would
@@ -1229,6 +1311,11 @@ function createMetaToolRegistry(
     }));
   }
 
+  for (const tool of createTradingTools(createPriceHistoryPort())) {
+    registry.register(tool);
+  }
+
+  const todoRepository = new PrismaTaskRepository(prisma);
   for (const tool of createAmbientTools(
     createWeatherPort(),
     createMarketPort(),
@@ -1238,7 +1325,10 @@ function createMetaToolRegistry(
     // The SAME repository the /tasks route uses, so the assistant and the
     // Tasks widget read one table through one query. The port scopes every
     // read to the authenticated caller.
-    createTasksPort(new PrismaTaskRepository(prisma))
+    createTasksPort(todoRepository),
+    // The same table again, for `tasks.create`: a to-do made in chat is the row
+    // the Tasks widget shows, and is read back from it before it is reported.
+    createTodosPort(todoRepository)
   )) {
     registry.register(tool);
   }
@@ -1425,7 +1515,20 @@ export function getContainer(options?: {
     });
   }
   const sharedAccess = new SharedConnectionAccess(tenantRepo);
-  const sharedToolGate = createSharedConnectionToolGate(sharedAccess);
+  // n8n Phase B.2 — grants are held for the configured instance; the key is a
+  // hash of its base URL, and the URL is not stored.
+  let n8nInstanceKey: string | null = null;
+  if (isN8nConfigured()) {
+    try {
+      n8nInstanceKey = libraryInstanceKey(createN8nConfigFromEnv().baseUrl);
+    } catch {
+      // Invalid settings: no instance, so no grant applies and no workflow is bound.
+    }
+  }
+  const n8nGrants = new PrismaN8nGrantRepository(prisma);
+  const n8nGrantOptions = { grants: n8nGrants, instanceKey: n8nInstanceKey };
+  const n8nAccess = n8nConnectionAccess(sharedAccess, n8nGrantOptions);
+  const sharedToolGate = createSharedConnectionToolGate(sharedAccess, n8nAccess);
   // Integration Reliability Stage 2 — the Enabled / Disabled switch, as a tool
   // gate. ONE composed gate, asked in this order: the shared connection's
   // ownership and role first (an outsider gets that one answer and never learns
@@ -1452,6 +1555,7 @@ export function getContainer(options?: {
     log: operationalLog,
     monitor: errorMonitor,
     sharedAccess,
+    n8nAccess,
   });
 
   // Capability discovery composes three things that already exist: the tool
@@ -1574,7 +1678,8 @@ export function getContainer(options?: {
     taskService,
     { describe: (userId) => selfKnowledgeService.describe(userId) },
     sharedAccess,
-    approvalSealer !== null
+    approvalSealer !== null,
+    n8nGrantOptions
   );
   registryRef.current = toolRegistry;
   // Phase 19.7 — off with the rest of desktop control: no service, no tools.
@@ -1801,6 +1906,44 @@ export function getContainer(options?: {
   }
 
   // ---------------------------------------------------------------------------
+  // Proposals — the client-proposal builder.
+  //
+  //   proposal.list / get / create   reads and the one own-store write. On the
+  //                                  general and marketing agents' allowlists.
+  //                                  A saved proposal is a draft: nothing is
+  //                                  sent to anyone.
+  //   proposal.settings.get / update the Proposals page's own. On no agent's
+  //                                  allowlist: they carry the bank details,
+  //                                  which no model is given.
+  //
+  // The bank details are sealed with the deployment's key. With no key the
+  // service refuses to store them rather than keep them in the clear.
+  // ---------------------------------------------------------------------------
+  let proposalSealer: { encrypt(p: string): string; decrypt(e: string): string } | null = null;
+  if (process.env.JARVIS_ENCRYPTION_KEY) {
+    try {
+      const sealing = EncryptionService.fromEnv();
+      proposalSealer = { encrypt: (p) => sealing.encrypt(p), decrypt: (e) => sealing.decrypt(e) };
+    } catch {
+      proposalSealer = null;
+    }
+  }
+  const proposalService = new ProposalService({
+    settings: new PrismaPreferenceRepository(prisma, "prefs:proposals"),
+    store: new PrismaProposalRepository(prisma),
+    sealer: proposalSealer,
+  });
+  const proposalPort: ProposalPort = {
+    getSettings: (userId) => proposalService.getSettings(userId),
+    updateSettings: (userId, settings) => proposalService.updateSettings(userId, settings),
+    create: (userId, input) => proposalService.create(userId, input),
+    list: (userId) => proposalService.list(userId),
+    get: (userId, proposalId) => proposalService.get(userId, proposalId),
+  };
+  for (const tool of createProposalTools(proposalPort)) toolRegistry.register(tool);
+  for (const tool of createProposalPageTools(proposalPort)) toolRegistry.register(tool);
+
+  // ---------------------------------------------------------------------------
   // Phase 18, Stage 18.1 — the Automation Library.
   //
   // A persistent catalog of the n8n instance's workflows, synchronized in
@@ -1823,7 +1966,7 @@ export function getContainer(options?: {
   let libraryTriggerTargets: LibraryTriggerTargetSource | null = null;
   if (isN8nConfigured()) {
     try {
-      const n8nConfig = createN8nConfig();
+      const n8nConfig = createN8nConfigFromEnv();
       const instanceKey = libraryInstanceKey(n8nConfig.baseUrl);
       if (instanceKey) {
         const n8nApi = createN8nProvider({ config: n8nConfig });
@@ -1865,12 +2008,27 @@ export function getContainer(options?: {
     // the existing per-account `N8nWorkflow` table.
     approvals: approvalRepo,
     allowlist: new PrismaN8nRepository(prisma),
+    // Phase B.1 — the same table's metadata columns.
+    metadata: new PrismaN8nRepository(prisma),
+    // B.2 — a member reads a workflow's details only with workflow_read.
+    workflowAccess: n8nAccess,
     triggerTargets: libraryTriggerTargets,
   });
   for (const tool of createAutomationLibraryTools(automationLibrary)) toolRegistry.register(tool);
   // The page-only change: registered so the executor can run it, granted to no
   // agent. It consumes its approval in the journal's durable step.
   toolRegistry.register(createAutomationLibraryAllowlistTool(automationLibrary, executionJournal, approvalRepo));
+  // n8n Phase B.3 — one access service behind both the API and the tools.
+  const n8nWorkflowAccess = new N8nWorkflowAccessService({
+    access: sharedAccess,
+    workflowAccess: n8nAccess,
+    store: new PrismaN8nAccessRepository(prisma),
+    library: libraryStore,
+    instanceKey: n8nInstanceKey,
+    triggerTargets: libraryTriggerTargets,
+    audit: auditLogger,
+  });
+  for (const tool of createN8nAccessTools(n8nWorkflowAccess)) toolRegistry.register(tool);
   // Stage 18.4 — planning: the library's own authorization and store, and the
   // drafts table. Nothing in it holds an n8n client.
   // Stage 18.5 — the trusted n8n node schemas. The snapshot is verified once,
@@ -2030,6 +2188,12 @@ export function getContainer(options?: {
     "NEVER print tool names, registry ids, JSON, availability enum values or capability counts. NEVER number every item. NEVER say how many capabilities you have.",
     "Never merge the lists. `notAvailableYet` and `plannedNotBuilt` are things you CANNOT do — report them with their reason, never as available. If an integration is not connected, say so and give the required action.",
     "",
+    "=== A QUESTION ABOUT ONE THING YOU CAN DO ===",
+    "'Can you create a Meta Ads campaign?', 'which of your tools need my approval?', 'what do I need to connect before Google Sheets?', 'what is not available?' ask about specific capabilities, not for the overview. Call `capabilities.list` with `topic` (their words) and/or `status` (ready, needs_approval, unavailable or planned) and answer ONLY from the `matches` it returns.",
+    "For each: say whether it is ready now, needs the person's approval first, is not available, or is planned. For something not available say which it is — not connected, permission missing, needs reauthorization or switched off — and give the next step. A planned item cannot be done even after connecting. Never call something ready that the result does not call ready.",
+    "These specific answers are the one place counts are allowed, and only when the person asks how many: use `counts` exactly, and remember usable already includes needsApproval. Everything else above about plain text and no tool names still applies.",
+    "If `matches` is empty, or the tool fails or sets a `caveat`, say plainly that you could not find or read that. Never invent a tool, an integration, a permission or a setup step.",
+    "",
     "=== A SPECIFIC REQUEST IS NOT A CAPABILITY QUESTION ===",
     "If the user asks you to DO something specific — 'mere Meta campaigns ke insights batao', 'nearby restaurants dhundo', 'check my system health' — that is a task, not a capability question.",
     "Do the task: pick the right tool and call it. Do NOT call `capabilities.list`, and do NOT answer with a list of what you can do.",
@@ -2096,6 +2260,10 @@ export function getContainer(options?: {
     "2. RECOMMENDATION FLOW: When recommending optimizations, present the data evidence, metric anomalies, diagnosis, specific recommendations, risk profiles, and confidence level. Do NOT execute any write directly; present options clearly to the user.",
     "3. WRITE SAFETY & APPROVALS: For modification requests, select the appropriate write tool. The system automatically intercepts these write tools to generate pending actions for human approval. Inform the user of the pending approval ID cleanly and instruct them to confirm.",
     "4. SECURITY: Never reveal Meta access tokens or internal API credentials.",
+    "",
+    "=== A QUESTION ABOUT WHAT YOU CAN DO IS NOT A REQUEST TO DO IT ===",
+    "'Can you create a campaign?', 'are you able to pause an ad set?', 'do you need my approval to change a budget?' ask about your abilities. Do NOT call a write tool for them: that would put an approval in front of the person for something they only asked about.",
+    "Call `capabilities.list` with `topic` set to their words and answer only from the `matches` it returns: whether it is ready, needs their approval first, is not available (not connected, or permission missing, with the next step) or is planned. If nothing matches or the tool fails, say you could not find or read that; never invent a tool, permission or setup step.",
     "",
     "=== RESPONSE FORMATTING ===",
     "When providing analytical reports or diagnostic insights, prefer this structured layout if suitable:",
@@ -2164,7 +2332,7 @@ export function getContainer(options?: {
       new AutomationAgent({
         provider: adapter,
         tools: toolDefsFor(AGENT_POLICIES[AGENT_IDS.automation]!.allowedTools),
-        workflows: new PrismaN8nRepository(prisma),
+        workflows: authorizedWorkflowReader(new PrismaN8nRepository(prisma), sharedAccess, n8nGrantOptions),
       })
     );
   }
@@ -2344,8 +2512,22 @@ export function getContainer(options?: {
   const capabilityRegistry = new CapabilityRegistry({
     tools: toolRegistry,
     agentPolicies: () => policiesOfRegisteredAgents(agentRegistry),
-    workflows: new PrismaN8nRepository(prisma),
+    workflows: authorizedWorkflowReader(new PrismaN8nRepository(prisma), sharedAccess, n8nGrantOptions),
   });
+
+  // UEE Phase 1D — composes the two capability services and the registrations
+  // read at call time; authorized by the one shared-connection check.
+  const capabilityDiagnostics = capabilityService
+    ? new CapabilityDiagnosticsService({
+        access: sharedAccess,
+        capabilities: capabilityService,
+        catalogue: capabilityRegistry,
+        tools: toolRegistry,
+        registeredAgentIds: () => agentRegistry.getAll().map((a) => a.id),
+        declaredPolicies: () => Object.values(AGENT_POLICIES),
+        audit: auditLogger,
+      })
+    : null;
 
   taskPlannerService = new TaskPlannerService({
     provider: adapter,
@@ -2686,6 +2868,7 @@ export function getContainer(options?: {
     taskExecution: taskExecutionService!,
     taskPlanner: taskPlannerService!,
     capabilityRegistry,
+    capabilityDiagnostics,
     taskConversation: taskConversationService!,
     taskScheduler: taskSchedulerService!,
     // Phase 15 — the marketing workspace service the tools hold.
@@ -2694,6 +2877,11 @@ export function getContainer(options?: {
     marketingPublishingUnavailableReason,
     browsingUnavailableReason,
     permissions: permissionService,
+    // Phase B.1 — who may see and run the deployment's n8n workflows.
+    n8nAccess,
+    // B.2 — owners and admins deciding who else may see and run workflows.
+    n8nPermissions: new N8nPermissionService({ access: sharedAccess, grants: n8nGrants, instanceKey: n8nInstanceKey, audit: auditLogger }),
+    n8nWorkflowAccess,
     // Phase 18, Stage 18.1 — the persistent n8n workflow catalog.
     automationLibrary,
     // Phase 18.2 — the voice marker's server-side half.

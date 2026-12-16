@@ -1,63 +1,50 @@
-import { pathToFileURL } from "node:url";
+// ---------------------------------------------------------------------------
+// The guard in front of every destructive PostgreSQL integration suite.
+//
+// WHAT IT DECIDES, BEFORE ANY CLIENT EXISTS: may this process write to the
+// database named by its environment? It answers from the environment alone — it
+// opens no connection, reads no file, loads no `.env`, and returns reasons that
+// are FIXED WORDS: never the URL, the host, the database name or a credential.
+//
+// A suite runs only when ALL of these hold, and otherwise is skipped (the flag
+// is absent) or fails loudly (the flag is present but the target is not safe):
+//
+//   1. JARVIS_REQUIRE_POSTGRES is exactly "1". Without it the suite is not
+//      being asked for, and nothing is touched however DATABASE_URL looks.
+//   2. DATABASE_URL is set, and is a single, well-formed postgres URL.
+//   3. Its host is this machine (loopback). A remote database is never a
+//      throwaway one.
+//   4. Its port is explicit and exactly 5436.
+//   5. Its database name is allowlisted: jarvis_ci or jarvis_test_<safe suffix>.
+//   6. Nothing in the URL redirects the connection elsewhere (`host=`,
+//      `hostaddr=`, a socket path, several hosts) and no unexpected query/fragment.
+//
+// There is no fallback: a missing or unsafe value never turns into another
+// database. The caller passes the VALIDATED url to its client explicitly, so the
+// client cannot read a different one from the environment.
+// ---------------------------------------------------------------------------
 
-/**
- * Fail-closed PostgreSQL integration-test target guard.
- *
- * Integration suites must only run against an explicitly supplied, separate,
- * local test database. This module validates the target before any PrismaClient
- * is constructed or any connection is attempted. It never resolves DNS, never
- * reads .env files, and never includes credentials or the full database URL in
- * errors.
- */
+export type PostgresGuardReason =
+  | "NOT_REQUESTED"
+  | "DATABASE_URL_MISSING"
+  | "DATABASE_URL_MALFORMED"
+  | "NOT_A_POSTGRES_URL"
+  | "AMBIGUOUS_TARGET"
+  | "HOST_NOT_LOOPBACK"
+  | "PORT_NOT_EXPLICIT"
+  | "PORT_NOT_ALLOWED"
+  | "DATABASE_NAME_MISSING"
+  | "DATABASE_NAME_NOT_FOR_TESTING"
+  | "CREDENTIALS_REQUIRED";
 
-export const PG_TEST_REQUIRED_ENV = "JARVIS_REQUIRE_POSTGRES";
-export const PG_TEST_DATABASE_URL_ENV = "DATABASE_URL";
-export const PG_TEST_ALLOWED_PORT = 5436;
-export const PG_TEST_ALLOWED_DB_NAMES = new Set(["jarvis_ci"]);
-export const PG_TEST_DB_NAME_PATTERN = /^jarvis_test_[A-Za-z0-9_]+$/;
-const PG_TEST_ALLOWED_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
+export type PostgresGuardDecision =
+  | { run: true; url: string }
+  | { run: false; required: boolean; reason: PostgresGuardReason };
 
-export type PgTestTargetDecision =
-  | { kind: "skip"; reason: string }
-  | { kind: "fail"; reason: string }
-  | { kind: "run"; databaseUrl: string; databaseName: string; host: string };
-
-export interface PgTestTargetOptions {
-  /** Process env snapshot. Defaults to process.env. */
-  env?: NodeJS.ProcessEnv;
-  /** Explicit opt-in value. Defaults to env[PG_TEST_REQUIRED_ENV]. */
-  requirePostgres?: string | undefined;
-  /** Explicit database URL. Defaults to env[PG_TEST_DATABASE_URL_ENV]. */
-  databaseUrl?: string | undefined;
-}
-
-export class PgTestTargetError extends Error {
-  readonly reason: string;
-
-  constructor(reason: string) {
-    super(`Unsafe PostgreSQL integration-test target: ${reason}`);
-    this.name = "PgTestTargetError";
-    this.reason = reason;
-  }
-}
-
-function hasOwn(obj: object, key: string): boolean {
-  return Object.prototype.hasOwnProperty.call(obj, key);
-}
-
-function readEnvValue(env: NodeJS.ProcessEnv, key: string): string | undefined {
-  if (!hasOwn(env, key)) return undefined;
-  const value = env[key];
-  return typeof value === "string" ? value : undefined;
-}
-
-function normalizeHost(hostname: string): string {
-  const lower = hostname.toLowerCase();
-  if (lower.startsWith("[") && lower.endsWith("]")) {
-    return lower.slice(1, -1);
-  }
-  return lower;
-}
+const ALLOWED_PORT = "5436";
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
+const ALLOWED_DB_NAMES = new Set(["jarvis_ci"]);
+const TEST_DB_NAME_PATTERN = /^jarvis_test_[A-Za-z0-9_]+$/;
 
 function hasControlOrWhitespace(value: string): boolean {
   for (let i = 0; i < value.length; i++) {
@@ -67,158 +54,76 @@ function hasControlOrWhitespace(value: string): boolean {
   return false;
 }
 
-function isSafeDatabaseName(name: string): boolean {
-  return PG_TEST_ALLOWED_DB_NAMES.has(name) || PG_TEST_DB_NAME_PATTERN.test(name);
-}
-
-function describeTarget(url: URL): string {
-  const host = normalizeHost(url.hostname);
-  const port = url.port === "" ? "<default>" : url.port;
-  const dbName = decodeDatabaseName(url.pathname);
-  const dbLabel = dbName === null ? "<invalid>" : dbName === "" ? "<missing>" : "<redacted>";
-  return `host=${host || "<missing>"} port=${port} db=${dbLabel}`;
-}
-
 function decodeDatabaseName(pathname: string): string | null {
   const raw = pathname.startsWith("/") ? pathname.slice(1) : pathname;
   if (raw === "") return "";
   if (raw.includes("/")) return null;
   try {
-    return decodeURIComponent(raw);
+    const decoded = decodeURIComponent(raw);
+    if (decoded.includes("/") || decoded.includes("\\")) return null;
+    if (hasControlOrWhitespace(decoded)) return null;
+    return decoded;
   } catch {
     return null;
   }
 }
 
-function fail(reason: string): PgTestTargetDecision {
-  return { kind: "fail", reason };
+function isAllowedDatabaseName(name: string): boolean {
+  return ALLOWED_DB_NAMES.has(name) || TEST_DB_NAME_PATTERN.test(name);
 }
 
-export function isPgTestRequired(options: PgTestTargetOptions = {}): boolean {
-  const env = options.env ?? process.env;
-  const raw = options.requirePostgres ?? readEnvValue(env, PG_TEST_REQUIRED_ENV);
-  return raw === "1";
-}
+export function evaluatePostgresTestTarget(env: Record<string, string | undefined>): PostgresGuardDecision {
+  const required = env.JARVIS_REQUIRE_POSTGRES === "1";
+  const refuse = (reason: PostgresGuardReason): PostgresGuardDecision => ({ run: false, required, reason });
 
-export function evaluatePgTestTarget(options: PgTestTargetOptions = {}): PgTestTargetDecision {
-  const env = options.env ?? process.env;
-  const required = isPgTestRequired({ env, requirePostgres: options.requirePostgres });
-  const hasDatabaseUrlArg = hasOwn(options as object, "databaseUrl");
-  const databaseUrl = hasDatabaseUrlArg
-    ? options.databaseUrl
-    : readEnvValue(env, PG_TEST_DATABASE_URL_ENV);
+  if (!required) return refuse("NOT_REQUESTED");
 
-  // Opt-in is the authorization gate. A DATABASE_URL present in process.env
-  // must not independently authorize execution.
-  if (!required) {
-    return {
-      kind: "skip",
-      reason: `${PG_TEST_REQUIRED_ENV}!=1; PostgreSQL integration tests are not explicitly opted in.`,
-    };
-  }
+  const raw = env.DATABASE_URL;
+  if (typeof raw !== "string" || raw.trim().length === 0) return refuse("DATABASE_URL_MISSING");
+  const text = raw.trim();
 
-  if (databaseUrl === undefined) {
-    return fail(`${PG_TEST_DATABASE_URL_ENV} is required when ${PG_TEST_REQUIRED_ENV}=1.`);
-  }
-
-  if (databaseUrl === "") {
-    return fail(`${PG_TEST_DATABASE_URL_ENV} is empty.`);
-  }
-
-  if (hasControlOrWhitespace(databaseUrl)) {
-    return fail(`${PG_TEST_DATABASE_URL_ENV} contains control characters or whitespace.`);
-  }
+  // A second URL, a comma-separated host list, or whitespace inside the value:
+  // a client may read any of these as a different target than the one checked.
+  if (/\s/.test(text) || text.includes(",")) return refuse("AMBIGUOUS_TARGET");
+  if (hasControlOrWhitespace(text)) return refuse("DATABASE_URL_MALFORMED");
 
   let url: URL;
   try {
-    url = new URL(databaseUrl);
+    url = new URL(text);
   } catch {
-    return fail(`${PG_TEST_DATABASE_URL_ENV} is not a valid URL.`);
+    return refuse("DATABASE_URL_MALFORMED");
   }
 
-  if (url.protocol !== "postgresql:" && url.protocol !== "postgres:") {
-    return fail(`scheme must be postgresql/postgres (${describeTarget(url)}).`);
+  if (url.protocol !== "postgresql:" && url.protocol !== "postgres:") return refuse("NOT_A_POSTGRES_URL");
+
+  if (url.username === "" || url.password === "") return refuse("CREDENTIALS_REQUIRED");
+
+  // A parameter that moves the connection somewhere the authority part does not say.
+  for (const name of ["host", "hostaddr", "port", "dbname", "service", "socket"]) {
+    if (url.searchParams.has(name)) return refuse("AMBIGUOUS_TARGET");
   }
 
-  if (url.username === "" || url.password === "") {
-    return fail("URL credentials are required (username and password).");
-  }
+  if (url.hostname === "" || !LOOPBACK_HOSTS.has(url.hostname.toLowerCase())) return refuse("HOST_NOT_LOOPBACK");
 
-  if (url.hostname === "") {
-    return fail("database host is missing.");
-  }
+  // An absent port means the default, 5432: the development database.
+  if (url.port === "") return refuse("PORT_NOT_EXPLICIT");
+  if (!/^[0-9]+$/.test(url.port) || url.port !== ALLOWED_PORT) return refuse("PORT_NOT_ALLOWED");
 
-  const host = normalizeHost(url.hostname);
-  if (host.includes(".") && host.endsWith(".")) {
-    return fail("trailing-dot hostnames are not allowed.");
-  }
-  if (!PG_TEST_ALLOWED_HOSTS.has(host)) {
-    return fail(`host must be an explicit loopback literal (${describeTarget(url)}).`);
-  }
+  const database = decodeDatabaseName(url.pathname);
+  if (database === null) return refuse("DATABASE_NAME_MISSING");
+  if (database.length === 0) return refuse("DATABASE_NAME_MISSING");
+  if (!isAllowedDatabaseName(database)) return refuse("DATABASE_NAME_NOT_FOR_TESTING");
 
-  if (url.port === "") {
-    return fail(`port ${PG_TEST_ALLOWED_PORT} is required (${describeTarget(url)}).`);
-  }
-  if (!/^[0-9]+$/.test(url.port)) {
-    return fail(`port must be numeric (${describeTarget(url)}).`);
-  }
-  const port = Number(url.port);
-  if (port !== PG_TEST_ALLOWED_PORT) {
-    return fail(`port ${PG_TEST_ALLOWED_PORT} is required (${describeTarget(url)}).`);
-  }
+  if (url.search !== "" && url.search !== "?schema=public") return refuse("AMBIGUOUS_TARGET");
+  if (url.hash !== "") return refuse("AMBIGUOUS_TARGET");
 
-  const dbName = decodeDatabaseName(url.pathname);
-  if (dbName === null) {
-    return fail("database name is malformed.");
-  }
-  if (dbName === "") {
-    return fail("database name is required.");
-  }
-  if (hasControlOrWhitespace(dbName)) {
-    return fail("database name contains control characters or whitespace.");
-  }
-  if (!isSafeDatabaseName(dbName)) {
-    return fail("database name must be jarvis_ci or jarvis_test_<safe suffix>.");
-  }
-
-  if (url.search !== "" && url.search !== "?schema=public") {
-    return fail("only ?schema=public is allowed as a query string.");
-  }
-  if (url.hash !== "") {
-    return fail("URL fragments are not allowed.");
-  }
-
-  // The caller already supplied the URL explicitly; return it unchanged after validation.
-  // Never log/throw this value.
-  return { kind: "run", databaseUrl, databaseName: dbName, host };
+  return { run: true, url: text };
 }
 
-export function assertSafePgTestTarget(options: PgTestTargetOptions = {}): PgTestTargetDecision {
-  const decision = evaluatePgTestTarget(options);
-  if (decision.kind === "fail") throw new PgTestTargetError(decision.reason);
-  return decision;
-}
-
-export function isDirectPgGuardExecution(argv1 = process.argv[1], importMetaUrl = import.meta.url): boolean {
-  if (typeof argv1 !== "string" || argv1.length === 0) return false;
-  try {
-    return importMetaUrl === pathToFileURL(argv1).href;
-  } catch {
-    return false;
-  }
-}
-
-// A small CLI aid for local checks; it prints no URL/credentials.
-if (isDirectPgGuardExecution()) {
-  const decision = evaluatePgTestTarget();
-  if (decision.kind === "run") {
-    console.log(`PG test target OK: host=${decision.host} port=${PG_TEST_ALLOWED_PORT} db=${decision.databaseName}`);
-    process.exit(0);
-  }
-  if (decision.kind === "skip") {
-    console.log(`PG test target SKIP: ${decision.reason}`);
-    process.exit(0);
-  }
-  console.error(decision.reason);
-  process.exit(1);
+/**
+ * The sentence a suite fails with when the flag is set and the target is not
+ * safe. Fixed words only.
+ */
+export function postgresGuardFailure(reason: PostgresGuardReason): string {
+  return `JARVIS_REQUIRE_POSTGRES=1 was set, but the PostgreSQL test target is not safe to use (${reason}). Nothing was connected to. Point DATABASE_URL at a dedicated, loopback test database on its own port.`;
 }

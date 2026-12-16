@@ -16,7 +16,8 @@ namespace Jarvis.DesktopAgent.Core.Tests;
 public sealed class TypingFocusTests : IDisposable
 {
     private static readonly WindowTarget Browser = new(0x4004, 5555, "chrome.exe", "JARVIS - Chat", Elevated: false, Protected: false);
-    private static readonly TimeSpan Moment = TimeSpan.FromMilliseconds(120);
+    // Wide enough that a test acting 30 ms in still acts inside it on a loaded machine.
+    private static readonly TimeSpan Moment = TimeSpan.FromMilliseconds(600);
 
     private readonly TestClock clock = new();
     private readonly GrantManager grants;

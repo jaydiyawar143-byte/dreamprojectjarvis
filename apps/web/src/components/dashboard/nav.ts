@@ -15,6 +15,7 @@ import {
   Brain,
   CalendarRange,
   CheckSquare,
+  FileText,
   Globe,
   Inbox,
   LayoutDashboard,
@@ -63,6 +64,9 @@ export const NAV_GROUPS: NavGroup[] = [
       // reports. The page reports for itself which of those this deployment
       // can do, and draws no control for one it cannot.
       { href: "/marketing", label: "Marketing", icon: CalendarRange, available: true },
+      // Proposals — the client-proposal builder; JARVIS saves proposals asked
+      // for in chat, and they open here to be checked and downloaded.
+      { href: "/proposals", label: "Proposals", icon: FileText, available: true },
       // Phase 12 — real read-only Gmail, Drive and Calendar. The page reports
       // its own live connection state, so on a deployment with no Google OAuth
       // client it says so rather than implying access it does not have.

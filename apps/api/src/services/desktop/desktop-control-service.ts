@@ -208,6 +208,8 @@ const MAX_AGENT_BODY_BYTES = 64 * 1024;
 /** How often chat looks for a command's answer. */
 const RESULT_POLL_MS = 500;
 /** A command's states that no answer can change. */
+/** What became of a device and its grant while its poll was held. */
+type PollState = "unchanged" | "ended" | "revoked";
 const FINAL_COMMAND_STATES: ReadonlySet<string> = new Set(["succeeded", "not_executed", "unknown", "expired"]);
 
 // ---------------------------------------------------------------------------
@@ -1031,26 +1033,53 @@ export class DesktopControlService implements DesktopChatPort {
       await this.endForReason(device, "mismatch");
       grant = null;
     }
-    const grantState = grant
-      ? { grantId: grant.id, status: "active" as const, expiresAt: grant.expiresAt.getTime() }
-      : request.grantId
-        ? { grantId: request.grantId, status: "ended" as const, expiresAt: 0 }
-        : null;
-
+    // The hold ends on a command, and also when the person stops control or
+    // revokes the device. The state answered is read after the last claim, so it
+    // is what holds now, never what held when the poll arrived.
     let command: DesktopCommandEnvelope | null = null;
-    if (grant) {
-      const deadline = Date.now() + this.pollHoldMs;
-      for (;;) {
-        command = await this.deliverNext(device, grant);
-        if (command || Date.now() >= deadline || this.deps.isShuttingDown?.()) break;
-        await new Promise((resolve) => setTimeout(resolve, this.pollIntervalMs));
-      }
-      // The answer leaves now: the reconnect grace counts from here, not from
-      // when the poll began, so a command delivered late in the hold has its
-      // full time to run.
-      await this.deps.store.touchGrant({ deviceId: device.id, grantId: grant.id, now: this.now() });
+    let state: PollState;
+    const deadline = Date.now() + this.pollHoldMs;
+    for (;;) {
+      if (grant) command = await this.deliverNext(device, grant);
+      state = await this.pollState(device.id, grant);
+      if (!grant || state !== "unchanged" || command || Date.now() >= deadline || this.deps.isShuttingDown?.()) break;
+      await new Promise((resolve) => setTimeout(resolve, this.pollIntervalMs));
     }
+    if (state !== "unchanged" && command) {
+      await this.withhold(device, command.commandId);
+      command = null;
+    }
+    if (state === "revoked") return this.refuse(nonce, 403, "DEVICE_REVOKED");
+    // The answer leaves now: the reconnect grace counts from here, not from
+    // when the poll began, so a command delivered late in the hold has its
+    // full time to run.
+    if (grant && state === "unchanged") await this.deps.store.touchGrant({ deviceId: device.id, grantId: grant.id, now: this.now() });
+    const grantState =
+      grant && state === "unchanged"
+        ? { grantId: grant.id, status: "active" as const, expiresAt: grant.expiresAt.getTime() }
+        : request.grantId
+          ? { grantId: request.grantId, status: "ended" as const, expiresAt: 0 }
+          : null;
     return this.respond(nonce, 200, { version: DESKTOP_PROTOCOL_VERSION, device: { status: "active" }, grant: grantState, command });
+  }
+
+  /** Whether the device, and the grant this poll is held for, are still as they were. */
+  private async pollState(deviceId: string, grant: DesktopGrantRecord | null): Promise<PollState> {
+    if (grant) {
+      const current = await this.deps.store.activeGrant(deviceId);
+      if (current?.id === grant.id && current.expiresAt > this.now()) return "unchanged";
+    }
+    // Revoking ends the grant in the same transaction, so this is read only when
+    // there is none left to explain.
+    const device = await this.deps.store.findDevice(deviceId);
+    if (device?.status === "revoked") return "revoked";
+    return grant ? "ended" : "unchanged";
+  }
+
+  /** A command claimed as control was ending is not sent: it is known not to have run. */
+  private async withhold(device: DesktopDeviceRecord, commandId: string): Promise<void> {
+    const done = await this.deps.store.completeCommand({ commandId, deviceId: device.id, status: "NOT_EXECUTED", resultCode: "GRANT_INACTIVE", now: this.now() });
+    if (done?.executionId) await this.deps.journal.markFailed(done.executionId, { code: "GRANT_INACTIVE" }).catch(() => null);
   }
 
   /** Claims and signs the device's next command, or null. A payload that does not hold together is never sent. */

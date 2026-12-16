@@ -87,6 +87,27 @@ export function createCapabilitiesRouter(container: Container): Router {
     }
   });
 
+  // GET /diagnostics — the operator-only wiring view (UEE Phase 1D).
+  //
+  // Registered BEFORE `/:integration`, which would otherwise take it as an
+  // integration name. No logic here: who may ask, what is read and what is
+  // recorded are all `CapabilityDiagnosticsService`. Nothing in the request but
+  // the verified session's user id reaches it — not a query, a header or a body —
+  // so no input can name or widen a tenant.
+  router.get("/diagnostics", requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    if (!req.auth) return fail(res, 401, "AUTHENTICATION_REQUIRED", "Authentication required");
+    const diagnostics = container.capabilityDiagnostics;
+    if (!diagnostics) return unavailable(res);
+
+    try {
+      const outcome = await diagnostics.run(req.auth.userId, (req as AuthenticatedRequest & { traceId?: string }).traceId);
+      if (!outcome.ok) return fail(res, outcome.status, outcome.code, outcome.message);
+      ok(res, outcome.data);
+    } catch {
+      fail(res, 500, "INTERNAL_ERROR", "Could not read capability diagnostics");
+    }
+  });
+
   // GET /:integration — one integration, accepting a common name.
   router.get("/:integration", requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     if (!req.auth) return fail(res, 401, "AUTHENTICATION_REQUIRED", "Authentication required");

@@ -38,7 +38,7 @@ import type { Container } from "../services/container.js";
 import { invalidateChecks, type IntegrationDeps } from "../services/integration-registry.js";
 
 /** Maps a command failure onto the HTTP status that means the same thing. */
-const STATUS_FOR: Record<IntegrationErrorCode, number> = {
+export const STATUS_FOR: Record<IntegrationErrorCode, number> = {
   UNKNOWN_INTEGRATION: 404,
   NOT_CONFIGURED: 503,
   NOT_CONNECTED: 409,

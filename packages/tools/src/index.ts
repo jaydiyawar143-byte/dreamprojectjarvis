@@ -144,8 +144,17 @@ export {
   type N8nTriggerProvider,
   type N8nTriggerOptions,
   type N8nKeyDeriver,
+  type N8nInputContractSource,
+  type N8nExecutionAccess,
+  // n8n Phase B.2
+  type N8nRunGuard,
+  type N8nRunVerdict,
 } from "./tools/n8n-tools.js";
-export { MockN8nProvider, InMemoryN8nRepository, mockKeyDeriver, type MockN8nProviderConfig } from "./tools/n8n-mock.js";
+// Phase B — n8n workflow discovery: the read-only tool and the port it asks.
+export { N8nListWorkflowsTool, type N8nDiscoveryPort } from "./tools/n8n-discovery-tool.js";
+export { createN8nAccessTools } from "./tools/n8n-access-tools.js";
+export { MockN8nProvider, InMemoryN8nRepository, VolatileN8nApprovals, mockKeyDeriver, type MockN8nProviderConfig } from "./tools/n8n-mock.js";
+export type { N8nApprovalGate, N8nApprovalPort } from "./tools/n8n-tools.js";
 
 // Phase 18.2 — the n8n workflow library: search, status, sync (through the one service)
 export {
@@ -219,6 +228,9 @@ export {
   SystemStatusTool,
   TimeNowTool,
   TasksListTool,
+  TasksCreateTool,
+  TasksUpdateTool,
+  TODO_PRIORITIES,
   createAmbientTools,
 } from "./tools/ambient-tools.js";
 export type {
@@ -227,6 +239,11 @@ export type {
   SystemPort,
   TasksPort,
   TaskReading,
+  TodoPort,
+  TodoView,
+  TodoPriority,
+  TodoChanges,
+  TodoUpdateCode,
   AmbientOutcome,
   WeatherReading,
   MarketQuote,
@@ -361,9 +378,28 @@ export {
   type MarketingCallContext,
 } from "./tools/marketing-tools.js";
 export {
+  ProposalListTool,
+  ProposalGetTool,
+  ProposalCreateTool,
+  ProposalSettingsGetTool,
+  ProposalSettingsUpdateTool,
+  createProposalTools,
+  createProposalPageTools,
+  type ProposalPort,
+  type ProposalCallContext,
+} from "./tools/proposal-tools.js";
+export {
   PublisherError,
   isAmbiguousPublisherError,
   type ContentPublisher,
   type PublishedPost,
   type PublisherErrorCode,
 } from "./tools/marketing-publisher.js";
+
+export { isConfirmedByCard, runWithCardConfirmation, spendCardConfirmation, type CardConfirmation } from "./n8n-card-confirmation.js";
+
+export {
+  createTradingTools,
+  TradingAnalysisTool,
+  type PriceHistoryPort,
+} from "./tools/trading-tools.js";

@@ -108,6 +108,11 @@ export const INTEGRATION_STATE_GATED_TOOLS: Readonly<Record<string, IntegrationI
   "n8n.trigger": "n8n",
   [AUTOMATION_LIBRARY_TOOL_IDS.sync]: "n8n",
   [AUTOMATION_LIBRARY_TOOL_IDS.allowlistAdd]: "n8n",
+  // Discovery reports on the live connection; adding and approving each make
+  // the same single narrow read of n8n as an approved proposal.
+  "n8n.workflows.list": "n8n",
+  "n8n.access.add": "n8n",
+  "n8n.access.review": "n8n",
 });
 
 /** `mcp.<server>.<tool>` — a reviewed MCP tool. The whole family is one integration. */
@@ -165,6 +170,13 @@ export const INTEGRATION_STATE_NOT_BACKED_TOOLS: Readonly<Record<string, string>
   [AUTOMATION_PLANNING_TOOL_IDS.draftRevise]: "writes JARVIS's own draft store",
   [AUTOMATION_PLANNING_TOOL_IDS.draftGet]: "reads JARVIS's own draft store",
   [AUTOMATION_PLANNING_TOOL_IDS.draftList]: "reads JARVIS's own draft store",
+  "n8n.access.available": "reads the stored catalogue and assignments; n8n is not contacted",
+  "n8n.access.request": "records a request in JARVIS's own store",
+  "n8n.access.mine": "reads JARVIS's own requests and assignments",
+  "n8n.access.requests": "reads JARVIS's own pending requests",
+  "n8n.access.assignments": "reads JARVIS's own assignments",
+  "n8n.access.revoke": "removes an assignment from JARVIS's own store; taking access away must work while n8n is off",
+  "trading.analyze": "public market data; there is no trading integration to switch off",
 });
 
 /**
@@ -184,6 +196,7 @@ export const INTEGRATION_STATE_NOT_BACKED_PREFIXES: readonly { prefix: string; r
     { prefix: "market.", reason: "ambient, no integration" },
     { prefix: "system.", reason: "ambient, no integration" },
     { prefix: "time.", reason: "ambient, no integration" },
+    { prefix: "proposal.", reason: "JARVIS's own proposal store and local generation" },
     { prefix: "pdf.", reason: "local generation" },
     { prefix: "document.", reason: "local analysis" },
     { prefix: "data.", reason: "local analysis" },

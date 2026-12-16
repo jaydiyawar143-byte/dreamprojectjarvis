@@ -123,7 +123,7 @@ describe("the client and the library adapter", () => {
   it("reads one workflow with the key in a header and returns only the target", async () => {
     const fetch = vi
       .spyOn(globalThis, "fetch")
-      .mockResolvedValue({ ok: true, status: 200, text: async () => JSON.stringify(hostileWorkflow()) } as Response);
+      .mockResolvedValue(new Response(JSON.stringify(hostileWorkflow()), { status: 200 }));
     const result = await createN8nApiClient(config).getWorkflowTriggerTarget("wf-1");
     expect(result).toEqual({ ok: true, data: { versionId: "ver-7", webhooks: [{ path: "invoice-in", method: "POST", authentication: "none" }] } });
     const [url, init] = fetch.mock.calls[0]!;
@@ -142,11 +142,7 @@ describe("the client and the library adapter", () => {
   });
 
   it("passes on a code and a status — never n8n's words — when the read fails", async () => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValue({
-      ok: false,
-      status: 404,
-      text: async () => JSON.stringify({ message: "Workflow sk-live-TOKEN-123 not found at https://internal.example/admin" }),
-    } as Response);
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ message: "Workflow sk-live-TOKEN-123 not found at https://internal.example/admin" }), { status: 404 }));
     const source = createN8nLibraryTriggerTargetSource(createN8nProvider({ config }));
     const result = await source.fetchTriggerTarget("wf-1");
     expect(result).toMatchObject({ ok: false, error: { httpStatus: 404 } });
@@ -155,7 +151,7 @@ describe("the client and the library adapter", () => {
   });
 
   it("answers a body that is not a workflow as a malformed response", async () => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValue({ ok: true, status: 200, text: async () => JSON.stringify({ secret: "hunter2" }) } as Response);
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ secret: "hunter2" }), { status: 200 }));
     const result = await createN8nLibraryTriggerTargetSource(createN8nProvider({ config })).fetchTriggerTarget("wf-1");
     expect(result.ok).toBe(false);
     noSecrets(result);

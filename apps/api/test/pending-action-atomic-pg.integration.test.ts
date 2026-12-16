@@ -70,9 +70,10 @@ const FORGET = { memoryIds: ["m-1"], versions: ["2026-10-01T00:00:00.000Z"] };
  * An ordinary external write. Phase 17: a Meta write belongs to an
  * Organization and its requester cannot confirm it at all — its path is pinned
  * in shared-connection-hardening-p17-pg — so the race is pinned here with a
- * write that uses no shared connection.
+ * write that uses no shared connection. A3 — not n8n.trigger either: a workflow
+ * run has confirmation rules of its own (its destination must be recorded).
  */
-const WRITE_TOOL = "n8n.trigger";
+const WRITE_TOOL = "test.externalWrite";
 const WRITE = { workflowKey: "w-1", amount: 5000 };
 
 async function newUser(tag: string): Promise<string> {

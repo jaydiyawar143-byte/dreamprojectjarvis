@@ -1,11 +1,15 @@
+import { Prisma } from "@prisma/client";
 import type { PrismaClient } from "@prisma/client";
 import { N8N_LIFECYCLE_VERSION } from "@jarvis/core";
 import type {
   IN8nRepository,
+  N8nWorkflowMetadataPatch,
+  N8nWorkflowMetadataStore,
   LibraryAllowlistRegistry,
   N8nWorkflowRecord,
   N8nExecutionRecord,
   N8nExecutionStatus,
+  N8nRunKey,
   N8nCallbackEvent,
   N8nSweptExecution,
   RecordCallbackResult,
@@ -65,6 +69,14 @@ function toWorkflow(row: {
   webhookPath: string;
   isActive: boolean;
   createdAt: Date;
+  description?: string | null;
+  inputContract?: unknown;
+  tenantId?: string | null;
+  instanceKey?: string | null;
+  libraryEntryRef?: string | null;
+  libraryVersionId?: string | null;
+  metadataVersionId?: string | null;
+  observedVersionId?: string | null;
 }): N8nWorkflowRecord {
   return {
     id: row.id,
@@ -73,6 +85,15 @@ function toWorkflow(row: {
     webhookPath: row.webhookPath,
     isActive: row.isActive,
     createdAt: row.createdAt,
+    // Stored JSON is handed on unparsed: whoever uses it validates it again.
+    description: row.description ?? null,
+    inputContract: row.inputContract ?? null,
+    tenantId: row.tenantId ?? null,
+    instanceKey: row.instanceKey ?? null,
+    libraryEntryRef: row.libraryEntryRef ?? null,
+    libraryVersionId: row.libraryVersionId ?? null,
+    metadataVersionId: row.metadataVersionId ?? null,
+    observedVersionId: row.observedVersionId ?? null,
   };
 }
 
@@ -119,8 +140,95 @@ function toExecution(row: {
 /** How many times a claim or a callback re-reads after losing a race to another writer. */
 const MAX_RACE_ROUNDS = 3;
 
-export class PrismaN8nRepository implements IN8nRepository, LibraryAllowlistRegistry, WorkflowRunReader {
+export interface WorkflowRegistration {
+  userId: string;
+  name: string;
+  webhookPath: string;
+  entryRef: string;
+  versionId: string;
+  tenantId: string;
+  instanceKey: string;
+}
+
+/**
+ * The one write that puts a workflow on a trigger allow-list, inside the
+ * caller's transaction: an approved proposal (18.3B), an owner's own addition
+ * and an approved access request (n8n B.3) all come through here.
+ */
+export async function registerWorkflowRow(
+  tx: Prisma.TransactionClient,
+  input: WorkflowRegistration
+): Promise<{ outcome: "created" | "unchanged" | "updated" | "conflict" }> {
+  const { userId, name, webhookPath, entryRef, versionId, tenantId, instanceKey } = input;
+  const byRef = await tx.n8nWorkflow.findFirst({ where: { userId, libraryEntryRef: entryRef }, orderBy: { createdAt: "asc" } });
+  if (byRef) {
+    // B.2 — an approved write is the only thing that binds a row. A newly
+    // approved version forgets what a run saw; metadata another
+    // Organization wrote does not follow the row to this one.
+    const bound = byRef.tenantId === tenantId && byRef.instanceKey === instanceKey;
+    const approval = {
+      name,
+      libraryVersionId: versionId,
+      isActive: true,
+      tenantId,
+      instanceKey,
+      observedVersionId: null,
+      ...(byRef.tenantId && byRef.tenantId !== tenantId
+        ? { description: null, inputContract: Prisma.DbNull, metadataVersionId: null }
+        : {}),
+    };
+    if (byRef.webhookPath === webhookPath) {
+      if (bound && byRef.libraryVersionId === versionId && byRef.isActive && !byRef.observedVersionId) {
+        return { outcome: "unchanged" as const };
+      }
+      await tx.n8nWorkflow.update({ where: { id: byRef.id }, data: approval });
+      return { outcome: "updated" as const };
+    }
+    const holder = await tx.n8nWorkflow.findUnique({ where: { userId_webhookPath: { userId, webhookPath } } });
+    if (holder) return { outcome: "conflict" as const };
+    await tx.n8nWorkflow.update({ where: { id: byRef.id }, data: { ...approval, webhookPath } });
+    return { outcome: "updated" as const };
+  }
+  const holder = await tx.n8nWorkflow.findUnique({ where: { userId_webhookPath: { userId, webhookPath } } });
+  if (holder) return { outcome: holder.libraryEntryRef === entryRef ? ("unchanged" as const) : ("conflict" as const) };
+  await tx.n8nWorkflow.create({
+    data: { userId, name, webhookPath, isActive: true, libraryEntryRef: entryRef, libraryVersionId: versionId, tenantId, instanceKey },
+  });
+  return { outcome: "created" as const };
+}
+
+export class PrismaN8nRepository implements IN8nRepository, LibraryAllowlistRegistry, WorkflowRunReader, N8nWorkflowMetadataStore {
   constructor(private prisma: PrismaClient) {}
+
+  // Phase B.1 — one update, scoped by owner AND id in its WHERE clause, so
+  // another account's row matches nothing. It touches the two metadata columns
+  // only: it cannot make a workflow triggerable, active or point elsewhere. B.2
+  // adds the stamp saying which approved version the metadata was confirmed against.
+  async updateWorkflowMetadata(
+    userId: string,
+    workflowId: string,
+    patch: N8nWorkflowMetadataPatch,
+    stamp?: { metadataVersionId: string | null }
+  ): Promise<boolean> {
+    const { description, inputContract } = patch;
+    const { count } = await this.prisma.n8nWorkflow.updateMany({
+      where: { id: workflowId, userId },
+      data: {
+        ...(description !== undefined ? { description } : {}),
+        ...(inputContract !== undefined
+          ? { inputContract: inputContract === null ? Prisma.DbNull : (inputContract as unknown as Prisma.InputJsonValue) }
+          : {}),
+        ...(stamp ? { metadataVersionId: stamp.metadataVersionId } : {}),
+      },
+    });
+    return count === 1;
+  }
+
+  // Phase B.2 — what a run's version check saw. One column, scoped by owner and
+  // id; it approves nothing.
+  async recordObservedVersion(userId: string, workflowId: string, versionId: string | null): Promise<void> {
+    await this.prisma.n8nWorkflow.updateMany({ where: { id: workflowId, userId }, data: { observedVersionId: versionId } });
+  }
 
   // -------------------------------------------------------------------------
   // Phase 18.3B — the trigger allow-list's one writer: a workflow added from
@@ -132,35 +240,8 @@ export class PrismaN8nRepository implements IN8nRepository, LibraryAllowlistRegi
   // together meet the (user, path) unique key; the loser reads the winner.
   // -------------------------------------------------------------------------
 
-  async registerLibraryWorkflow(input: {
-    userId: string;
-    name: string;
-    webhookPath: string;
-    entryRef: string;
-    versionId: string;
-  }): Promise<{ outcome: "created" | "unchanged" | "updated" | "conflict" }> {
-    const { userId, name, webhookPath, entryRef, versionId } = input;
-    const attempt = () =>
-      this.prisma.$transaction(async (tx) => {
-        const byRef = await tx.n8nWorkflow.findFirst({ where: { userId, libraryEntryRef: entryRef }, orderBy: { createdAt: "asc" } });
-        if (byRef) {
-          if (byRef.webhookPath === webhookPath) {
-            if (byRef.libraryVersionId === versionId && byRef.isActive) return { outcome: "unchanged" as const };
-            await tx.n8nWorkflow.update({ where: { id: byRef.id }, data: { name, libraryVersionId: versionId, isActive: true } });
-            return { outcome: "updated" as const };
-          }
-          const holder = await tx.n8nWorkflow.findUnique({ where: { userId_webhookPath: { userId, webhookPath } } });
-          if (holder) return { outcome: "conflict" as const };
-          await tx.n8nWorkflow.update({ where: { id: byRef.id }, data: { name, webhookPath, libraryVersionId: versionId, isActive: true } });
-          return { outcome: "updated" as const };
-        }
-        const holder = await tx.n8nWorkflow.findUnique({ where: { userId_webhookPath: { userId, webhookPath } } });
-        if (holder) return { outcome: holder.libraryEntryRef === entryRef ? ("unchanged" as const) : ("conflict" as const) };
-        await tx.n8nWorkflow.create({
-          data: { userId, name, webhookPath, isActive: true, libraryEntryRef: entryRef, libraryVersionId: versionId },
-        });
-        return { outcome: "created" as const };
-      });
+  async registerLibraryWorkflow(input: WorkflowRegistration): Promise<{ outcome: "created" | "unchanged" | "updated" | "conflict" }> {
+    const attempt = () => this.prisma.$transaction((tx) => registerWorkflowRow(tx, input));
     try {
       return await attempt();
     } catch (err) {
@@ -172,11 +253,19 @@ export class PrismaN8nRepository implements IN8nRepository, LibraryAllowlistRegi
 
   async findLibraryRegistrations(
     userId: string,
-    entryRefs: string[]
+    entryRefs: string[],
+    binding?: { tenantId: string; instanceKey: string }
   ): Promise<Array<{ entryRef: string; versionId: string | null }>> {
     if (entryRefs.length === 0) return [];
     const rows = await this.prisma.n8nWorkflow.findMany({
-      where: { userId, isActive: true, libraryEntryRef: { in: entryRefs } },
+      where: {
+        userId,
+        isActive: true,
+        libraryEntryRef: { in: entryRefs },
+        // B.2 — a row bound to nothing, or elsewhere, is not on THIS allow-list,
+        // so it can be proposed and approved again.
+        ...(binding ? { tenantId: binding.tenantId, instanceKey: binding.instanceKey } : {}),
+      },
       select: { libraryEntryRef: true, libraryVersionId: true },
     });
     return rows
@@ -201,6 +290,14 @@ export class PrismaN8nRepository implements IN8nRepository, LibraryAllowlistRegi
       orderBy: { createdAt: "desc" },
     });
     return rows.map(toWorkflow);
+  }
+
+  async listRunKeys(userId: string, workflowId: string): Promise<N8nRunKey[]> {
+    const rows = await this.prisma.n8nExecution.findMany({
+      where: { userId, workflowId },
+      select: { id: true, idempotencyKey: true, payloadHash: true, status: true, transmittedAt: true, lifecycleVersion: true },
+    });
+    return rows.map((row) => ({ ...row, status: row.status as N8nExecutionStatus }));
   }
 
   async beginExecution(input: {

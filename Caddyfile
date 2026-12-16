@@ -1,4 +1,24 @@
+{
+	# The desktop agent signs the exact path it calls and refuses any redirect;
+	# this site must never answer with one.
+	auto_https disable_redirects
+}
+
+# HTTPS front door for the Windows desktop agent (https:// only, Phase 19.6).
+# Host ports of docker-compose.yml: 3101 = API (3001 in its container),
+# 3100 = web. `tls internal` is Caddy's local CA: the agent validates it like
+# any certificate (trust the CA on the machine; never skip verification).
 https://localhost:3102 {
-    tls internal
-    reverse_proxy localhost:3101
+	tls internal
+
+	# Every API path — /api/v1/desktop-agent/* included — reaches the API
+	# unchanged: no rewrite, no redirect, the signed path stays byte-exact.
+	handle /api/* {
+		reverse_proxy localhost:3101
+	}
+
+	# Anything else is the web application.
+	handle {
+		reverse_proxy localhost:3100
+	}
 }

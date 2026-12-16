@@ -90,6 +90,14 @@ export interface SharedConnectorKey {
  * is off no browser tool is registered, and once on, every browser tool runs
  * only for a member of the Organization the operator assigned here.
  *
+ * UEE Phase 1D — `deployment` is not a provider and has no credential: it is
+ * the deployment ITSELF, the one record that says which Organization operates
+ * this installation. The only thing it governs is the operator-only capability
+ * diagnostics (`GET /api/v1/capabilities/diagnostics`, `shared:diagnostics`),
+ * so only that Organization's owners and admins can see how the tool registry,
+ * the agents and the policies are wired here. It is never assigned
+ * automatically: an operator records it with the tenant-admin command.
+ *
  * An unassigned connection belongs to nobody: its tools, its connection test
  * and its diagnostics are refused to everyone — account-wide owners and admins
  * included — until an operator assigns it.
@@ -102,6 +110,7 @@ export const SHARED_INTEGRATION_CONNECTORS = {
   mcp: { providerId: "mcp", connector: "servers" },
   omniroute: { providerId: "omniroute", connector: "gateway" },
   browser: { providerId: "browser", connector: "service" },
+  deployment: { providerId: "deployment", connector: "capabilities" },
 } as const satisfies Record<string, SharedConnectorKey>;
 
 export type SharedIntegrationId = keyof typeof SHARED_INTEGRATION_CONNECTORS;

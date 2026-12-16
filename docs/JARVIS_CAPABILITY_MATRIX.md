@@ -250,6 +250,7 @@ Ten write planners exist and no write executors: the tools handed to the model c
 |---|---|---|---|---|---|
 | Trigger an n8n workflow | Not connected, approval required | `n8n.trigger` → `ToolExecutor` → `packages/n8n`. Needs base URL, API key and callback secret. A workflow can do anything its author wired, so it is approval-gated | approval | Automation | `n8n-tools`, `n8n-integration` |
 | Send a WhatsApp message | Not connected, approval required | `whatsapp.send` → `packages/whatsapp`. Needs the WhatsApp secrets; recipients must be authorised | approval | Communication | `whatsapp-tools`, `whatsapp-integration` |
+| Daily Telegram briefing (calendar + unread mail, one allowed chat) | Not connected until switched on | Timer in the API → `GoogleWorkspaceTaskService` reads → `packages/telegram`. Needs `TELEGRAM_BRIEFING_ENABLED=true`, bot token, allowed chat id and a JARVIS user with Google connected. Read-only, send-only; no inbound (`docs/TELEGRAM.md`) | none (no model, no tool) | — | `telegram` (package), `telegram-briefing` |
 | Building an n8n workflow from JARVIS | Planned / not implemented | JARVIS triggers pre-registered workflows only | — | — | — |
 
 ---
@@ -287,7 +288,7 @@ Listed because they are commonly assumed. None of these exist in this repository
 | Competitor intelligence beyond one public page: their traffic, rankings, ads or spend | Planned / not implemented |
 | Client reports as PDF, or delivered to a client | Planned / not implemented — reports download as HTML or Markdown; the PDF generator is not registered and nothing sends a report |
 | Google Ads figures in marketing reports | Planned / not implemented — blocked on the Ads scope being granted and a developer token (ledger R-6) |
-| Integrations beyond Meta, Google (Ads, Gmail, Drive, Calendar, Maps), WhatsApp, n8n and the two reviewed MCP servers | Planned / not implemented |
+| Integrations beyond Meta, Google (Ads, Gmail, Drive, Calendar, Maps), WhatsApp, n8n, the Telegram daily briefing (send-only) and the two reviewed MCP servers | Planned / not implemented |
 | Real-time multi-user collaboration | Planned / not implemented — roles exist, shared live editing does not |
 | Self-improving or self-modifying prompts | Planned / not implemented — prompts are static and auditable |
 

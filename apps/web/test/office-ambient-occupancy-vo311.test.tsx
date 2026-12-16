@@ -414,15 +414,21 @@ describe("VO-3.1.1 — the names of a crowded break room", () => {
           if (a.id < b.id && !a.figure.moving && !b.figure.moving && overlaps(plate(a), plate(b))) oldRuleOverlaps += 1;
         }
       }
+      // About 800,000 pairs over the six hours. Each is checked here and the
+      // test fails on the first that overlaps; `expect` is not called for the
+      // ones that pass, which took three quarters of the test's time (its
+      // message is also built whether or not it is shown).
       for (const a of drawn) {
         // Only figures standing still are judged against each other: a walker
         // passing over a tag is a moment, not a place.
         if (a.figure.moving) continue;
         for (const b of shown) {
           if (a.id === b.id || b.figure.moving) continue;
-          expect(overlaps(plate(a), box(b.m.point)), `${a.id}'s tag on ${b.id} at ${new Date(t).toISOString()}`).toBe(false);
-          if (drawn.includes(b) && a.id < b.id) {
-            expect(overlaps(plate(a), plate(b)), `${a.id} and ${b.id} tags at ${new Date(t).toISOString()}`).toBe(false);
+          if (overlaps(plate(a), box(b.m.point))) {
+            expect.fail(`${a.id}'s tag on ${b.id} at ${new Date(t).toISOString()}`);
+          }
+          if (drawn.includes(b) && a.id < b.id && overlaps(plate(a), plate(b))) {
+            expect.fail(`${a.id} and ${b.id} tags at ${new Date(t).toISOString()}`);
           }
         }
       }

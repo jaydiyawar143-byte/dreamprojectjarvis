@@ -24,7 +24,7 @@ function stub(status: number, body: unknown) {
   const payload = JSON.stringify(body);
   return vi
     .spyOn(globalThis, "fetch")
-    .mockResolvedValue({ ok: status >= 200 && status < 300, status, text: async () => payload } as Response);
+    .mockResolvedValue(new Response(payload, { status }));
 }
 
 afterEach(() => vi.restoreAllMocks());

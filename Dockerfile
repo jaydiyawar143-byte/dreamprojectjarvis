@@ -40,6 +40,11 @@ FROM node:24-alpine AS base
 # `corepack prepare` bakes the pnpm version into the image. Without it corepack
 # downloads pnpm on first use, which turns every container start into a network
 # call that fails on an offline host.
+#
+# COREPACK_HOME is what makes that true for the container that RUNS: the default
+# is the preparing user's home (/root, closed to others), and the services run
+# as `node`, which would find nothing there and download it again.
+ENV COREPACK_HOME=/usr/local/share/corepack
 RUN apk add --no-cache libc6-compat openssl \
     && corepack enable \
     && corepack prepare pnpm@9.0.0 --activate
@@ -71,6 +76,7 @@ COPY packages/meta-graph/package.json ./packages/meta-graph/
 COPY packages/n8n/package.json ./packages/n8n/
 COPY packages/omniroute/package.json ./packages/omniroute/
 COPY packages/security/package.json ./packages/security/
+COPY packages/telegram/package.json ./packages/telegram/
 COPY packages/tools/package.json ./packages/tools/
 COPY packages/whatsapp/package.json ./packages/whatsapp/
 

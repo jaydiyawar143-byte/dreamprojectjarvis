@@ -39,6 +39,11 @@
 //                                                 add it, once ANOTHER owner or
 //                                                 admin approved — on screen only
 //
+// PHASE B.1:
+//   GET  /allowlist/:workflowId/metadata   description and declared inputs of
+//   PUT  /allowlist/:workflowId/metadata   one of the caller's registered
+//                                          workflows; null clears a part
+//
 // NOTHING HERE ACTS ON A WORKFLOW. There is no endpoint that activates, edits
 // or runs one: a catalog entry is an observation, and triggering stays the
 // approval-gated `n8n.trigger`.
@@ -261,6 +266,30 @@ export function createAutomationLibraryRouter(
         approvalId
       );
       send(res, result, (applied) => applied);
+    })
+  );
+
+  // ---------------------------------------------------------------------------
+  // Phase B.1
+  // ---------------------------------------------------------------------------
+
+  router.get(
+    "/allowlist/:workflowId/metadata",
+    requireAuth,
+    asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+      const userId = admit(req, res, "read");
+      if (!userId) return;
+      send(res, await library.readWorkflowMetadata(userId, String(req.params.workflowId)), (view) => view);
+    })
+  );
+
+  router.put(
+    "/allowlist/:workflowId/metadata",
+    requireAuth,
+    asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+      const userId = admit(req, res, "sync");
+      if (!userId) return;
+      send(res, await library.updateWorkflowMetadata(userId, String(req.params.workflowId), req.body), (view) => view);
     })
   );
 

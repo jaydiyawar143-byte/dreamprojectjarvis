@@ -29,6 +29,7 @@
 
 import {
   JARVIS_TASK_CREATOR,
+  N8N_TRIGGER_TOOL_ID,
   maskIdentifiersInText,
   reportApprovedExecution,
   type InputMode,
@@ -159,6 +160,17 @@ export class TaskConversationService {
     });
 
     if (!plan.executable && !input.scheduledAt) return null;
+
+    // A3 — typed words never run a workflow, even one already approved on the
+    // Approvals page. Asked for now, the assistant takes it and makes a card;
+    // asked for later, it is refused, since nobody would be there to press it.
+    if (plan.executable && plan.toolId === N8N_TRIGGER_TOOL_ID && !input.planOnly) {
+      if (!input.scheduledAt) return null;
+      return {
+        message: "A workflow run cannot be scheduled from chat: it runs only when you press Confirm on its card. Nothing was scheduled or run.",
+        taskId: "",
+      };
+    }
 
     const created = await this.deps.tasks.createTask(input.userId, {
       title,

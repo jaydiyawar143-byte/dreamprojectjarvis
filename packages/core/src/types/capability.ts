@@ -65,6 +65,22 @@ export function isUsable(availability: CapabilityAvailability): boolean {
   return USABLE_AVAILABILITY.includes(availability);
 }
 
+/**
+ * The ONE ordering of availability, most usable first. The capability service
+ * sorts its report with it and the presentation layer ranks a skill's members
+ * with it, so the two can never disagree about which of two states is better.
+ */
+export const CAPABILITY_AVAILABILITY_ORDER: readonly CapabilityAvailability[] = [
+  "EXECUTABLE",
+  "REQUIRES_CONFIRMATION",
+  "NOT_CONNECTED",
+  "PERMISSION_MISSING",
+  "NOT_CONFIGURED",
+  "NEEDS_REAUTH",
+  "DISABLED",
+  "PLANNED",
+];
+
 /** Coarse grouping for presentation. Mirrors the integration categories. */
 export type CapabilityGroup =
   | "google"
@@ -103,6 +119,22 @@ export interface CapabilityView {
 
   /** Reads cannot change anything; writes are confirmation- and approval-gated. */
   access: "read" | "write";
+
+  /**
+   * True when `access` is "write" but the write lands only in JARVIS's own
+   * store (a campaign workspace, a content item, a task). It changes nothing at
+   * any provider and needs no approval. Absent for reads and for every write
+   * that reaches outside JARVIS, so `access === "write" && !internalWrite` is
+   * exactly "changes something outside JARVIS".
+   */
+  internalWrite?: true;
+
+  /**
+   * The Google sub-service whose granted scope gates this capability, when one
+   * does. Lets a reader keep Gmail, Drive, Calendar and Ads apart instead of
+   * folding them into one "Google" line.
+   */
+  service?: "gmail" | "drive" | "calendar" | "ads";
 
   /**
    * Why it is not usable, in plain English. Null when it IS usable.
@@ -188,6 +220,13 @@ export interface CapabilityReport {
   integrations: IntegrationCapabilityView[];
   /** Capabilities with no integration behind them — ambient, knowledge, system. */
   general: CapabilityView[];
+  /**
+   * Present (true) only when the person's integration state could not be read.
+   * Every integration then reads as not connected, which is the safe default and
+   * NOT a finding: a reader must say the state was not checked, never that
+   * nothing is connected.
+   */
+  stateUnavailable?: boolean;
 }
 
 export interface PermissionReport {

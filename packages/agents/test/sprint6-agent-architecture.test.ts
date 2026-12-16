@@ -181,6 +181,17 @@ describe("Sprint 6.1 — agent architecture", () => {
       const automation = AGENT_POLICIES[AGENT_IDS.automation]!;
       expect(automation.allowedTools).toEqual([
         "n8n.trigger",
+        // Phase B — which workflows can run for this person (read-only; runs nothing).
+        "n8n.workflows.list",
+        // n8n B.3 — workflow access: reads, a request, and three confirmed changes.
+        "n8n.access.available",
+        "n8n.access.add",
+        "n8n.access.request",
+        "n8n.access.mine",
+        "n8n.access.requests",
+        "n8n.access.review",
+        "n8n.access.assignments",
+        "n8n.access.revoke",
         // Phase 18.2 — the workflow library (observations; nothing runs a workflow).
         "automation.library.search",
         "automation.library.status",

@@ -12,6 +12,7 @@ import { outcomeFromToolExecution, capabilityRefForTool, type ToolExecutionResul
 import { N8nTriggerWorkflowTool } from "../src/tools/n8n-tools.js";
 import { InMemoryN8nRepository, MockN8nProvider, mockKeyDeriver } from "../src/tools/n8n-mock.js";
 import type { N8nTriggerProvider, N8nTriggerOptions } from "../src/tools/n8n-tools.js";
+import { preApprovedN8nTool } from "./helpers/preapproved-n8n.js";
 
 const MIN = 60_000;
 const ctx = (over: Partial<ToolContext> = {}): ToolContext =>
@@ -26,7 +27,7 @@ function repoWithWorkflow() {
 }
 
 function make(provider: N8nTriggerProvider = new MockN8nProvider(), repo = repoWithWorkflow()) {
-  return { tool: new N8nTriggerWorkflowTool(provider, repo, mockKeyDeriver), provider, repo };
+  return { tool: preApprovedN8nTool(provider, repo, mockKeyDeriver), provider, repo };
 }
 
 const classified = (over: Record<string, unknown>) => Object.assign(new Error(String(over.message ?? "failed")), { classified: over });
@@ -141,11 +142,11 @@ describe("retry is allowed only when the previous attempt was provably never sen
   it("a not-sent failure is retried as a NEW attempt; the first is kept", async () => {
     const repo = repoWithWorkflow();
     const failing = new MockN8nProvider({ throwBeforeSend: new Error("Aborted") });
-    await new N8nTriggerWorkflowTool(failing, repo, mockKeyDeriver).execute({ workflowId: "wf-1" }, ctx());
+    await preApprovedN8nTool(failing, repo, mockKeyDeriver).execute({ workflowId: "wf-1" }, ctx());
     expect(repo.executions).toHaveLength(1);
 
     const working = new MockN8nProvider();
-    const retried = await new N8nTriggerWorkflowTool(working, repo, mockKeyDeriver).execute({ workflowId: "wf-1" }, ctx());
+    const retried = await preApprovedN8nTool(working, repo, mockKeyDeriver).execute({ workflowId: "wf-1" }, ctx());
 
     expect(retried.success).toBe(true);
     expect(working.triggered).toHaveLength(1);
@@ -159,13 +160,13 @@ describe("retry is allowed only when the previous attempt was provably never sen
   it("a rejection after the request left (a 404, a 401) is NOT retried", async () => {
     const repo = repoWithWorkflow();
     const rejecting = new MockN8nProvider({ throwOnTrigger: REJECTED });
-    const first = await new N8nTriggerWorkflowTool(rejecting, repo, mockKeyDeriver).execute({ workflowId: "wf-1" }, ctx());
+    const first = await preApprovedN8nTool(rejecting, repo, mockKeyDeriver).execute({ workflowId: "wf-1" }, ctx());
     expect(repo.executions[0]).toMatchObject({ status: "FAILED" });
     expect(repo.executions[0]!.transmittedAt).not.toBeNull();
     expect(first.success).toBe(false);
 
     const next = new MockN8nProvider();
-    const replay = await new N8nTriggerWorkflowTool(next, repo, mockKeyDeriver).execute({ workflowId: "wf-1" }, ctx());
+    const replay = await preApprovedN8nTool(next, repo, mockKeyDeriver).execute({ workflowId: "wf-1" }, ctx());
 
     expect(next.triggered).toHaveLength(0);
     expect(replay.success).toBe(false);
@@ -175,10 +176,10 @@ describe("retry is allowed only when the previous attempt was provably never sen
 
   it("an ambiguous failure is NOT retried: the replay is pending and nothing is sent", async () => {
     const repo = repoWithWorkflow();
-    await new N8nTriggerWorkflowTool(new MockN8nProvider({ throwOnTrigger: AMBIGUOUS }), repo, mockKeyDeriver).execute({ workflowId: "wf-1" }, ctx());
+    await preApprovedN8nTool(new MockN8nProvider({ throwOnTrigger: AMBIGUOUS }), repo, mockKeyDeriver).execute({ workflowId: "wf-1" }, ctx());
     const next = new MockN8nProvider();
 
-    const replay = await new N8nTriggerWorkflowTool(next, repo, mockKeyDeriver).execute({ workflowId: "wf-1" }, ctx());
+    const replay = await preApprovedN8nTool(next, repo, mockKeyDeriver).execute({ workflowId: "wf-1" }, ctx());
 
     expect(next.triggered).toHaveLength(0);
     expect(replay.success).toBe(true);
@@ -258,7 +259,7 @@ describe("the webhook response against a callback that arrived first", () => {
 
   it("keeps the callback's SUCCEEDED, its summary and its remote id", async () => {
     const repo = repoWithWorkflow();
-    const tool = new N8nTriggerWorkflowTool(new CallbackFirstProvider(repo, "success"), repo, mockKeyDeriver);
+    const tool = preApprovedN8nTool(new CallbackFirstProvider(repo, "success"), repo, mockKeyDeriver);
 
     const result = await tool.execute({ workflowId: "wf-1" }, ctx());
 
@@ -269,7 +270,7 @@ describe("the webhook response against a callback that arrived first", () => {
 
   it("keeps the callback's FAILED: the report says the workflow failed, not that it was accepted", async () => {
     const repo = repoWithWorkflow();
-    const tool = new N8nTriggerWorkflowTool(new CallbackFirstProvider(repo, "error"), repo, mockKeyDeriver);
+    const tool = preApprovedN8nTool(new CallbackFirstProvider(repo, "error"), repo, mockKeyDeriver);
     const result = await tool.execute({ workflowId: "wf-1" }, ctx());
     expect(repo.executions[0]!.status).toBe("FAILED");
     expect(outcomeOf(result, "FAILED")).toMatchObject({ status: "failed" });

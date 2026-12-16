@@ -277,9 +277,23 @@ export function productionLikeTools(): ITool[] {
     // anything the user's dashboard could not already see.
     read("weather.current"),
     read("market.quote"),
+    read("trading.analyze"),
     read("system.status"),
     read("time.now"),
     read("tasks.list"),
+    // Phase B — n8n workflow discovery: read-only, the caller's own registered workflows.
+    read("n8n.workflows.list"),
+    read("n8n.access.available"),
+    read("n8n.access.mine"),
+    read("n8n.access.requests"),
+    read("n8n.access.assignments"),
+    fakeTool({ id: "n8n.access.request", risk: "LOW_IMPACT", requiredPermissions: ["read"] }),
+    ...["n8n.access.add", "n8n.access.review", "n8n.access.revoke"].map((id) =>
+      fakeTool({ id, risk: "HIGH_IMPACT", requiresApproval: true, requiredPermissions: ["read"] })
+    ),
+    // The to-do write: LOW_IMPACT, own store, no approval. General assistant only.
+    ownStoreWrite("tasks.create"),
+    ownStoreWrite("tasks.update"),
     // Phase 15 — the marketing workspace, in the three shapes its real tools
     // have: reads, ungated writes to JARVIS's own store, and the one
     // approval-gated write that leaves JARVIS.
@@ -291,6 +305,10 @@ export function productionLikeTools(): ITool[] {
     read("marketing.report.list"),
     read("marketing.report.get"),
     read("marketing.recommendations"),
+    // Proposals — the reads and the one own-store write an agent may hold.
+    read("proposal.list"),
+    read("proposal.get"),
+    ownStoreWrite("proposal.create"),
     read("marketing.seo.audit"),
     read("marketing.competitor.analyze"),
     // Reliability Fix 01 — public web search and page reading. READ_ONLY: it

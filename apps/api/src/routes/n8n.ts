@@ -32,8 +32,9 @@ import { Router, raw } from "express";
 import type { Response } from "express";
 import { createAuthMiddleware, type AuthenticatedRequest } from "../middleware/auth.js";
 import { asyncHandler } from "../middleware/error-handler.js";
+import { operationalLog } from "../services/observability/index.js";
 import type { Container } from "../services/container.js";
-import type { IN8nRepository, AuditLogger } from "@jarvis/core";
+import { isWorkflowBoundTo, type IN8nRepository, type AuditLogger, type N8nConnectionScope } from "@jarvis/core";
 import {
   verifyCallbackSignature,
   parseCallbackPayload,
@@ -54,12 +55,19 @@ export interface N8nRunSettledInfo {
 export interface N8nRouterDeps {
   repo: IN8nRepository;
   /**
+   * Phase B.1/B.2 — whether the caller may see the connection's workflows, and
+   * which connection a listed row must be bound to. Absent: nobody may.
+   */
+  access?: { standing(userId: string): Promise<{ read: boolean; scope: N8nConnectionScope | null } | null> };
+  /**
    * UEE-4.2B — told AFTER a callback was durably applied, so the task that was
    * waiting on the run can be resolved. Swallowed: a hook failure never turns a
    * delivered result into a retry.
    */
   onRunSettled?: (info: N8nRunSettledInfo) => Promise<void>;
   config: N8nConfig;
+  /** Where a callback's operational line goes. The operational log unless a test says otherwise. */
+  log?: (event: string, fields: Record<string, unknown>) => void;
   /** Optional: callbacks are recorded to the shared audit log when present. */
   auditLogger?: Pick<AuditLogger, "log">;
   now?: () => Date;
@@ -77,9 +85,13 @@ function fail(res: Response, status: number, code: string, message: string): voi
   });
 }
 
-function logEvent(event: string, fields: Record<string, unknown> = {}): void {
-  console.log(JSON.stringify({ level: "info", event, ...fields }));
-}
+/**
+ * A callback line, through the operational log: timestamped, stamped with the
+ * service and component, and redacted by the audit system's rules before it
+ * leaves the process. Fields are ids and reason kinds only — never the raw
+ * body, the signature, the secret or anything n8n said.
+ */
+const callbackLog = operationalLog.child("n8n-callback");
 
 /** Curated projection. Never exposes the payload hash's source or internals. */
 function serializeExecution(e: {
@@ -113,6 +125,18 @@ export function createN8nRouter(container: Container, deps: N8nRouterDeps): Rout
   const router = Router();
   const requireAuth = createAuthMiddleware(container.tokenService);
   const now = deps.now ?? (() => new Date());
+
+  // A log line is never allowed to decide the outcome of a callback. By the time
+  // the "applied" line is written the run is already stored, and a logger that
+  // throws (a closed stream, a field that cannot be serialised) must not stop
+  // the task from being settled or turn a delivered result into a retry.
+  const logEvent = (event: string, fields: Record<string, unknown> = {}): void => {
+    try {
+      (deps.log ?? ((e, f) => callbackLog.info(e, f)))(event, fields);
+    } catch {
+      // Nowhere left to report it.
+    }
+  };
 
   // Raw parser scoped to the callback path only, so body parsing for every
   // other route in the application is unchanged.
@@ -232,7 +256,11 @@ export function createN8nRouter(container: Container, deps: N8nRouterDeps): Rout
   router.get("/workflows", requireAuth, asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
     if (!req.auth) return fail(res, 401, "AUTHENTICATION_REQUIRED", "Authentication required");
 
-    const workflows = await deps.repo.listWorkflowsForUser(req.auth.userId);
+    const standing = await deps.access?.standing(req.auth.userId).catch(() => null);
+    if (!standing?.read) return fail(res, 403, "NOT_AVAILABLE", "n8n is not available to your account.");
+
+    // Only rows of the current Organization and instance.
+    const workflows = (await deps.repo.listWorkflowsForUser(req.auth.userId)).filter((w) => isWorkflowBoundTo(w, standing.scope));
     ok(res, {
       // webhookPath is deliberately omitted: it is the address of a live
       // automation endpoint and the client never needs it.

@@ -89,12 +89,8 @@ const find = (list: IntegrationView[], id: string) => list.find((i) => i.id === 
  */
 function stubFetch(body: unknown, init: { ok?: boolean; status?: number } = {}) {
   const payload = JSON.stringify(body);
-  return vi.spyOn(globalThis, "fetch").mockResolvedValue({
-    ok: init.ok ?? true,
-    status: init.status ?? 200,
-    json: async () => JSON.parse(payload),
-    text: async () => payload,
-  } as Response);
+  // A real Response, new for each call: a reply is read as a stream.
+  return vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(payload, { status: init.status ?? 200 }));
 }
 
 // ---------------------------------------------------------------------------

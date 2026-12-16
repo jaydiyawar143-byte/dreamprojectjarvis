@@ -125,12 +125,19 @@ describe("MCP is one explicit family", () => {
 });
 
 describe("n8n: only actual contact with the instance is gated", () => {
-  it("blocks exactly the trigger, the sync and the allow-list apply", () => {
+  it("blocks exactly the trigger, the sync, the allow-list apply, discovery and the two assignments that read n8n", () => {
     const blocked = Object.entries(INTEGRATION_STATE_GATED_TOOLS)
       .filter(([, integration]) => integration === "n8n")
       .map(([id]) => id)
       .sort();
-    expect(blocked).toEqual(["automation.library.allowlist.add", "automation.library.sync", "n8n.trigger"]);
+    expect(blocked).toEqual([
+      "automation.library.allowlist.add",
+      "automation.library.sync",
+      "n8n.access.add",
+      "n8n.access.review",
+      "n8n.trigger",
+      "n8n.workflows.list",
+    ]);
   });
 
   it("leaves local search, status, inspection, proposal, matching and drafts available", () => {

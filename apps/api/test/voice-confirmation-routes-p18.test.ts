@@ -98,6 +98,7 @@ function pendingActions() {
   let current: PendingAction | null = null;
   const service = {
     getActivePendingAction: vi.fn(async () => current),
+    getWaitingWorkflowRun: vi.fn(async () => (current?.toolId === "n8n.trigger" ? current : null)),
     confirmPendingAction: vi.fn(async (_c: string, _u: string, id: string) => {
       if (!current || current.id !== id) return { success: false, message: "Nothing is waiting.", reason: "NOT_FOUND" as const };
       current = { ...current, state: "CONFIRMED" as PendingAction["state"] };

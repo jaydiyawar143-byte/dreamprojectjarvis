@@ -403,7 +403,7 @@ describe("applying an approved proposal", () => {
     const approvalId = await approvedProposal();
     const applied = await apply(approvalId);
     expect(applied).toEqual({ ok: true, value: { entryId: HOOK, versionId: "v-1", outcome: "created" } });
-    expect(allowRows).toEqual([{ userId: "owner-1", name: expect.stringContaining("[link removed]"), webhookPath: SECRET_PATH, entryRef: `${instanceKey}:${HOOK}`, versionId: "v-1" }]);
+    expect(allowRows).toEqual([{ userId: "owner-1", name: expect.stringContaining("[link removed]"), webhookPath: SECRET_PATH, entryRef: `${instanceKey}:${HOOK}`, versionId: "v-1", tenantId: "org-lib", instanceKey }]);
     expect(targetCalls).toEqual([HOOK]);
     expect(approvals.status(approvalId)).toBe("consumed");
     expect(triggered).toBe(0);

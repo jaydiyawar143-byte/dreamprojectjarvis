@@ -11,6 +11,13 @@
 //     of the caller's OWN credentials takes their budget slot first.
 //
 // Real routers over HTTP; the providers are a `fetch` spy.
+//
+// PHASE 2A.1 — `/credentials` is an adapter with no standalone mode, so its
+// harness is given a REAL IntegrationCommandService (over the same in-memory
+// credential store, tenancy and test budget these tests always used) instead of
+// the router's own storage. Every claim below is unchanged; what moved is who
+// answers it. The one contract difference is the budget port, which now names
+// the integration being tested: `reserveForUser(userId, "meta")`.
 // ---------------------------------------------------------------------------
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
@@ -20,6 +27,12 @@ import type { AddressInfo } from "node:net";
 import { EncryptionService, generateKey, parseKey } from "@jarvis/security";
 import { createIntegrationsRouter } from "../src/routes/integrations.js";
 import { createCredentialsRouter } from "../src/routes/credentials.js";
+import {
+  IntegrationCommandService,
+  type CredentialPort,
+  type IntegrationStatePort,
+} from "../src/services/integrations/command-service.js";
+import { __resetIntegrationChecks } from "../src/services/integration-registry.js";
 import { accessOver, memoryTenancy, type MemoryTenancy } from "./helpers/shared-access.js";
 
 const ORG = "org-a";
@@ -59,11 +72,51 @@ let base = "";
 let tenancy: MemoryTenancy;
 let repo: ReturnType<typeof credentialRepo>;
 type Reservation = { allowed: boolean; reason?: "UNAVAILABLE" | "LIMIT" };
-let budget: { reserveForUser: Mock<(userId: string) => Promise<Reservation>> } | undefined;
+let budget: { reserveForUser: Mock<(userId: string, integration: string) => Promise<Reservation>> } | undefined;
 let fetchSpy: ReturnType<typeof vi.fn>;
 
+/** The credential port over the test's in-memory envelope store, as build.ts builds it over Prisma. */
+const credentialPort: CredentialPort = {
+  async read(userId, provider) {
+    const envelope = await repo.get(userId, provider);
+    if (!envelope) return null;
+    try {
+      return JSON.parse(encryption.decrypt(envelope)) as Record<string, string>;
+    } catch {
+      return null;
+    }
+  },
+  async inspect(userId, provider) {
+    const envelope = await repo.get(userId, provider);
+    if (!envelope) return "absent";
+    try {
+      encryption.decrypt(envelope);
+      return "readable";
+    } catch {
+      return "unreadable";
+    }
+  },
+  async write(userId, provider, values) {
+    await repo.put(userId, provider, encryption.encrypt(JSON.stringify(values)));
+  },
+  async remove(userId, provider) {
+    await repo.remove(userId, provider);
+  },
+};
+
+function memoryState(): IntegrationStatePort {
+  const rows = new Map<string, { enabled: boolean; enabledServices: string[]; lastSuccessfulSyncAt: string | null }>();
+  const fresh = () => ({ enabled: true, enabledServices: [], lastSuccessfulSyncAt: null });
+  return {
+    async get(u, i) { return { ...(rows.get(`${u}:${i}`) ?? fresh()) }; },
+    async patch(u, i, c) { const n = { ...(rows.get(`${u}:${i}`) ?? fresh()), ...c }; rows.set(`${u}:${i}`, n); return { ...n }; },
+    async clear(u, i) { rows.delete(`${u}:${i}`); },
+  };
+}
+
 beforeAll(() => {
-  const container = new Proxy(
+  // No encryption key: no command service. `/integrations` answers 503 for it.
+  const unkeyed = new Proxy(
     {},
     {
       get(_t, key: string) {
@@ -75,20 +128,42 @@ beforeAll(() => {
       },
     }
   ) as never;
+
+  // The command service, over the test's own stores. Read lazily: each test
+  // replaces the tenancy, the credential store and the budget.
+  const service = new IntegrationCommandService({
+    credentials: credentialPort,
+    state: memoryState(),
+    audit: { log: async () => {}, query: async () => [] } as never,
+    rateLimiter: { check: async (_u, _b, limit) => ({ allowed: true, currentCount: 0, limit }) },
+    googleConnections: null,
+    oauthStates: null,
+    googleConfig: () => null,
+    mapsUsage: async () => null,
+    sharedAccess: { check: (...args) => accessOver(tenancy).check(...args) },
+    testBudget: {
+      reserveForUser: async (userId, integration): Promise<Reservation> =>
+        budget ? budget.reserveForUser(userId, integration) : { allowed: false, reason: "UNAVAILABLE" },
+      reserveForOrganization: async () => ({ allowed: true }),
+    },
+  });
+  const keyed = new Proxy(
+    {},
+    {
+      get(_t, key: string) {
+        if (key === "tokenService") return tokenService;
+        if (key === "integrationCommands") return service;
+        if (key === "sharedAccess") return accessOver(tenancy);
+        if (key === "auditLogger") return { log: async () => {} };
+        return undefined;
+      },
+    }
+  ) as never;
+
   const app = express();
   app.use(express.json());
-  app.use("/integrations", createIntegrationsRouter(container, {} as never));
-  app.use(
-    "/credentials",
-    express.Router().use((req, res, next) =>
-      createCredentialsRouter(container, {
-        repo: repo as never,
-        encryption,
-        googleAdsMounted: false,
-        ...(budget ? { testBudget: budget } : {}),
-      })(req, res, next)
-    )
-  );
+  app.use("/integrations", createIntegrationsRouter(unkeyed, {} as never));
+  app.use("/credentials", createCredentialsRouter(keyed, { googleAdsMounted: false }));
   server = app.listen(0);
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
@@ -98,7 +173,8 @@ afterAll(() => server.close());
 beforeEach(() => {
   tenancy = organization();
   repo = credentialRepo();
-  budget = { reserveForUser: vi.fn(async (_userId: string): Promise<Reservation> => ({ allowed: true })) };
+  __resetIntegrationChecks();
+  budget = { reserveForUser: vi.fn(async (_userId: string, _integration: string): Promise<Reservation> => ({ allowed: true })) };
   vi.stubEnv("META_ACCESS_TOKEN", "META-TOKEN-SECRET");
   vi.stubEnv("META_AD_ACCOUNT_ID", "act_999");
   // Distinct from every placeholder in the product's own text.
@@ -199,7 +275,7 @@ describe("/credentials/meta/test — the caller's own credentials, still on thei
     });
     const res = await call("owner-1", "POST", "/credentials/meta/test");
     expect(res.status).toBe(200);
-    expect(budget!.reserveForUser).toHaveBeenCalledWith("owner-1");
+    expect(budget!.reserveForUser).toHaveBeenCalledWith("owner-1", "meta");
     expect(order[0]).toBe("slot");
     expect(order).toContain("provider");
   });

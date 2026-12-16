@@ -31,6 +31,7 @@
 // ---------------------------------------------------------------------------
 
 import { randomUUID } from "node:crypto";
+import { operationalLog } from "./observability/index.js";
 import {
   N8N_STALE_EXECUTION_MS,
   N8N_SWEEP_BATCH_LIMIT,
@@ -41,6 +42,9 @@ import {
 } from "@jarvis/core";
 
 export type N8nSweepLog = (level: "info" | "warn", event: string, meta?: Record<string, unknown>) => void;
+
+/** The fallback sink: the operational log, stamped with this component. */
+const sweepLog = operationalLog.child("n8n-execution-sweep");
 
 /** At most this many batches per sweep, so one sweep is bounded however large a backlog is. */
 export const N8N_SWEEP_MAX_BATCHES = 5;
@@ -141,7 +145,17 @@ const SWEEP_RISK = "LOW_IMPACT" as const;
 
 export function startN8nExecutionSweep(options: N8nExecutionSweepSchedulerOptions): N8nExecutionSweepScheduler {
   const { lifecycle, intervalMs } = options;
-  const log: N8nSweepLog = options.log ?? ((level, event, meta) => console.log(JSON.stringify({ level, event, ...(meta ?? {}) })));
+  // Through the operational log by default — timestamped, attributed and
+  // redacted — and never able to stop a sweep: whatever logs, a failure to log
+  // is swallowed here, so a closed stream cannot end the timer or skip a pass.
+  const sink: N8nSweepLog = options.log ?? ((level, event, meta) => sweepLog[level](event, meta));
+  const log: N8nSweepLog = (level, event, meta) => {
+    try {
+      sink(level, event, meta);
+    } catch {
+      // Nowhere left to report it.
+    }
+  };
 
   if (intervalMs <= 0) {
     log("info", "n8n_execution_sweep_disabled", { reason: "JARVIS_N8N_SWEEP_INTERVAL_MS is 0 or negative" });

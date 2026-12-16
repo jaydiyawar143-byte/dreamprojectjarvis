@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { ToolPermissionSchema, type ToolPermission, type RiskLevel } from "./tool.js";
 import type { SharedConnectionScope } from "./tenant.js";
+import { N8nApprovalBindingSchema, type N8nApprovedRun } from "../n8n-approval-binding.js";
 
 export const RoleSchema = {
   OWNER: "owner",
@@ -66,6 +67,9 @@ export const ApprovalSchema = z.object({
   // admins who is not the requester — never by the requester. Never read from
   // a request.
   tenantId: z.string().optional(),
+  // A3 — set ONLY by the approval store, from the requester's own row, for
+  // n8n.trigger: the destination that was approved. Never read from a request.
+  binding: N8nApprovalBindingSchema.optional(),
   /** Who decided it, when someone other than the requester did. */
   decidedById: z.string().optional(),
 });
@@ -358,6 +362,8 @@ export interface PendingAction {
    * confirms to run it.
    */
   needsIndependentApproval?: boolean;
+  /** A3 — for n8n.trigger: the approved run, described from the store's record. */
+  n8nRun?: N8nApprovedRun;
 }
 
 export type IntentType = "CONFIRM" | "REJECT" | "MODIFY" | "NEW_ACTION" | "CLARIFY";

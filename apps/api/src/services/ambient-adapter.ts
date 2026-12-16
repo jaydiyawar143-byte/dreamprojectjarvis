@@ -4,6 +4,8 @@ import type {
   MarketQuote,
   SystemPort,
   SystemReading,
+  TodoChanges,
+  TodoPort,
   TasksPort,
   TaskReading,
   WeatherPort,
@@ -12,7 +14,7 @@ import type {
 import { JARVIS_TASK_CREATOR } from "@jarvis/core";
 import { getWeather } from "./providers/weather-provider.js";
 import { getTopCrypto } from "./providers/market-provider.js";
-import { snapshot as systemSnapshot } from "./providers/system-monitor.js";
+import { ensureFresh as ensureSystemFresh, snapshot as systemSnapshot, type SystemSnapshot } from "./providers/system-monitor.js";
 
 // ---------------------------------------------------------------------------
 // Ambient adapter — the ports in `@jarvis/tools`, over the providers the
@@ -166,6 +168,107 @@ export function createMarketPort(): MarketPort {
  * else, and none that writes: creating and completing tasks stay on the
  * existing route, behind the permissions they already had.
  */
+/**
+ * The caller's own to-dos, written and read back through the SAME repository
+ * the `/command-center/tasks` route and `tasks.list` use, so a to-do made in
+ * chat is the row the Tasks widget shows.
+ *
+ * `createdBy` is left null: a to-do the user asked for is theirs, not JARVIS's
+ * own work (`JARVIS_TASK_CREATOR`), and `tasks.list` — which excludes that
+ * creator — must be able to see it. Every call takes the authenticated
+ * `userId`, and `get` reads through `findOwned`, so another account's row is
+ * never returned.
+ */
+export function createTodosPort(tasks: {
+  create(
+    userId: string,
+    input: { title: string; description?: string | null; dueAt?: Date | null; priority?: "LOW" | "NORMAL" | "HIGH"; createdBy?: string | null }
+  ): Promise<{ id: string }>;
+  findOwned(
+    userId: string,
+    taskId: string
+  ): Promise<{
+    id: string;
+    title: string;
+    description: string | null;
+    dueAt: Date | string | null;
+    priority: string;
+    status: string;
+    completedAt: Date | string | null;
+  } | null>;
+  /**
+   * The repository's owner-scoped update: the user id is in its WHERE clause, and
+   * `excludeCreatedBy` keeps JARVIS's own work out of reach. Null means "no such
+   * to-do, not yours, or not a to-do" — one answer for all three.
+   */
+  updateOwned?(
+    userId: string,
+    taskId: string,
+    input: { title?: string; description?: string | null; dueAt?: Date | null; priority?: "LOW" | "NORMAL" | "HIGH"; completed?: boolean },
+    options?: { excludeCreatedBy?: string }
+  ): Promise<{ id: string } | null>;
+}): TodoPort {
+  const updateOwned = tasks.updateOwned?.bind(tasks);
+  return {
+    ...(updateOwned
+      ? {
+          async update(userId: string, id: string, changes: TodoChanges) {
+            try {
+              const row = await updateOwned(
+                userId,
+                id,
+                {
+                  ...(changes.title !== undefined ? { title: changes.title } : {}),
+                  ...(changes.description !== undefined ? { description: changes.description } : {}),
+                  ...(changes.priority !== undefined ? { priority: changes.priority } : {}),
+                  ...(changes.dueAt !== undefined ? { dueAt: changes.dueAt === null ? null : new Date(changes.dueAt) } : {}),
+                  ...(changes.done !== undefined ? { completed: changes.done } : {}),
+                },
+                // The to-do surface may not edit JARVIS's own work: Scheduler V1
+                // re-plans from a work task's title at run time.
+                { excludeCreatedBy: JARVIS_TASK_CREATOR }
+              );
+              return row
+                ? ({ ok: true } as const)
+                : ({ ok: false, code: "NOT_FOUND", reason: "No such to-do." } as const);
+            } catch {
+              // A database message is an internal detail.
+              return { ok: false, code: "FAILED", reason: "The to-do could not be updated. Nothing was confirmed as changed." } as const;
+            }
+          },
+        }
+      : {}),
+    async create(userId, input) {
+      try {
+        const row = await tasks.create(userId, {
+          title: input.title,
+          description: input.description,
+          dueAt: input.dueAt ? new Date(input.dueAt) : null,
+          priority: input.priority,
+          createdBy: null,
+        });
+        return { ok: true, id: row.id };
+      } catch {
+        // A database message is an internal detail; this is all the person can act on.
+        return { ok: false, reason: "The to-do could not be saved. Nothing was created." };
+      }
+    },
+    async get(userId, id) {
+      const row = await tasks.findOwned(userId, id);
+      if (!row) return null;
+      return {
+        id: row.id,
+        title: row.title,
+        description: row.description,
+        priority: row.priority,
+        status: row.status,
+        dueAt: row.dueAt ? new Date(row.dueAt).toISOString() : null,
+        done: row.completedAt !== null,
+      };
+    },
+  };
+}
+
 export function createTasksPort(tasks: {
   list(
     userId: string,
@@ -209,39 +312,77 @@ export function createTasksPort(tasks: {
   };
 }
 
+/**
+ * The reading the `system.status` tool returns, built from one snapshot.
+ * Pure, so a test can hand it a snapshot and read exactly what a model would.
+ */
+export function readingFromSnapshot(s: SystemSnapshot): SystemReading {
+  // `Maybe<T>` carries either a value or the provider's reason for not having
+  // one, and WHICH kind of "not having one" it is. Both are preserved: "no
+  // sensor is exposed", "not measured yet" and "measurement failed" are three
+  // different answers and the only honest alternative to a number.
+  const maybe = (label: string, m: { value: number | null; reason?: string; state?: "unavailable" | "not_sampled" | "failed" }, unit: string, detail?: string) => ({
+    label,
+    value: m.value,
+    unit,
+    reason: m.value === null ? (m.reason ?? "No sensor is exposed by this system") : null,
+    ...(m.value === null && m.state ? { state: m.state } : {}),
+    ...(detail ? { detail } : {}),
+  });
+
+  const gb = (bytes: number) => (bytes / 1024 ** 3).toFixed(1);
+  const where = s.containerized ? "the container or virtual machine the JARVIS API runs in" : "the computer or virtual machine the JARVIS API process runs on";
+
+  const cpuDetail =
+    s.cpu.loadPct.value !== null && s.cpu.loadWindowMs !== null
+      ? `Average CPU load over the last ${(s.cpu.loadWindowMs / 1000).toFixed(1)} s, not an instant reading.`
+      : undefined;
+
+  const disk = s.disk.value;
+  const diskMetric = {
+    label: "Disk",
+    value: disk?.usedPct ?? null,
+    unit: "%",
+    reason: disk ? null : (s.disk.reason ?? "Not reported"),
+    ...(!disk && s.disk.state ? { state: s.disk.state } : {}),
+    ...(disk
+      ? {
+          detail: `Measured filesystem: ${disk.mount}${disk.filesystem && disk.filesystem !== disk.mount ? ` (${disk.filesystem})` : ""}, the largest one found — ${gb(disk.usedBytes)} of ${gb(disk.totalBytes)} GB used. Other drives are not included.`,
+        }
+      : {}),
+  };
+
+  return {
+    metrics: [
+      maybe("CPU", s.cpu.loadPct, "%", cpuDetail),
+      {
+        label: "Memory",
+        value: s.memory.usedPct,
+        unit: "%",
+        reason: null,
+        detail: `Whole-system memory in use (${gb(s.memory.usedBytes)} of ${gb(s.memory.totalBytes)} GB) on ${where}; not the memory of the JARVIS process.`,
+      },
+      maybe("CPU temp", s.cpu.temperatureC, "°C"),
+      maybe("GPU", s.gpu.utilizationPct, "%", "Utilisation of the first graphics controller only."),
+      diskMetric,
+    ],
+    model: s.cpu.model,
+    uptimeSeconds: s.uptimeSeconds,
+    scope: `These readings describe ${where}.${s.containerized ? " They are not necessarily the user's own computer." : ""}`,
+    howToRead:
+      "State what 'scope' says the readings describe. A metric with a null value has NO reading: say its 'reason', and keep 'unavailable' (no sensor), 'not_sampled' (not measured yet) and 'failed' (measurement did not complete) apart. Never say 0 for a null. CPU is an average over the window in its 'detail'. Disk is ONE filesystem, named in its 'detail'. Memory is whole-system memory, not the JARVIS process.",
+  };
+}
+
 export function createSystemPort(): SystemPort {
   return {
-    snapshot(): AmbientOutcome<SystemReading> {
+    async snapshot(): Promise<AmbientOutcome<SystemReading>> {
+      // A chat question has no dashboard behind it to keep the slow tier and the
+      // CPU baseline fresh, so ask for a fresh measurement here (bounded, shared
+      // with any refresh already running, and never throwing).
+      await ensureSystemFresh();
       const s = systemSnapshot();
-
-      // `Maybe<T>` carries either a value or the provider's reason for not
-      // having one. Both are preserved: "no sensor is exposed by this system"
-      // is a real answer and the only honest alternative to a number.
-      const maybe = (label: string, m: { value: number | null; reason?: string }, unit: string) => ({
-        label,
-        value: m.value,
-        unit,
-        reason: m.value === null ? (m.reason ?? "No sensor is exposed by this system") : null,
-      });
-
-      const reading: SystemReading = {
-        metrics: [
-          maybe("CPU", s.cpu.loadPct, "%"),
-          { label: "Memory", value: s.memory.usedPct, unit: "%", reason: null },
-          maybe("CPU temp", s.cpu.temperatureC, "°C"),
-          maybe("GPU", s.gpu.utilizationPct, "%"),
-          {
-            label: "Disk",
-            value: s.disk.value?.usedPct ?? null,
-            unit: "%",
-            reason: s.disk.value ? null : (s.disk.reason ?? "Not reported"),
-          },
-        ],
-        model: s.cpu.model,
-        uptimeSeconds: s.uptimeSeconds,
-      };
-
-      return { data: reading, source: s.containerized ? "container" : "host", observedAt: s.at };
+      return { data: readingFromSnapshot(s), source: s.containerized ? "container" : "host", observedAt: s.at };
     },
   };
 }

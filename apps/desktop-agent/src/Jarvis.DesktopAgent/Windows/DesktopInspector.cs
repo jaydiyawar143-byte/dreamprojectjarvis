@@ -3,8 +3,9 @@
 //
 // The top-level window in front, or under a point; the process that owns it;
 // that process's integrity level against the agent's own. A window is
-// "elevated" when its process runs above the agent — or when its level cannot
-// be read, which is treated the same: refused. "Protected" is the agent's own
+// "elevated" when its process runs above the agent, or runs as administrator
+// whatever the agent runs as — or when either level cannot be read, which is
+// treated the same: refused. "Protected" is the agent's own
 // windows and the system's credential and consent prompts, which no command
 // may ever click or type into — that is how injected input can never answer a
 // Windows Hello prompt, a UAC prompt, or the agent's consent screen.
@@ -30,12 +31,15 @@ internal sealed class DesktopInspector : IDesktopInspector
     };
 
     private readonly uint ownProcessId = (uint)Environment.ProcessId;
-    private readonly int ownIntegrity;
+    private readonly int? ownIntegrity;
 
     public DesktopInspector()
     {
-        ownIntegrity = IntegrityOf(ownProcessId) ?? int.MaxValue;
+        ownIntegrity = IntegrityOf(ownProcessId);
     }
+
+    /// <summary>The integrity level of an ordinary program, and of one run as administrator.</summary>
+    internal const int MediumIntegrity = 0x2000, HighIntegrity = 0x3000;
 
     public ScreenArea VirtualScreen => new(
         GetSystemMetrics(SM_XVIRTUALSCREEN),
@@ -56,12 +60,20 @@ internal sealed class DesktopInspector : IDesktopInspector
         if (processId == 0) return null;
 
         var program = ProgramName(processId);
-        var integrity = IntegrityOf(processId);
-        // Unknown integrity is treated as higher: refused, never assumed safe.
-        var elevated = integrity is null || integrity > ownIntegrity;
-        var isProtected = processId == ownProcessId || program is null || ProtectedPrograms.Contains(program);
+        var (elevated, isProtected) = Classify(processId, program, IntegrityOf(processId), ownProcessId, ownIntegrity);
         return new WindowTarget(root, (int)processId, program ?? "an unknown program", Title(root), elevated, isProtected);
     }
+
+    /// <summary>
+    /// The two refusals, from facts alone. A level that could not be read, or
+    /// is not a level (negative), is never assumed safe — the window's or the
+    /// agent's own. A window running as administrator is refused even to an
+    /// agent that somehow runs that high itself. An unreadable program name is
+    /// protected for the same reason.
+    /// </summary>
+    internal static (bool Elevated, bool Protected) Classify(uint processId, string? program, int? integrity, uint ownProcessId, int? ownIntegrity) =>
+        (integrity is not >= 0 || ownIntegrity is not >= 0 || integrity > ownIntegrity || integrity >= HighIntegrity,
+         processId == ownProcessId || program is null || ProtectedPrograms.Contains(program));
 
     private static string Title(nint window)
     {

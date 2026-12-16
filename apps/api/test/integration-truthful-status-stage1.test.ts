@@ -319,11 +319,26 @@ describe("/credentials — the Meta card", () => {
   let base = "";
   let rows: Map<string, string>;
 
-  const repo = {
-    get: async (userId: string, provider: string) => rows.get(`${userId}:${provider}`) ?? null,
-    put: async (userId: string, provider: string, envelope: string) => void rows.set(`${userId}:${provider}`, envelope),
-    remove: async (userId: string, provider: string) => void rows.delete(`${userId}:${provider}`),
-  };
+  const commands = () =>
+    new IntegrationCommandService({
+      credentials: {
+        read: async (userId, provider) => {
+          const envelope = rows.get(`${userId}:${provider}`);
+          return envelope ? (JSON.parse(encryption.decrypt(envelope)) as Record<string, string>) : null;
+        },
+        write: async (userId, provider, values) => void rows.set(`${userId}:${provider}`, encryption.encrypt(JSON.stringify(values))),
+        remove: async (userId, provider) => void rows.delete(`${userId}:${provider}`),
+      },
+      state: stateStore(),
+      audit: { log: async () => undefined, query: async () => [] } as never,
+      rateLimiter: allowAll,
+      testBudget: unlimitedTestBudget,
+      sharedAccess: accessOver(tenancy),
+      googleConnections: null,
+      oauthStates: null,
+      googleConfig: () => null,
+      mapsUsage: async () => null,
+    });
 
   const tokenService = {
     verifyAccessToken: (token: string) => {
@@ -338,6 +353,7 @@ describe("/credentials — the Meta card", () => {
       {
         get(_t, key: string) {
           if (key === "tokenService") return tokenService;
+          if (key === "integrationCommands") return commands();
           if (key === "sharedAccess") return accessOver(tenancy);
           if (key === "auditLogger") return { log: async () => {} };
           return undefined;
@@ -349,12 +365,7 @@ describe("/credentials — the Meta card", () => {
     app.use(
       "/credentials",
       express.Router().use((req, res, next) =>
-        createCredentialsRouter(container, {
-          repo: repo as never,
-          encryption,
-          googleAdsMounted: false,
-          testBudget: { reserveForUser: async () => ({ allowed: true }) },
-        })(req, res, next)
+        createCredentialsRouter(container, { googleAdsMounted: false })(req, res, next)
       )
     );
     server = app.listen(0);

@@ -179,7 +179,7 @@ describe.skipIf(!SAFE_TARGET && !REQUIRED)("Phase 18.3B — allow-list proposals
   });
 
   it("registers a library workflow idempotently, and never takes another row's path", async () => {
-    const input = { userId: ids.requester, name: "Invoice sync", webhookPath: `hook-${STAMP}`, entryRef: `inst:wf-a-${STAMP}`, versionId: "v-1" };
+    const input = { userId: ids.requester, tenantId: scope().tenantId, instanceKey: "inst", name: "Invoice sync", webhookPath: `hook-${STAMP}`, entryRef: `inst:wf-a-${STAMP}`, versionId: "v-1" };
     expect(await allowlist().registerLibraryWorkflow(input)).toEqual({ outcome: "created" });
     expect(await allowlist().registerLibraryWorkflow(input)).toEqual({ outcome: "unchanged" });
     expect(await allowlist().registerLibraryWorkflow({ ...input, versionId: "v-2" })).toEqual({ outcome: "updated" });
@@ -199,13 +199,13 @@ describe.skipIf(!SAFE_TARGET && !REQUIRED)("Phase 18.3B — allow-list proposals
   it("never takes over a path the allow-list already holds for something else", async () => {
     await prisma!.n8nWorkflow.create({ data: { userId: ids.member, name: "Added by hand", webhookPath: `manual-${STAMP}` } });
     expect(
-      await allowlist().registerLibraryWorkflow({ userId: ids.member, name: "Library", webhookPath: `manual-${STAMP}`, entryRef: `inst:wf-m-${STAMP}`, versionId: "v-1" })
+      await allowlist().registerLibraryWorkflow({ userId: ids.member, tenantId: scope().tenantId, instanceKey: "inst", name: "Library", webhookPath: `manual-${STAMP}`, entryRef: `inst:wf-m-${STAMP}`, versionId: "v-1" })
     ).toEqual({ outcome: "conflict" });
     expect(await prisma!.n8nWorkflow.findMany({ where: { userId: ids.member } })).toMatchObject([{ name: "Added by hand", libraryEntryRef: null, libraryVersionId: null }]);
   });
 
   it("leaves one row when two registrations arrive together on two connections", async () => {
-    const input = { userId: ids.approver, name: "Race", webhookPath: `race-${STAMP}`, entryRef: `inst:wf-race-${STAMP}`, versionId: "v-1" };
+    const input = { userId: ids.approver, tenantId: scope().tenantId, instanceKey: "inst", name: "Race", webhookPath: `race-${STAMP}`, entryRef: `inst:wf-race-${STAMP}`, versionId: "v-1" };
     const outcomes = await Promise.all([allowlist().registerLibraryWorkflow(input), allowlist2().registerLibraryWorkflow(input)]);
     expect(outcomes.map((o) => o.outcome).sort()).toEqual(["created", "unchanged"]);
     expect(await prisma!.n8nWorkflow.count({ where: { userId: ids.approver, webhookPath: `race-${STAMP}` } })).toBe(1);

@@ -237,7 +237,16 @@ describe("the tenant writer is operator-only", () => {
     const users = RUNTIME.flatMap(sources).filter((file) =>
       /tenantMembership\.(?:findMany|findFirst)/.test(readFileSync(new URL(file, REPO), "utf8"))
     );
-    expect(users).toEqual(["packages/db/src/repositories/tenant-repository.ts"]);
+    // n8n Phase B.2 adds one list read, of a different kind: the members of ONE
+    // named Organization, for its own owners and admins to manage permissions.
+    expect(users).toEqual([
+      "packages/db/src/repositories/n8n-grant-repository.ts",
+      "packages/db/src/repositories/tenant-repository.ts",
+    ]);
+    const grants = readFileSync(new URL("packages/db/src/repositories/n8n-grant-repository.ts", REPO), "utf8");
+    expect(grants.match(/tenantMembership\.findMany/g)).toHaveLength(1);
+    expect(grants).toMatch(/tenantMembership\.findMany\(\{\s*where: \{ tenantId: scope\.tenantId \},/);
+    expect(grants).not.toMatch(/tenantMembership\.findFirst/);
   });
 
   it("gives that read to the desktop service alone, through one private method", () => {

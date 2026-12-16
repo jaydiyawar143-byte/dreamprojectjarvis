@@ -107,16 +107,14 @@ function normalizeSandboxApiUrl(raw: string): string {
   return url.toString().replace(/\/+$/, "");
 }
 
-export function createN8nSandboxConfig(
-  input: N8nSandboxConfigInput = {},
-  env: NodeJS.ProcessEnv = process.env
-): N8nSandboxConfig {
+/** From exactly what is given (n8n Phase B.4-1). */
+export function createN8nSandboxConfig(input: N8nSandboxConfigInput): N8nSandboxConfig {
   const raw = {
-    apiUrl: input.apiUrl ?? env.N8N_SANDBOX_API_URL,
-    apiKey: input.apiKey ?? env.N8N_SANDBOX_API_KEY,
-    requestTimeoutMs: input.requestTimeoutMs ?? env.N8N_SANDBOX_REQUEST_TIMEOUT_MS,
-    executionTimeoutMs: input.executionTimeoutMs ?? env.N8N_SANDBOX_EXECUTION_TIMEOUT_MS,
-    maxOutputBytes: input.maxOutputBytes ?? env.N8N_SANDBOX_MAX_OUTPUT_BYTES,
+    apiUrl: input.apiUrl,
+    apiKey: input.apiKey,
+    requestTimeoutMs: input.requestTimeoutMs,
+    executionTimeoutMs: input.executionTimeoutMs,
+    maxOutputBytes: input.maxOutputBytes,
   };
 
   const result = sandboxConfigSchema.safeParse(raw);
@@ -138,6 +136,17 @@ export function createN8nSandboxConfig(
   }
 
   return { ...result.data, apiUrl };
+}
+
+/** The deployment's own Sandbox Service, from its operator's N8N_SANDBOX_* variables. */
+export function createN8nSandboxConfigFromEnv(env: NodeJS.ProcessEnv = process.env): N8nSandboxConfig {
+  return createN8nSandboxConfig({
+    apiUrl: env.N8N_SANDBOX_API_URL,
+    apiKey: env.N8N_SANDBOX_API_KEY,
+    requestTimeoutMs: env.N8N_SANDBOX_REQUEST_TIMEOUT_MS as unknown as number | undefined,
+    executionTimeoutMs: env.N8N_SANDBOX_EXECUTION_TIMEOUT_MS as unknown as number | undefined,
+    maxOutputBytes: env.N8N_SANDBOX_MAX_OUTPUT_BYTES as unknown as number | undefined,
+  });
 }
 
 /**

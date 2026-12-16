@@ -22,7 +22,7 @@ export { DesktopAgent } from "./agents/desktop-agent.js";
 export { LocationAgent } from "./agents/location-agent.js";
 // Phase 15 — the marketing workspace agent.
 export { MarketingAgent, marketingPrompt, publishingOffered, type MarketingAgentConfig } from "./agents/marketing-agent.js";
-export { Orchestrator } from "./orchestrator.js";
+export { Orchestrator, REFUSAL_RECOVERY_MESSAGE } from "./orchestrator.js";
 export { MockAIProvider } from "./mock-ai-provider.js";
 export { ToolPlanValidator, ToolPlanParser, ToolDescriptionBuilder } from "./tool-planner.js";
 // S4 — multi-round tool context. One implementation of "what has this turn
@@ -60,6 +60,7 @@ export {
   ANALYSIS_TOOLS,
   MAPS_TOOLS,
   AMBIENT_TOOLS,
+  TRADING_TOOLS,
   INTEGRATION_READ_TOOLS,
   INTEGRATION_WRITE_TOOLS,
   CAPABILITY_TOOLS,

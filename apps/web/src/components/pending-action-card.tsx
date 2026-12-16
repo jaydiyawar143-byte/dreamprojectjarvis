@@ -32,6 +32,8 @@ export interface PendingActionData {
    * person who asked. The server enforces it; this only says so.
    */
   needsIndependentApproval?: boolean;
+  /** A3 — an n8n run as the SERVER recorded it. The only thing shown for one. */
+  n8nRun?: { workflowName: string; workflowId: string; version: string; connection: string; payloadFields: string[] };
   executionResult?: {
     status: string;
     data?: Record<string, unknown>;
@@ -74,12 +76,49 @@ function toolDisplayName(toolId: string): string {
     "memory.correct": "Correct Memory",
     "memory.forget": "Forget Memory",
     "memory.forget_all": "Forget All Memories",
+    "n8n.trigger": "Run n8n workflow",
   };
   return map[normalized] ?? toolId;
 }
 
 function paramValue(v: unknown): string {
   return String(v ?? "");
+}
+
+/** A3 — an n8n run: the server's record, never a label from the parameters. */
+function renderN8nRun(run: PendingActionData["n8nRun"], awaitingOthers: boolean): React.ReactNode {
+  if (!run) {
+    return (
+      <p className="text-xs text-amber-300/90">
+        The workflow could not be verified, so confirming will not run it. Reject it and ask again.
+      </p>
+    );
+  }
+  const lines: Array<[string, string]> = [
+    ["Workflow", run.workflowName],
+    ["Workflow id", run.workflowId],
+    ["Version", run.version],
+    ["Connection", run.connection],
+    // Quoted and labelled, as core's lines are: the request's own words.
+    [
+      "Payload field names (from the request, not verified)",
+      run.payloadFields.map((name) => (name === "…" ? name : `"${name.replace(/"/g, "'")}"`)).join(", ") || "none",
+    ],
+  ];
+  return (
+    <>
+      {lines.map(([label, value]) => (
+        <div key={label} className="text-sm text-gray-200 break-all">
+          <span className="text-gray-400">{label}: </span>
+          {value}
+        </div>
+      ))}
+      <p className="text-sm text-amber-200">
+        {`${awaitingOthers ? "Nothing runs until another owner or admin approves it. After that, confirming" : "Confirming"} will trigger the workflow "${run.workflowName}".`}
+      </p>
+      <p className="text-xs text-gray-400">Only this Confirm button runs it. Typing a reply does not.</p>
+    </>
+  );
 }
 
 function renderProposalParams(p: Record<string, unknown>): React.ReactNode {
@@ -112,6 +151,20 @@ function renderProposalParams(p: Record<string, unknown>): React.ReactNode {
     </>
   );
 }
+
+/** A3 — a workflow run whose Confirm got no clear answer: it may have run. */
+const RUN_OUTCOME_UNKNOWN =
+  "The answer did not arrive, so this workflow may have run. Do not ask for it again until you have checked the n8n execution log.";
+/** The server's refusals that say this request ran nothing. */
+const NOTHING_RAN = new Set([
+  "PENDING_ACTION_NOT_FOUND",
+  "PENDING_ACTION_MISMATCH",
+  "PENDING_ACTION_ALREADY_RESOLVED",
+  "PENDING_ACTION_NEEDS_INDEPENDENT_APPROVAL",
+  "VOICE_NOT_ALLOWED",
+  "INVALID_REQUEST",
+  "AUTHENTICATION_REQUIRED",
+]);
 
 export function PendingActionCard({
   pendingAction,
@@ -187,7 +240,12 @@ export function PendingActionCard({
       }
 
       const code = res.error?.code ?? "";
-      if (code === "PENDING_ACTION_NOT_FOUND") {
+      // A3 — anything else (no answer, a server error) cannot say a workflow
+      // did not run, so it is not called a failure.
+      if (pendingAction.toolId === "n8n.trigger" && !NOTHING_RAN.has(code)) {
+        setUi("uncertain");
+        setMessage(RUN_OUTCOME_UNKNOWN);
+      } else if (code === "PENDING_ACTION_NOT_FOUND") {
         setUi("failed");
         setMessage("This action has expired or was already processed.");
       } else if (code === "PENDING_ACTION_NEEDS_INDEPENDENT_APPROVAL") {
@@ -200,6 +258,11 @@ export function PendingActionCard({
         setMessage(res.error?.message || "Failed to confirm.");
       }
     } catch {
+      if (pendingAction.toolId === "n8n.trigger") {
+        setUi("uncertain");
+        setMessage(RUN_OUTCOME_UNKNOWN);
+        return;
+      }
       setUi("failed");
       setMessage("Network error. Please try again.");
     }
@@ -232,6 +295,11 @@ export function PendingActionCard({
     pendingAction.riskLevel === "FINANCIAL";
 
   const showButtons = ui === "idle" && !expired;
+  // A3 — a run the server could not verify cannot be run, so no Confirm is offered.
+  const unverifiedRun = pendingAction.toolId === "n8n.trigger" && !pendingAction.n8nRun;
+  // The approval chain, from the server's record only.
+  const awaitingOthers = pendingAction.needsIndependentApproval === true && pendingAction.state !== "APPROVED";
+  const approvedByOthers = pendingAction.needsIndependentApproval === true && pendingAction.state === "APPROVED";
   const isExecuted = ui === "completed" && message?.includes("successfully");
 
   return (
@@ -293,6 +361,8 @@ export function PendingActionCard({
 
       {/* Parameters */}
       <div className="space-y-1">
+        {pendingAction.toolId === "n8n.trigger" ? renderN8nRun(pendingAction.n8nRun, awaitingOthers) : (
+        <>
         {pendingAction.params.name != null && (
           <div className="text-sm text-gray-200">
             <span className="text-gray-400">Name: </span>
@@ -324,12 +394,19 @@ export function PendingActionCard({
             {paramValue(pendingAction.params.campaignId)}
           </div>
         )}
+        </>
+        )}
       </div>
 
-      {pendingAction.needsIndependentApproval && ui === "idle" && !expired && !message && (
+      {awaitingOthers && ui === "idle" && !expired && !message && (
         <p data-testid="pending-action-needs-approver" className="text-xs text-amber-300/90">
           Needs approval from another owner or admin of your organization. Once
           they approve it on their Approvals page, confirm here to run it.
+        </p>
+      )}
+      {approvedByOthers && ui === "idle" && !expired && !message && (
+        <p data-testid="pending-action-approved" className="text-xs text-emerald-300/90">
+          Approved by another owner or admin of your organization. Confirm to run it.
         </p>
       )}
 
@@ -363,14 +440,16 @@ export function PendingActionCard({
       {/* PENDING_APPROVAL state: Confirm + Reject buttons */}
       {showButtons && (
         <div className="flex gap-2 pt-1">
-          <button
-            data-testid="confirm-button"
-            onClick={handleConfirm}
-            className="flex items-center gap-1 rounded bg-green-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-green-600 transition-colors"
-          >
-            <CheckCircle2 size={13} />
-            Confirm
-          </button>
+          {!unverifiedRun && (
+            <button
+              data-testid="confirm-button"
+              onClick={handleConfirm}
+              className="flex items-center gap-1 rounded bg-green-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-green-600 transition-colors"
+            >
+              <CheckCircle2 size={13} />
+              Confirm
+            </button>
+          )}
           <button
             data-testid="reject-button"
             onClick={handleReject}
@@ -391,7 +470,8 @@ export function PendingActionCard({
       )}
 
       {/* FAILED state: Retry */}
-      {ui === "failed" && !expired && (
+      {/* A3 — never for a workflow run: an approval is spent once. */}
+      {ui === "failed" && !expired && pendingAction.toolId !== "n8n.trigger" && (
         <button
           data-testid="retry-button"
           onClick={() => {

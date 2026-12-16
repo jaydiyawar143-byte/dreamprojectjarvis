@@ -39,7 +39,7 @@
 // check, same approval gate.
 // ---------------------------------------------------------------------------
 
-import { JARVIS_TASK_CREATOR, capabilityRefForTool, type Role, type TaskStatus, type WorkflowRunReader } from "@jarvis/core";
+import { JARVIS_TASK_CREATOR, N8N_TRIGGER_TOOL_ID, capabilityRefForTool, type Role, type TaskStatus, type WorkflowRunReader } from "@jarvis/core";
 import { DEFAULT_TOOL_EXECUTION_TIMEOUT_MS } from "@jarvis/tools";
 import type { PrismaTaskRepository, TaskRecord } from "@jarvis/db";
 import type { TaskService } from "./task-service.js";
@@ -685,6 +685,15 @@ export class TaskSchedulerService {
         );
       }
       return { taskId: task.id, outcome: "not_planned", detail: plan.reason };
+    }
+
+    // A3 — nobody is present at a scheduled run, and a workflow runs only from a
+    // person's own confirmation. Its words never spend an earlier approval.
+    if (plan.toolId === N8N_TRIGGER_TOOL_ID) {
+      const reason = "A scheduled run cannot trigger a workflow: confirm it on screen instead.";
+      const started = await this.deps.taskService.startTask(task.userId, task.id);
+      if (started.ok) await this.deps.taskService.failTask(task.userId, task.id, reason);
+      return { taskId: task.id, outcome: "execution_refused", detail: reason };
     }
 
     const result = await this.deps.execution.executeTask(task.userId, task.id, {

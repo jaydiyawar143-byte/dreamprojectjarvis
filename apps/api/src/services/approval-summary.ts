@@ -18,6 +18,9 @@ import {
   isGoogleWriteAction,
   parseComputerControlRequest,
   readComputerControlApprovalRecord,
+  type N8nApprovalBinding,
+  n8nApprovedRun,
+  n8nApprovedRunLines,
 } from "@jarvis/core";
 import { clientWritePlan } from "./client-views.js";
 
@@ -65,8 +68,12 @@ function formatMoney(amount: unknown, currency?: unknown): string {
  */
 export function buildApprovalSummary(
   toolId: string,
-  params: Record<string, unknown>
+  params: Record<string, unknown>,
+  /** A3 — the destination the approval store recorded, for n8n.trigger. */
+  binding?: N8nApprovalBinding
 ): ApprovalSummary {
+  if (toolId === "n8n.trigger") return buildN8nTriggerSummary(params, binding);
+
   // Phase 19.1 — browser and desktop actions have their own value-free
   // summary. The generic loop below echoes scalar parameters, which would put
   // `browser.type`'s text or a submitted field value on the approval screen.
@@ -203,6 +210,27 @@ export function buildApprovalSummary(
         ],
       };
     }
+    // n8n Phase B.3 — who may use a workflow. The names are part of the
+    // parameters, and the tool refuses unless they match the record.
+    case "n8n.access.add":
+    case "n8n.access.review":
+    case "n8n.access.revoke": {
+      const workflow = typeof params.workflowName === "string" ? params.workflowName : "the workflow";
+      const member = typeof params.memberName === "string" ? params.memberName : null;
+      const actionSummary =
+        toolId === "n8n.access.add"
+          ? `Add the workflow "${workflow}" to your own automations. Nothing runs; each run still needs your approval.`
+          : toolId === "n8n.access.revoke"
+            ? `Remove the workflow "${workflow}" from ${member ?? "the member"}'s automations.`
+            : params.decision === "reject"
+              ? `Reject ${member ?? "the member"}'s request for the workflow "${workflow}".`
+              : `Give ${member ?? "the member"} the workflow "${workflow}". This approves no run.`;
+      return {
+        actionSummary,
+        targetResource: workflow,
+        detailLines: [{ label: "Workflow", value: workflow }, ...(member ? [{ label: "Member", value: member }] : [])],
+      };
+    }
     default:
       break;
   }
@@ -213,6 +241,25 @@ export function buildApprovalSummary(
     }.`,
     accountRedacted,
     detailLines,
+  };
+}
+
+/**
+ * A3 — an n8n run, described from the destination the SERVER recorded. Never
+ * the webhook path or an address, and the payload by field name only.
+ */
+function buildN8nTriggerSummary(params: Record<string, unknown>, binding?: N8nApprovalBinding): ApprovalSummary {
+  if (!binding) {
+    return {
+      actionSummary: "This n8n run has no recorded destination, so it cannot run. Reject it and ask again.",
+      detailLines: [{ label: "Action", value: "n8n.trigger" }],
+    };
+  }
+  const run = n8nApprovedRun(binding, params);
+  return {
+    actionSummary: `Run the n8n workflow "${run.workflowName}" once. It may act outside JARVIS and cannot be undone.`,
+    targetResource: run.workflowName,
+    detailLines: n8nApprovedRunLines(run),
   };
 }
 

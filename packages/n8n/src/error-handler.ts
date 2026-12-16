@@ -1,4 +1,6 @@
 import { JarvisError } from "@jarvis/core";
+import { N8N_MAX_SUMMARY_LENGTH } from "./config.js";
+import type { N8nDestinationError } from "./outbound.js";
 
 // ---------------------------------------------------------------------------
 // n8n error classification (Sprint 5.4)
@@ -33,6 +35,8 @@ export interface ClassifiedN8nError {
   sideEffectPossible: boolean;
   message: string;
   httpStatus?: number;
+  /** n8n Phase B.4-1 — set when JARVIS itself refused the reply. */
+  reason?: "REDIRECT_REFUSED" | "RESPONSE_TOO_LARGE" | "DESTINATION_PROHIBITED" | "DNS_FAILED" | "CONNECTION_FAILED";
 }
 
 interface N8nErrorBody {
@@ -53,7 +57,8 @@ export function classifyN8nError(status: number, body: unknown): ClassifiedN8nEr
     message = body;
   }
 
-  const safeMessage = redactSensitiveInfo(message);
+  // The other side's words, bounded: they reach a person and a stored run.
+  const safeMessage = redactSensitiveInfo(message).slice(0, N8N_MAX_SUMMARY_LENGTH);
   const base = { message: safeMessage, httpStatus: status };
 
   // 401/403 from n8n means our API key is wrong or revoked. The request was
@@ -103,9 +108,50 @@ export function classifyTransportError(err: unknown, transmitted: boolean): Clas
     // A request that never left the process cannot have started a workflow;
     // one that was transmitted might have.
     sideEffectPossible: transmitted,
+    // No address at all: a trigger URL carries the webhook path.
     message: redactSensitiveInfo(
-      isAbort ? "n8n request timed out" : `n8n request failed: ${raw}`
+      isAbort ? "n8n request timed out" : `n8n request failed: ${raw.replace(/\bhttps?:\/\/\S+/gi, "[address]")}`
     ),
+  };
+}
+
+/**
+ * A 3xx. It is never followed, and neither its target nor its body is repeated.
+ * For a trigger the outcome is uncertain: a workflow may answer with a redirect
+ * after it has run.
+ */
+export function redirectRefusedError(status: number, sideEffectPossible: boolean): ClassifiedN8nError {
+  return {
+    code: "INVALID_REQUEST",
+    reason: "REDIRECT_REFUSED",
+    retryable: false,
+    sideEffectPossible,
+    httpStatus: status,
+    message: "n8n answered with a redirect, which JARVIS does not follow. Check that the configured n8n address is its final one.",
+  };
+}
+
+/** A successful reply too large to read. No status: the body is what is unusable. */
+export function responseTooLargeError(): ClassifiedN8nError {
+  return {
+    code: "INVALID_REQUEST",
+    reason: "RESPONSE_TOO_LARGE",
+    retryable: false,
+    sideEffectPossible: false,
+    message: "n8n's reply was larger than JARVIS reads, so none of it was used.",
+  };
+}
+
+const DESTINATION_REASONS = { prohibited: "DESTINATION_PROHIBITED", dns: "DNS_FAILED", connection: "CONNECTION_FAILED" } as const;
+
+/** The guarded transport's refusal. Its message is already a fixed sentence. */
+export function destinationFailure(error: N8nDestinationError, sideEffectPossible: boolean): ClassifiedN8nError {
+  return {
+    code: "NETWORK_ERROR",
+    reason: DESTINATION_REASONS[error.kind],
+    retryable: false,
+    sideEffectPossible,
+    message: error.message,
   };
 }
 

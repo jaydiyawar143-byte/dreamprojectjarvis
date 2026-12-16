@@ -1,0 +1,1225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Proposal builder</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@300;400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--sea:#0a2540;--sky:#8fd3ff;--pink:#ff5c8a;--bg:light-dark(#eef3f8,#06182b);--card:light-dark(#fff,#0f2c4a);--ink:light-dark(#0a2540,#e8f1fa);--mute:light-dark(#5a6b80,#9db3c9);--line:light-dark(#d5dfe9,#1f4166);--field:light-dark(#f7fafc,#0a2240);--on:light-dark(#0a2540,#8fd3ff);--onInk:light-dark(#fff,#0a2540)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Hanken Grotesk",system-ui,sans-serif;overflow-x:clip}
+button,input,select,textarea{font:inherit;font-size:16px;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--pink);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{background:var(--sea);color:#fff;padding:16px clamp(16px,3vw,32px)}
+header .in{max-width:1440px;margin:auto;display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
+header h1{margin:0;font-weight:300;font-size:clamp(26px,3.4vw,40px);line-height:1.05}
+header h1 b{font-weight:700;color:var(--sky)}
+header p{margin:4px 0 0;color:#b9cde0;font-size:15px}
+.acts{display:flex;flex-wrap:wrap;gap:8px}
+.btn{min-height:44px;padding:0 14px;border-radius:10px;border:1px solid #33557a;background:#123559;color:#fff;font-weight:600;display:inline-flex;align-items:center;justify-content:center;text-decoration:none}
+.btn.hot{background:var(--pink);border-color:var(--pink)}
+.btn:hover{filter:brightness(1.12)}
+.btn:disabled{opacity:.55;cursor:wait}
+#live{font-size:13px;color:#b9cde0}
+</style>
+<div id="connecting" style="position:fixed;inset:0;z-index:50;display:grid;place-items:center;background:var(--bg);color:var(--ink);font-size:16px">JARVIS se connect ho raha hai…</div>
+<header><div class="in">
+  <div><h1>Proposal <b>builder</b></h1><p>Call pe client se baat karo, options tick karo — proposal right side pe ready. <span id="live"></span></p></div>
+  <div class="acts">
+    <button class="btn" id="bNew">New</button>
+    <button class="btn" id="bSave">Save</button>
+    <button class="btn" id="bWa">Copy WhatsApp</button>
+    <button class="btn hot" id="bPdf">PDF</button>
+    <button class="btn hot" id="bDoc">Word</button>
+    <button class="btn hot" id="bGdoc" hidden>Google Doc</button>
+  </div>
+</div></header>
+
+<style>
+main{max-width:1440px;margin:auto;padding:20px clamp(12px,2.5vw,32px) 60px;display:grid;grid-template-columns:minmax(0,1fr);gap:20px}
+@media(min-width:1050px){main{grid-template-columns:minmax(0,460px) minmax(0,1fr)}#paperWrap{position:sticky;top:12px;max-height:calc(100vh - 24px);overflow:auto}}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
+.panel h2{margin:0 0 10px;font-size:18px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.panel h2 small{font-weight:400;color:var(--mute);font-size:13px}
+label{display:block;font-size:14px;color:var(--mute);margin:8px 0 4px}
+input,select,textarea{width:100%;min-height:44px;padding:8px 10px;border-radius:9px;border:1px solid var(--line);background:var(--field)}
+textarea{min-height:70px;resize:vertical}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 10px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{min-height:40px;padding:6px 12px;border-radius:20px;border:1px solid var(--line);background:transparent;font-size:14px;text-align:left}
+.chip[aria-pressed=true]{background:var(--on);color:var(--onInk);border-color:var(--on)}
+.brands{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.brands button{background:#fff;border:2px solid var(--line);border-radius:12px;padding:10px;min-height:64px;display:grid;place-items:center}
+.brands button[aria-pressed=true]{border-color:var(--pink);box-shadow:0 0 0 2px var(--pink)}
+.brands img{max-width:100%;max-height:44px}
+.brands .sq img{max-height:56px}
+.ai{border-color:var(--pink)}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.sbtn{min-height:44px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:transparent;font-weight:600}
+.sbtn.hot{background:var(--pink);border-color:var(--pink);color:#fff}
+.sbtn:disabled{opacity:.55;cursor:wait}
+.status{font-size:14px;color:var(--mute);margin:8px 0 0;min-height:1em}
+.mlist{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.mlist button{text-align:left;min-height:44px;border-radius:9px;border:1px solid var(--line);background:transparent;padding:6px 10px;font-size:14px}
+.mlist button small{display:block;color:var(--mute);font-size:12px}
+</style>
+<main>
+<section id="ctl">
+
+  <div class="panel ai" hidden>
+    <h2>Quick fill <small>call notes se proposal bharo</small></h2>
+    <label for="aiNotes">Call notes (Hindi / English / Hinglish — kuch bhi)</label>
+    <textarea id="aiNotes" placeholder="e.g. Rahul, Legaacy Reaalty Noida, real estate. Leads kam aa rahe, insta pe 20 reels chahiye, meta ads, 3 mahine, budget 35k/month"></textarea>
+    <div class="row">
+      <button class="sbtn hot" id="bAi">AI se bharo</button>
+      <button class="sbtn" id="bGran">Granola se meeting laao</button>
+    </div>
+    <div class="mlist" id="mlist"></div>
+    <p class="status" id="aiStatus"></p>
+  </div>
+
+  <div class="panel">
+    <h2>Brand &amp; logo <small>proposal ki theme isi se banegi</small></h2>
+    <div class="brands" id="brands"></div>
+  </div>
+
+<style>
+.logoup{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:4px}
+.logoup img{max-height:48px;max-width:140px;background:#fff;border-radius:6px;padding:3px}
+.logoup input[type=file]{min-height:44px;padding:8px;font-size:14px;flex:1}
+.cr{display:flex;gap:14px;flex-wrap:wrap}
+[hidden]{display:none!important}
+</style>
+<style>
+.mk{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.mk input{width:90px}
+.dim{opacity:.45;pointer-events:none}
+.sum{font-size:14px;margin:8px 0 0;padding:8px 10px;border-radius:9px;background:var(--field);border:1px solid var(--line)}
+</style>
+  <div class="panel">
+    <h2>White-label &amp; mediator</h2>
+    <label class="tg"><input type="checkbox" id="wlOn"><span><b>White-label proposal</b> — Digital One Box / CallVexo / LeadVexo ka naam, logo, address, bank details aur social links nahi aayenge</span></label>
+    <div id="wlBox" hidden>
+      <p class="note">Mediator / partner ki details (optional) — bharoge to proposal unke naam se jayega, khaali chhodoge to bina kisi company naam ke.</p>
+      <div class="two">
+        <div><label for="wlName">Partner company name</label><input id="wlName" data-wl="name" placeholder="e.g. Growth Partners"></div>
+        <div><label for="wlPhone">Partner WhatsApp / phone</label><input id="wlPhone" data-wl="phone" inputmode="tel"></div>
+        <div><label for="wlEmail">Partner email</label><input id="wlEmail" data-wl="email" inputmode="email"></div>
+        <div><label for="wlSite">Partner website</label><input id="wlSite" data-wl="site" inputmode="url"></div>
+      </div>
+      <label for="wlLogo">Partner logo</label>
+      <div class="logoup"><span id="wlLogoPrev"></span><input id="wlLogo" type="file" accept="image/png,image/jpeg,image/webp"><button class="link" id="wlLogoDel" hidden>Remove</button></div>
+    </div>
+    <label for="mkIn">Price markup % <small>(mediator ke kehne pe sab prices badhao)</small></label>
+    <div class="mk" id="mkChips"></div>
+    <p class="sum" id="mkSum" hidden></p>
+  </div>
+
+  <div class="panel">
+    <h2>Client &amp; project details</h2>
+    <div class="two">
+      <div><label for="cName">Contact person</label><input id="cName" placeholder="Vivek Parshor"></div>
+      <div><label for="cCo">Company / project</label><input id="cCo" placeholder="BaseForever"></div>
+      <div><label for="cCity">City / market</label><input id="cCity" placeholder="Noida"></div>
+      <div><label for="cPhone">Client WhatsApp no.</label><input id="cPhone" inputmode="tel" placeholder="98xxxxxxxx"></div>
+      <div><label for="cWeb">Project website</label><input id="cWeb" inputmode="url" placeholder="www.project.com"></div>
+      <div><label for="cStatus">Project status</label><select id="cStatus"></select></div>
+    </div>
+    <input id="cStatusX" placeholder="Apna status likho" hidden style="margin-top:8px">
+    <label for="cInd">Industry</label>
+    <select id="cInd"></select>
+    <input id="cIndX" placeholder="Industry likho — e.g. Jewellery brand" hidden style="margin-top:8px">
+    <label for="pTitle">Proposal title</label>
+    <select id="pTitle"></select>
+    <input id="pTitleX" placeholder="Apna title likho" hidden style="margin-top:8px">
+    <label for="cLogo">Project / client logo</label>
+    <div class="logoup"><span id="cLogoPrev"></span><input id="cLogo" type="file" accept="image/png,image/jpeg,image/webp"><button class="link" id="cLogoDel" hidden>Remove</button></div>
+    <div class="two">
+      <div><label for="cBy">Salesperson (client contact)</label><select id="cBy"></select></div>
+      <div><label>Proposal created by</label><div class="cr" id="creators"></div></div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>Client ki problems <small>tap to select</small></h2>
+    <div class="chips" id="pains"></div>
+    <label for="cPainX">Kuch aur jo client ne bola (English me — proposal me jayega)</label>
+    <textarea id="cPainX" placeholder="e.g. Videos needed in 14 languages"></textarea>
+  </div>
+
+<style>
+.opts{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;width:100%}
+.tabs button{min-height:44px;border-radius:10px;border:1px solid var(--line);background:transparent;font-weight:600;font-size:14px;line-height:1.2}
+.tabs button small{display:block;font-weight:400;color:var(--mute);font-size:12px}
+.tabs button[aria-pressed=true]{background:var(--on);color:var(--onInk);border-color:var(--on)}
+.tabs button[aria-pressed=true] small{color:inherit;opacity:.8}
+#onames input{min-height:40px;font-size:14px;padding:6px 8px;text-align:center}
+.svc .ed textarea,.svc .ed .full{grid-column:1/3}
+.svc .ed select{min-height:40px;padding:6px 8px}
+.pk{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:12px}
+.pk button{min-height:44px;border-radius:10px;border:1px solid var(--line);background:transparent;font-weight:600;font-size:14px}
+.pk button:hover{border-color:var(--pink)}
+details.cat{border-top:1px solid var(--line);padding:6px 0}
+details.cat summary{min-height:40px;display:flex;align-items:center;justify-content:space-between;font-weight:700;cursor:pointer;list-style:none}
+details.cat summary::after{content:"+";font-size:20px;color:var(--mute)}
+details.cat[open] summary::after{content:"–"}
+details.cat summary b{background:var(--pink);color:#fff;border-radius:10px;padding:0 8px;font-size:13px;margin-left:auto;margin-right:10px}
+.svc{border:1px solid var(--line);border-radius:11px;padding:8px 10px;margin:6px 0;display:grid;grid-template-columns:26px minmax(0,1fr) auto;gap:2px 10px;align-items:center}
+.svc.on{border-color:var(--pink);box-shadow:inset 0 0 0 1px var(--pink)}
+.svc input[type=checkbox]{width:22px;height:22px;min-height:0;accent-color:var(--pink)}
+.svc .nm{font-weight:600;cursor:pointer;margin:0;color:inherit;font-size:15px;line-height:1.3}
+.svc .nm small{display:block;font-weight:400;color:var(--mute);font-size:13px}
+.svc .pr{font-weight:600;white-space:nowrap;font-size:14px;text-align:right}
+.svc .ed{grid-column:2/4;display:none;gap:8px;grid-template-columns:minmax(0,1fr) 84px;margin-top:6px}
+.svc.on .ed,.editing .svc .ed{display:grid}
+.svc .ed input{min-height:40px;padding:6px 8px}
+.svc .ed .hint{grid-column:1/3;font-size:12px;color:var(--mute)}
+.qty{grid-column:1/3;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+.qty label{margin:0;font-size:11px;text-align:center}
+.qty input{text-align:center;padding:4px;min-height:40px}
+.tag{font-size:11px;font-weight:700;color:#b45309;background:#fef3c7;border-radius:6px;padding:1px 6px;margin-left:4px;vertical-align:middle}
+.note{font-size:13px;color:var(--mute);margin:6px 0 0}
+.link{background:none;border:0;color:var(--pink);font-weight:600;font-size:14px;min-height:32px;padding:0}
+#q{margin-bottom:6px}
+.tg{display:flex;gap:10px;align-items:flex-start;padding:6px 0;font-size:14px;color:var(--ink);margin:0}
+.tg input{width:20px;height:20px;min-height:0;flex:none;margin-top:2px;accent-color:var(--pink)}
+</style>
+  <div class="panel" id="svcPanel">
+    <h2>Services <button class="link" id="bEditP">Edit rates</button></h2>
+    <div class="opts">
+      <label class="tg" style="margin:0"><input type="checkbox" id="optOn"><b>3 options do</b>&nbsp;(Basic / Recommended / Premium)</label>
+      <div class="tabs" id="tabs" hidden></div>
+      <div class="tabs" id="onames" hidden></div>
+    </div>
+    <div class="pk" id="pkgs"></div>
+    <input id="q" type="search" placeholder="Service search karo — e.g. zoom, telegram, video" aria-label="Search services">
+    <div id="svcs"></div>
+    <p class="note">Rates aapke purane proposals se. <span class="tag">CHECK RATE</span> wale sample hain — "Edit rates" se badlo, poori team ke liye save honge. Social media me quantity default se zyada karoge to extra content ka charge apne aap judega.</p>
+  </div>
+
+  <div class="panel">
+    <h2>Extra work rate card</h2>
+    <p class="note" style="margin-top:0">Proposal me alag section banta hai — sirf rate dikhte hain, total me add nahi hote. Rates "Edit rates" aur extra content rates se aate hain.</p>
+    <div id="rcList" style="display:flex;flex-direction:column;gap:4px"></div>
+  </div>
+
+  <div class="panel">
+    <h2>Pricing</h2>
+    <div class="two">
+      <div><label for="tMonths">Contract (months)</label><select id="tMonths"><option>1</option><option selected>3</option><option>6</option><option>12</option></select></div>
+      <div><label for="tDisc">Discount %</label><input id="tDisc" type="number" min="0" max="90" value="0"></div>
+      <div><label for="tGst">GST</label><select id="tGst"><option value="18">+18% GST</option><option value="0">Exclusive of GST (mention only)</option><option value="-1">Don't mention GST</option></select></div>
+      <div><label for="tValid">Valid for (days)</label><input id="tValid" type="number" min="1" value="15"></div>
+    </div>
+    <label for="tNote">Special offer / note</label>
+    <textarea id="tNote" placeholder="e.g. First month landing page free"></textarea>
+  </div>
+
+  <div class="panel">
+    <h2>Proposal sections</h2>
+    <div id="secs"></div>
+    <label for="pAbout" hidden>Project ke baare me (website / client ke pitch se 2–4 line paste karo)</label>
+    <textarea hidden id="pAbout" placeholder="e.g. Legaacy Reaalty builds premium 2 & 3 BHK homes in Greater Noida; new project launching March 2027."></textarea>
+    <div class="row" hidden><button class="sbtn hot" id="bOver">AI se overview likho</button></div>
+    <p class="status" id="overStatus"></p>
+    <label for="pOver">Executive overview <small>(khaali chhodo to auto likhega)</small></label>
+    <textarea id="pOver" placeholder="Auto-written from selected services" rows="5"></textarea>
+  </div>
+
+  <div class="panel">
+    <h2>Terms &amp; conditions</h2>
+    <div id="terms"></div>
+    <label for="tExtra">Extra term</label>
+    <textarea id="tExtra" placeholder="e.g. Delivery timeline 15 working days"></textarea>
+  </div>
+
+<style>
+details.set summary{min-height:44px;display:flex;align-items:center;font-weight:700;font-size:18px;cursor:pointer;list-style:none;justify-content:space-between}
+details.set summary::after{content:"+";color:var(--mute);font-size:22px}
+details.set[open] summary::after{content:"–"}
+.qr{margin-top:10px;display:flex;gap:12px;align-items:center}
+.qr img{width:96px;height:96px;background:#fff;border-radius:8px;padding:4px}
+.saved{display:flex;flex-direction:column;gap:6px}
+.saved div{display:flex;gap:8px;align-items:center;justify-content:space-between;border:1px solid var(--line);border-radius:9px;padding:6px 10px;font-size:14px}
+.saved button{min-height:36px;border-radius:8px;border:1px solid var(--line);background:transparent;padding:0 10px;font-size:14px}
+</style>
+  <div class="panel">
+    <details class="set" id="setBox">
+      <summary>Company, payment &amp; extra rates</summary>
+      <p class="note" id="setNote">Ye details poori team ke liye ek jagah save hoti hain.</p>
+      <div class="two">
+        <div><label for="pAccName">Account name</label><input id="pAccName" data-pay="accName" placeholder="Digital One Box Pvt Ltd"></div>
+        <div><label for="pBank">Bank</label><input id="pBank" data-pay="bank" placeholder="HDFC Bank"></div>
+        <div><label for="pAccNo">Account no.</label><input id="pAccNo" data-pay="accNo"></div>
+        <div><label for="pIfsc">IFSC</label><input id="pIfsc" data-pay="ifsc"></div>
+        <div><label for="pUpi">UPI ID</label><input id="pUpi" data-pay="upi" placeholder="name@okhdfcbank"></div>
+        <div><label for="pGst">GSTIN</label><input id="pGst" data-pay="gstin"></div>
+      </div>
+      <label for="pAddr">Digital One Box address</label>
+      <textarea id="pAddr" data-co="address" placeholder="Office address"></textarea>
+      <label>Sales team (naam + WhatsApp number)</label>
+      <div id="teamRows"></div>
+      <button class="link" id="teamAdd">+ Salesperson add karo</button>
+      <label for="socBrand">Social media links — brand</label>
+      <select id="socBrand"><option value="dob">Digital One Box</option><option value="callvexo">CallVexo</option><option value="leadvexo">LeadVexo</option></select>
+      <div class="two" id="socRows"></div>
+      <label for="pWa">Company WhatsApp (accept link isi pe aayega)</label>
+      <input id="pWa" data-pay="wa" inputmode="tel" placeholder="917223927732">
+      <div class="qr" id="qrPrev"></div>
+      <label>Extra content rate (default quantity se upar har item ka)</label>
+      <div class="qty" id="xRates"></div>
+    </details>
+  </div>
+
+  <div class="panel">
+    <h2>Client ko bhejo</h2>
+    <div class="row" style="margin-top:0">
+      <button class="sbtn hot" id="bPdf2">1. PDF download</button>
+      <a class="btn" id="waLink" href="https://wa.me/" target="_blank" rel="noopener">2. WhatsApp kholo</a>
+    </div>
+    <p class="note">WhatsApp me message ready hoga — downloaded PDF attach karke bhej do.</p>
+    <p class="status" id="gdocOut"></p>
+  </div>
+
+  <div class="panel">
+    <h2>Saved proposals</h2>
+    <div class="saved" id="saved"></div>
+  </div>
+</section>
+
+<style>
+#paperWrap{min-width:0}
+#paper{background:#fff;color:#1f2933;max-width:820px;margin:auto;box-shadow:0 10px 40px #0a254033;font:15px/1.55 "Hanken Grotesk",Arial,sans-serif;color-scheme:light}
+.pp{padding:40px 46px 34px}
+.pbar{height:10px}
+.phead{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap}
+.phead img{max-height:56px;max-width:300px}
+.phead img.sq{max-height:96px}
+.phead .meta{font-size:13px;color:#5a6b80;text-align:right}
+.ptitle{font-size:34px;line-height:1.08;font-weight:700;margin:30px 0 6px;letter-spacing:-.01em}
+.psub{font-size:20px;font-weight:600;margin:0 0 6px}
+.pline{color:#5a6b80;font-size:14px;margin:0}
+#paper h3{font-size:19px;margin:28px 0 10px;padding-bottom:6px;border-bottom:2px solid}
+#paper p{margin:0 0 8px}
+#paper ul{margin:4px 0 8px;padding-left:20px}
+#paper li{margin:2px 0}
+#paper .sv{border:1px solid #e3ebf3;border-radius:10px;padding:12px 16px;margin-bottom:10px;break-inside:avoid;page-break-inside:avoid}
+#paper .sv h4{margin:0 0 4px;font-size:16px;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
+#paper .sv h4 span{white-space:nowrap}
+#paper .sv small{color:#5a6b80}
+#paper table{width:100%;border-collapse:collapse;font-size:14px;margin:4px 0 6px}
+#paper th{color:#fff;text-align:left;padding:8px;font-weight:600}
+#paper td{padding:8px;border-bottom:1px solid #e3ebf3;vertical-align:top}
+#paper td:not(:first-child),#paper th:not(:first-child){text-align:right}
+#paper table.kv td:last-child{text-align:left}
+#paper table.kv td:first-child{font-weight:600;width:30%}
+#paper tr.tot td{font-weight:700}
+#paper tr{page-break-inside:avoid;break-inside:avoid}
+#paper .tnote{font-size:13px;color:#5a6b80}
+#paper .big{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:10px 0 14px}
+#paper .big div{border-radius:10px;padding:12px 14px}
+#paper .big b{display:block;font-size:22px;line-height:1.2}
+#paper .big small{color:#5a6b80;font-size:13px}
+#paper .steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}
+#paper .steps div{border-left:3px solid;padding:4px 10px;font-size:14px;break-inside:avoid}
+#paper .steps b{display:block}
+#paper .empty{color:#8a98a8;font-style:italic}
+#paper .payq{display:flex;gap:16px;align-items:center;margin-top:10px}
+#paper .payq img{width:120px;height:120px}
+#paper .acc{display:inline-block;margin:6px 0 12px;padding:10px 16px;border-radius:10px;color:#fff;font-weight:700;text-decoration:none}
+#paper .sign{display:grid;grid-template-columns:1fr 1fr;gap:30px;margin-top:30px;font-size:13px;color:#5a6b80}
+#paper .sign div{border-top:1px solid #9aa8b6;padding-top:6px}
+#paper .phead .clogo{display:block;max-height:60px;max-width:170px;margin:0 0 8px auto}
+#paper .soc{display:flex;flex-wrap:wrap;gap:8px 18px}
+#paper .soc a{display:inline-flex;align-items:center;gap:7px;color:#1f2933;text-decoration:none;font-size:14px}
+#paper .soc img{width:20px;height:20px}
+#paper .pfoot{margin-top:30px;font-size:12px;color:#5a6b80;border-top:1px solid #e3ebf3;padding-top:12px;text-align:center}
+#paper.pdf{box-shadow:none;max-width:none;width:794px}
+@media(max-width:600px){.pp{padding:26px 18px}.ptitle{font-size:26px}.phead .meta{text-align:left}#paper .phead .clogo{margin-left:0}}
+.ptip{font-size:13px;color:var(--mute);margin:8px auto 0;max-width:820px}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--pink);color:#fff;padding:10px 18px;border-radius:10px;font-weight:600;opacity:0;transition:opacity .2s;pointer-events:none;z-index:9;max-width:90vw;text-align:center}
+#toast.show{opacity:1}
+@media print{header,#ctl,.ptip,#toast{display:none!important}main{display:block;padding:0}#paperWrap{position:static;max-height:none;overflow:visible}#paper{box-shadow:none;max-width:none}body{background:#fff}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+</style>
+<section id="paperWrap">
+  <article id="paper"></article>
+  <p class="ptip" id="ptip"></p>
+</section>
+</main>
+<div id="toast" role="status"></div>
+
+<script src="lib/docx.js" defer></script>
+<script src="lib/html2pdf.js" defer></script>
+<script src="lib/qrcode.js" defer></script>
+<script src="lib/export.js" defer></script>
+<script>
+{
+const CO={name:'Digital One Box Pvt Ltd',short:'Digital One Box',site:'digitalonebox.com',email:'contact@digitalonebox.com',phone:'+91 72239 27732, +91 74895 51813',linkedin:'linkedin.com/company/digitalonebox'};
+const ICONS={"instagram":{"hex":"#FF0069","path":"M7.0301.084c-1.2768.0602-2.1487.264-2.911.5634-.7888.3075-1.4575.72-2.1228 1.3877-.6652.6677-1.075 1.3368-1.3802 2.127-.2954.7638-.4956 1.6365-.552 2.914-.0564 1.2775-.0689 1.6882-.0626 4.947.0062 3.2586.0206 3.6671.0825 4.9473.061 1.2765.264 2.1482.5635 2.9107.308.7889.72 1.4573 1.388 2.1228.6679.6655 1.3365 1.0743 2.1285 1.38.7632.295 1.6361.4961 2.9134.552 1.2773.056 1.6884.069 4.9462.0627 3.2578-.0062 3.668-.0207 4.9478-.0814 1.28-.0607 2.147-.2652 2.9098-.5633.7889-.3086 1.4578-.72 2.1228-1.3881.665-.6682 1.0745-1.3378 1.3795-2.1284.2957-.7632.4966-1.636.552-2.9124.056-1.2809.0692-1.6898.063-4.948-.0063-3.2583-.021-3.6668-.0817-4.9465-.0607-1.2797-.264-2.1487-.5633-2.9117-.3084-.7889-.72-1.4568-1.3876-2.1228C21.2982 1.33 20.628.9208 19.8378.6165 19.074.321 18.2017.1197 16.9244.0645 15.6471.0093 15.236-.005 11.977.0014 8.718.0076 8.31.0215 7.0301.0839m.1402 21.6932c-1.17-.0509-1.8053-.2453-2.2287-.408-.5606-.216-.96-.4771-1.3819-.895-.422-.4178-.6811-.8186-.9-1.378-.1644-.4234-.3624-1.058-.4171-2.228-.0595-1.2645-.072-1.6442-.079-4.848-.007-3.2037.0053-3.583.0607-4.848.05-1.169.2456-1.805.408-2.2282.216-.5613.4762-.96.895-1.3816.4188-.4217.8184-.6814 1.3783-.9003.423-.1651 1.0575-.3614 2.227-.4171 1.2655-.06 1.6447-.072 4.848-.079 3.2033-.007 3.5835.005 4.8495.0608 1.169.0508 1.8053.2445 2.228.408.5608.216.96.4754 1.3816.895.4217.4194.6816.8176.9005 1.3787.1653.4217.3617 1.056.4169 2.2263.0602 1.2655.0739 1.645.0796 4.848.0058 3.203-.0055 3.5834-.061 4.848-.051 1.17-.245 1.8055-.408 2.2294-.216.5604-.4763.96-.8954 1.3814-.419.4215-.8181.6811-1.3783.9-.4224.1649-1.0577.3617-2.2262.4174-1.2656.0595-1.6448.072-4.8493.079-3.2045.007-3.5825-.006-4.848-.0608M16.953 5.5864A1.44 1.44 0 1 0 18.39 4.144a1.44 1.44 0 0 0-1.437 1.4424M5.8385 12.012c.0067 3.4032 2.7706 6.1557 6.173 6.1493 3.4026-.0065 6.157-2.7701 6.1506-6.1733-.0065-3.4032-2.771-6.1565-6.174-6.1498-3.403.0067-6.156 2.771-6.1496 6.1738M8 12.0077a4 4 0 1 1 4.008 3.9921A3.9996 3.9996 0 0 1 8 12.0077"},"facebook":{"hex":"#0866FF","path":"M9.101 23.691v-7.98H6.627v-3.667h2.474v-1.58c0-4.085 1.848-5.978 5.858-5.978.401 0 .955.042 1.468.103a8.68 8.68 0 0 1 1.141.195v3.325a8.623 8.623 0 0 0-.653-.036 26.805 26.805 0 0 0-.733-.009c-.707 0-1.259.096-1.675.309a1.686 1.686 0 0 0-.679.622c-.258.42-.374.995-.374 1.752v1.297h3.919l-.386 2.103-.287 1.564h-3.246v8.245C19.396 23.238 24 18.179 24 12.044c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.628 3.874 10.35 9.101 11.647Z"},"linkedin":{"hex":"#0A66C2","path":"M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433c-1.144 0-2.063-.926-2.063-2.065 0-1.138.92-2.063 2.063-2.063 1.14 0 2.064.925 2.064 2.063 0 1.139-.925 2.065-2.064 2.065zm1.782 13.019H3.555V9h3.564v11.452zM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.222 0h.003z"},"youtube":{"hex":"#FF0000","path":"M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z"},"x":{"hex":"#000000","path":"M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z"},"whatsapp":{"hex":"#25D366","path":"M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413Z"},"telegram":{"hex":"#26A5E4","path":"M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z"}};
+ICONS.website={svg:'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="none" stroke="#3b4a5c" stroke-width="2"/><path d="M2 12h20M12 2c3.5 3.5 3.5 16.5 0 20M12 2c-3.5 3.5-3.5 16.5 0 20" fill="none" stroke="#3b4a5c" stroke-width="2"/></svg>'};
+const SOC=[['website','Website'],['instagram','Instagram'],['facebook','Facebook'],['linkedin','LinkedIn'],['youtube','YouTube'],['x','X (Twitter)'],['telegram','Telegram'],['whatsapp','WhatsApp']];
+const iconSvg=k=>ICONS[k].svg||`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="${ICONS[k].hex}" d="${ICONS[k].path}"/></svg>`;
+const iconUrl=k=>'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(iconSvg(k));
+const ICON_PNG={};
+(async()=>{for(const[k]of SOC){try{const img=new Image();img.src=iconUrl(k);await img.decode();const cv=document.createElement('canvas');cv.width=cv.height=64;cv.getContext('2d').drawImage(img,0,0,64,64);ICON_PNG[k]=cv.toDataURL('image/png')}catch(e){}}if(typeof render==='function')try{render()}catch(e){}})();
+const iconImg=k=>ICON_PNG[k]||iconUrl(k);
+const CREATORS=['Sirish Diyawar','Amrita Mishra'];
+const STATUSES=['Idea / planning','In development','Developed – ready to launch','Pre-launch','Launching soon','Launched / live','Growth / scaling','Rebranding'];
+const CUSTOM='Custom…';
+const BRANDS={
+ dob:{soc:'dob',label:'Digital One Box',logo:'logos/dob.png',w:240,h:50,company:CO.name,
+   theme:{ink:'#1b1b1b',h:'#1b1b1b',accent:'#d4007a',soft:'#fdf0f7',bar:'linear-gradient(90deg,#f39200,#fcc800,#0aa5df,#7c4dbb,#e6007e)'}},
+ dobsq:{soc:'dob',label:'Digital One Box (square)',logo:'logos/dob-square.png',w:110,h:109,sq:1,company:CO.name,
+   theme:{ink:'#1b1b1b',h:'#1b1b1b',accent:'#0a8fc7',soft:'#eef8fd',bar:'linear-gradient(90deg,#e6007e,#fcc800,#0aa5df)'}},
+ callvexo:{soc:'callvexo',label:'CallVexo',logo:'logos/callvexo.png',w:230,h:53,company:'CallVexo',by:'A product of '+CO.name,
+   theme:{ink:'#0b2a55',h:'#0f5fcf',accent:'#0a86f2',soft:'#eaf3ff',bar:'linear-gradient(90deg,#0f5fcf,#0094ff)'}},
+ leadvexo:{soc:'leadvexo',label:'LeadVexo',logo:'logos/leadvexo.png',w:230,h:46,company:'LeadVexo',by:'A product of '+CO.name,
+   theme:{ink:'#0b2a55',h:'#0f5fcf',accent:'#0a86f2',soft:'#eaf3ff',bar:'linear-gradient(90deg,#0f5fcf,#0094ff)'}}
+};
+const TITLES=['Digital Marketing & Business Growth Proposal','3-Month Marketing Partnership Proposal','90-Day Integrated Marketing & Community Growth Strategy','Pre-Launch Campaign Proposal','Lead Management & Automation Proposal','Website & Technology Proposal','Video Marketing Proposal','MLM / Network Launch Proposal'];
+const QK=[['static','Static'],['carousel','Carousel'],['reels','Reels'],['graphics','Graphics'],['blogs','Blogs']];
+const QLBL={static:'static graphics',carousel:'carousel posts',reels:'reels',graphics:'story designs',blogs:'blogs'};
+const XDEF={static:300,carousel:500,reels:600,graphics:300,blogs:500};
+
+const CATS=['Social media & content','Ads & lead generation','Community & events','CallVexo / LeadVexo','Website & development','Video marketing'];
+const CAT_ORDER=[0,5,1,2,3,4];
+const DEF=[
+ {c:0,id:'smm20',smm:{static:12,carousel:2,reels:6,graphics:0,blogs:0},name:'Basic Social Media Marketing Package',price:20000,bill:'month',del:['Platforms: Instagram, Facebook, YouTube','Professional account creation and setup on all platforms','{QTY}','Content creation, caption writing and hashtag research','Posting and scheduling throughout the month','1 content calendar at the start of the month','1 monthly performance report at the end of the month']},
+ {c:0,id:'smmC',smm:{static:12,carousel:2,reels:6,graphics:0,blogs:4},name:'Crypto Marketing Package',price:50000,bill:'month',del:['Platforms: Instagram, Facebook, X (Twitter), Telegram (group and channel), Medium','Professional account creation and setup on all platforms','{QTY}','Blogs published on Medium and shared across platforms','Content creation, caption writing and hashtag research','Posting and scheduling throughout the month','1 content calendar at the start of the month','1 monthly performance report at the end of the month']},
+ {c:0,id:'brand',name:'Brand Strategy & Storytelling',price:20000,bill:'once',del:['Brand positioning and marketing strategy','Brand / mascot identity and origin story','Vision, utility and roadmap communication','Brand messaging and communication guidelines','Competitor and market research','Social account setup and landing page strategy','Initial creative direction']},
+ {c:0,id:'logo',name:'Logo Design',price:1200,bill:'once',del:['Professional brand logo creation','Creative concepts and design','Final logo files for digital usage']},
+ {c:0,id:'xgfx',name:'Extra Graphic Design',price:300,bill:'once',unit:'graphic',qty:10,del:['Additional custom graphics beyond the monthly plan','Sized for the required platforms']},
+ {c:0,id:'xreel',name:'Extra Reel Video (20–30 sec)',price:600,bill:'once',unit:'reel',qty:5,del:['Additional short-form reel/video','Vertical format with captions and music']},
+ {c:0,id:'pr',name:'Press Release Writing',price:1500,bill:'once',unit:'release',qty:1,del:['Press release writing','Media outreach and publication coordination','Announcement distribution','Coverage reporting'],act:['PR distribution / publication charges – as per media platform']},
+ {c:0,id:'emailS',name:'Email Marketing Setup',price:5000,bill:'once',del:['Email subscription setup','Newsletter template design']},
+ {c:0,id:'emailM',name:'Newsletter Management + Tool',price:5000,bill:'month',note:'₹5,000–₹8,000 per month depending on volume',del:['Weekly or biweekly updates','Roadmap and milestone announcements','Campaign emails','Subscriber management and analytics']},
+
+ {c:1,id:'meta10',name:'Meta Ads Management',price:10000,bill:'month',del:['Facebook and Instagram ad campaign setup','2 campaigns: WhatsApp campaign and retargeting campaign','Audience targeting and research','Campaign monitoring and optimisation','Lead generation campaign management','Ad performance analysis and reporting'],act:['Meta ad spend – as per approved budget, paid by client']},
+ {c:1,id:'meta15',name:'Meta Ads Management & Setup (International)',price:15000,bill:'month',del:['Review of Business Manager, ad account, Page assets and eligibility','Campaign structure, audience research and objectives','Ad copy and creative recommendations','Campaign setup and tracking where available','Delivery monitoring and optimisation','Monthly advertising performance summary'],act:['Meta ad spend – as per approved budget, paid by client']},
+ {c:1,id:'paid',name:'Paid Awareness Campaign Management',price:0,bill:'month',note:'Included in monthly retainer',del:['Brand introduction and teaser campaigns','Audience and creative testing (days 1–7)','Optimisation (days 8–15) and scaling of best performers','Platforms: Meta, Google, X, YouTube placements subject to approval','Suggested ad budget ₹3,000–₹5,000 per day'],act:['Advertising budget – ₹3,000–₹5,000 per day suggested']},
+ {c:1,id:'infl',name:'Influencer & Social Campaign Management',price:15000,bill:'month',del:['Creator research and shortlisting by language, region and audience quality','Outreach, negotiation and brief preparation','Content review before publishing and campaign coordination','Paid social amplification planning','Performance tracking per creator'],act:['Creator fees – Micro ₹5k–15k, Mid ₹15k–40k, Large ₹40k–1L+ per video']},
+ {c:1,id:'wa',name:'WhatsApp Marketing',price:10000,bill:'month',del:['Broadcast campaigns using the Digital One Box database','Client data cleaned, de-duplicated and segmented','Flow: teaser → countdown → launch → invite → follow-up','Message templates and creatives in required languages','Delivery and response report after every campaign'],act:['WhatsApp Business API message charges – as per Meta rates']},
+ {c:1,id:'gads',name:'Google Ads Management',price:10000,bill:'month',s:1,del:['Search campaign setup and keyword research','Ad copy and landing page suggestions','Conversion tracking','Weekly optimisation and report'],act:['Google ad spend – paid by client']},
+
+ {c:2,id:'tg',name:'Telegram Marketing & Community Management',price:400,cur:'USD',bill:'month',del:['Team of 10 moderators and shillers','Daily monitoring and replies using approved FAQs','Welcome messages, announcements and official links','Spam, scam and suspicious-link moderation','Approved promotional outreach to relevant communities','Welcome / goodbye automation and pinned rules'],act:['Paid Telegram placements, admin fees, giveaways – with prior approval']},
+ {c:2,id:'tgmod',name:'Dedicated Telegram Moderator',price:15,cur:'USD',bill:'once',unit:'week',qty:4,del:['One dedicated moderator, 8–12 hours a day','Member support and spam control']},
+ {c:2,id:'zoom1',name:'Zoom Session Hosting (Hindi or English)',price:15000,bill:'once',unit:'session',qty:1,del:['Professional host, 45–60 minute session','Session script and run-sheet approved before the event','Welcome, presentation flow and speaker handovers','Audience Q&A, chat moderation and time management','Zoom setup: links, waiting room, screen share, recording','Post-session summary with attendance and key questions'],act:['Zoom Webinar licence above 100 participants – at actuals']},
+ {c:2,id:'zoom2',name:'Zoom Session Hosting – Bilingual (Hindi + English)',price:20000,bill:'once',unit:'session',qty:1,del:['Bilingual professional host, 45–60 minutes','Script, run-sheet, Q&A and moderation','Recording and post-session summary']},
+ {c:2,id:'zoom4',name:'Zoom Hosting Monthly Pack (4 sessions)',price:50000,bill:'month',del:['4 hosted sessions per month (Hindi or English)','Scripts approved in advance and rehearsal before the first session','Fixed glossary of key terms for the host','Q&A, moderation and post-session summaries']},
+ {c:2,id:'zoomP',name:'Zoom Business Presentation Host',price:25000,bill:'once',unit:'session',qty:1,note:'₹25,000 without face reveal · ₹35,000 with face reveal',del:['Presentation script preparation','Welcome, project overview, roadmap and utility explanation','Guest speaker introduction','Audience interaction, Q&A and time management','Closing with next-step instructions and meeting summary']},
+ {c:2,id:'speaker',name:'International Guest Speaker Session',price:45000,bill:'once',unit:'session',qty:1,note:'₹45,000–₹90,000 depending on speakers',del:['Two or three genuine international guest speakers','Project introduction, vision and roadmap discussion','Moderated Q&A','Professional recording and editing','Promotional clips for social media']},
+ {c:5,id:'fp30',name:'Foreign Presenter Short Video (15–30 sec)',price:30,cur:'USD',bill:'once',unit:'video',qty:5,note:'$30–$60 per video',del:['Genuine presenters with verified identity and usage permission','Brand introduction and community storytelling','Professional mobile-camera recording']},
+ {c:5,id:'fp90',name:'Foreign Presenter Explainer (60–90 sec)',price:100,cur:'USD',bill:'once',unit:'video',qty:2,note:'$100–$150 per video',del:['Project introduction explainer by an international presenter','Script provided by us, recorded and delivered edit-ready']},
+ {c:5,id:'aivid',name:'Multi-language AI Video',price:800,bill:'once',unit:'minute',qty:3,ml:1,note:'₹800 per started minute, per language',del:['Script adaptation and storyboard approval','Modern AI animation with motion graphics','AI voiceover, subtitles and on-screen text','Native-language review for spelling and pronunciation','Two revision rounds at script and final stage']},
+ {c:2,id:'airdrop',name:'Airdrop & Refer-and-Earn Campaign',price:25000,bill:'once',del:['Airdrop strategy and landing page / platform','User registration and referral tracking','Telegram, X and YouTube engagement tasks','Eligibility and anti-bot verification','Reward distribution coordination and reporting'],act:['Token rewards, gas fees and wallet development – excluded']},
+
+ {c:5,id:'vShort',name:'Short Video / Reel (up to 30 sec)',price:600,bill:'once',unit:'video',qty:8,ml:1,del:['Hook-first script and concept','Editing with motion graphics, captions and music','Vertical 9:16 format for Reels, Shorts and WhatsApp Status','Two revision rounds']},
+ {c:5,id:'vLong',name:'Promo / Intro Video (up to 1 min)',price:800,bill:'once',unit:'video',qty:4,ml:1,del:['Script built for curiosity and sharing','Modern motion-graphics / AI animation with brand visuals','Voiceover, subtitles and on-screen text','Vertical 9:16; square 1:1 cut on request']},
+ {c:5,id:'vMlm',name:'MLM / Business Plan Explainer Video (approx. 3 min)',price:2400,bill:'once',unit:'video',qty:1,ml:1,note:'₹800 per minute, per language',del:['Point-by-point breakdown of the business plan','Animated icons, infographics and data visuals','Script and storyboard approved before animation','Voiceover, subtitles and on-screen text']},
+ {c:5,id:'vPres',name:'Long-Form Presentation Video (approx. 10 min)',price:8000,bill:'once',unit:'video',qty:1,ml:1,note:'₹800 per minute, per language',del:['Chapter-based flow: introduction, vision, plan, process, FAQs, call to action','Slide-style animated visuals with voiceover','Suitable for YouTube, Zoom replays and WhatsApp sharing']},
+ {c:5,id:'vYt',name:'YouTube Explainer Video (16:9)',price:800,bill:'once',unit:'minute',qty:3,ml:1,note:'₹800 per minute',del:['AI or regular explainer in YouTube 16:9 format','Script, visuals, voiceover and subtitles','Thumbnail and title suggestions']},
+ {c:5,id:'vVoice',name:'Human Native Voice Artist (optional)',price:0,bill:'once',note:'As per artist quote, per language',del:['Professional native voice artist instead of AI voice','Pronunciation guide for brand names and key terms'],act:['Human voice artist fees – as per artist quote']},
+
+ {c:3,id:'cvlm',name:'CallVexo – AI Calling & Lead Management',price:29000,bill:'year',del:['AI agent calls new leads and qualifies them','Centralised lead management dashboard','Lead assignment and follow-up management','Lead status and sales pipeline tracking','Call recordings and lead conversion monitoring']},
+ {c:3,id:'lvx',name:'LeadVexo – Annual Subscription',price:35000,bill:'year',del:['Annual LeadVexo platform subscription','Onboarding and setup support']},
+
+ {c:4,id:'landing',name:'Single Landing Page Development',price:5000,bill:'once',del:['Professional, mobile-responsive landing page','Modern UI/UX design','Lead enquiry form integration','WhatsApp contact integration','Basic on-page SEO structure','Deployment and website launch']},
+ {c:4,id:'web',name:'Website Development (multi-page)',price:40000,bill:'once',s:1,del:['Up to 6 page responsive website','Lead capture form + WhatsApp button','Basic on-page SEO','Speed optimisation and hosting setup','1 month free support']},
+ {c:4,id:'wpC',name:'Whitepaper Content Creation (up to 50 pages)',price:20000,bill:'once',del:['Research and structuring of the whitepaper','Professional content writing, up to 50 pages','Project vision, problem, solution, technology, tokenomics and roadmap sections as applicable','Two revision rounds']},
+ {c:4,id:'wpD',name:'Whitepaper Graphic Design (A4, presentable)',price:300,bill:'once',unit:'page',qty:50,del:['Presentable A4 page layout and design','Custom graphics, charts and infographics','Brand colours and typography','Print-ready and digital PDF']},
+ {c:4,id:'uiux',name:'UI/UX Design (Figma)',price:25000,bill:'once',s:1,del:['User flow and wireframes','High-fidelity Figma screens','Clickable prototype','Design handoff for developers']},
+ {c:4,id:'app',name:'Mobile App Development',price:150000,bill:'once',s:1,del:['Android and iOS app (cross-platform)','Admin panel','Push notifications','Store publishing','2 months free support']},
+ {c:4,id:'ai',name:'AI Chatbot & Automation',price:35000,bill:'once',s:1,del:['WhatsApp / website AI chatbot','Trained on your business FAQs','CRM / Google Sheet integration','Automated follow-up messages']},
+ {c:4,id:'web3',name:'Blockchain / Web3 Development',price:200000,bill:'once',s:1,del:['Smart contract development','Token / NFT / dApp as per scope','Wallet integration','Testnet testing before mainnet','Deployment support']}
+];
+
+
+const IND={
+ 'Real Estate':{p:['Generate more qualified leads','Improve lead quality','Faster follow-up on every enquiry','Build a strong social media presence','Convert more site visits into bookings','Build brand trust'],r:['smm20','meta10','cvlm']},
+ 'Crypto / Token Project':{p:['Grow an active Telegram community','Build pre-launch buzz','Reach audiences in multiple languages','Build project credibility and trust','Host professional presentation meetings','Acquire users through airdrop and referral','Run ads within platform policies'],r:['brand','smmC','meta15','tg','zoom4']},
+ 'Restaurant / Cafe':{p:['Increase footfall','Improve Instagram engagement','Grow online orders','Reach the local audience','Get more customer reviews'],r:['smm20','meta10']},
+ 'Clinic / Healthcare':{p:['Increase appointments','Rank above competitors in online search','A modern website','Timely follow-up on enquiries'],r:['smm20','meta10','landing']},
+ 'Education / Coaching':{p:['More admission enquiries','Faster calling of every enquiry','Stronger brand awareness','A website or app'],r:['smm20','meta10','cvlm']},
+ 'E-commerce / D2C':{p:['Increase online sales','Better return on ad spend','Consistent content production','More repeat customers'],r:['smm20','meta10','xreel']},
+ 'Startup / SaaS':{p:['Build the product / MVP','Investor-ready demo','A professional design','Automated lead handling'],r:['landing','uiux','ai']},
+ 'Local Business / Other':{p:['Win new customers','Build an online presence','Stand out from competitors','Hands-off marketing'],r:['smm20','meta10','landing','logo']}
+};
+const PKGS=[
+ {n:'Basic social media',ids:['smm20']},
+ {n:'Crypto marketing',ids:['smmC']},
+ {n:'Growth',ids:['smm20','meta10','landing']},
+ {n:'Lead machine',ids:['smm20','meta10','cvlm']},
+ {n:'Crypto launch',ids:['brand','smmC','meta15','tg','zoom4']},
+ {n:'Video marketing',ids:['smm20',['vShort',{qty:8}],['vLong',{qty:4}]]},
+ {n:'MLM launch',ids:['vMlm','vPres',['vShort',{qty:6}],'zoom4','wa']},
+ {n:'Multi-language launch',ids:[['vLong',{qty:3,lang:5}],['vMlm',{lang:5}],'smmC','infl']},
+ {n:'CallVexo',ids:['cvlm']},
+ {n:'LeadVexo',ids:['lvx']}
+];
+const TIERS={crypto:[['smmC'],['smmC','meta15','tg'],['brand','smmC','meta15','tg','zoom4','wpC']],def:[['smm20'],['smm20','meta10','landing'],['smm20','meta10','web','cvlm']]};
+const RC=[{x:'static',name:'Extra static graphic',unit:'graphic'},{x:'reels',name:'Extra reel',unit:'reel'},{x:'carousel',name:'Extra carousel post',unit:'post'},{x:'blogs',name:'Extra blog',unit:'blog'},
+ {id:'aivid',name:'AI video',unit:'minute'},{id:'vYt',name:'YouTube explainer video',unit:'minute'},{id:'vShort',name:'Short video / reel (up to 30 sec)',unit:'video'},{id:'fp30',name:'Foreign presenter short video',unit:'video'},
+ {id:'wpD',name:'Whitepaper graphic design (A4)',unit:'page'},{id:'wpC',name:'Whitepaper content (up to 50 pages)'},{id:'pr',name:'Press release writing',unit:'release'},{id:'logo',name:'Logo design'},{id:'landing',name:'Landing page'},{id:'zoom1',name:'Zoom session hosting',unit:'session'}];
+const RC_DEF=['static','reels','carousel','blogs','aivid','wpD','wpC','pr','logo'];
+const rcKey=r=>r.x||r.id;
+const SECS=[['scope','Project scope table'],['over','Executive overview'],['need','What we understood'],['road','3-month roadmap'],['rc','Extra work rate card'],['pay','Payment details & UPI QR'],['accept','Accept link + signature'],['about','About company & contact'],['next','Next steps']];
+const TERMS=[
+ 'Work will commence after confirmation and advance payment.',
+ 'Monthly service charges are payable in advance.',
+ 'One-time work: 50% advance, remaining 50% before final delivery.',
+ 'Ad spend, creator fees and other third-party costs are paid separately by the client, with prior approval.',
+ 'Two rounds of revisions are included; changes after approval may be charged extra.',
+ 'Client to provide brand assets, access and approvals within 48 hours to keep timelines on track.',
+ 'Final files and creatives are handed over after full payment.',
+ 'Any work outside the agreed scope will be charged separately.',
+ 'No guarantee of specific reach, leads, sales or financial results.',
+ 'No guarantee of token price, investment returns or exchange listing.',
+ 'All marketing activities will comply with applicable laws and platform policies.'
+];
+const DEF_TERMS=[0,1,2,3,4,7,8];
+const ONAMES=['Basic','Recommended','Premium'];
+const onames=()=>st.opt.names&&st.opt.names.length===3?st.opt.names.map((n,i)=>String(n||'').trim()||ONAMES[i]):ONAMES;
+
+const $=s=>document.querySelector(s);
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const money=(n,cur)=>cur==='USD'?'$'+(+n).toLocaleString('en-US',{maximumFractionDigits:2}):'₹'+Math.round(n).toLocaleString('en-IN');
+const store={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+const clone=o=>JSON.parse(JSON.stringify(o??{}));
+const toast=m=>{const t=$('#toast');t.textContent=m;t.classList.add('show');clearTimeout(toast.h);toast.h=setTimeout(()=>t.classList.remove('show'),2800)};
+const localDate=(off=0)=>{const d=new Date();d.setDate(d.getDate()+off);return d.toLocaleDateString('en-IN',{day:'numeric',month:'long',year:'numeric'})};
+const ymd=(off=0)=>{const d=new Date();d.setDate(d.getDate()+off);return d.toLocaleDateString('en-CA')};
+const digits=v=>{let d=String(v||'').replace(/\D/g,'');if(d.length===10)d='91'+d;return d};
+
+/* ---------- shared settings (team) ---------- */
+const SOC0={dob:{website:'https://digitalonebox.com',instagram:'https://www.instagram.com/digitalonebox',linkedin:'https://www.linkedin.com/company/digitalonebox/',whatsapp:'https://wa.me/917223927732'},callvexo:{},leadvexo:{}};
+const TEAM0=[{name:'Surendra Nagpure',phone:''},{name:'Rakesh Nagpure',phone:''},{name:'Dhruv Shukla',phone:''}];
+const CFG0={rates:{},extra:{...XDEF},pay:{accName:'',bank:'',accNo:'',ifsc:'',upi:'',gstin:'',wa:'917223927732'},co:{address:'Balaghat, Madhya Pradesh, India'},team:TEAM0,social:SOC0};
+const mergeCfg=c=>({rates:{...(c&&c.rates)},extra:{...XDEF,...(c&&c.extra)},pay:{...CFG0.pay,...(c&&c.pay)},co:{...CFG0.co,...(c&&c.co)},
+  team:Array.isArray(c&&c.team)&&c.team.length?c.team.map(t=>({name:String(t.name||''),phone:String(t.phone||'')})):clone(TEAM0),
+  social:{dob:{...SOC0.dob,...(c&&c.social&&c.social.dob)},callvexo:{...(c&&c.social&&c.social.callvexo)},leadvexo:{...(c&&c.social&&c.social.leadvexo)}}});
+let cfg=mergeCfg(store.get('pb_cfg',null)||{rates:store.get('pb_rates',{})});
+let dbDoc=null,writing=Promise.resolve();
+function saveCfg(){
+  cacheCfg();
+  if(ROLE!=='admin'){toast('Settings sirf admin badal sakta hai');return}
+  const body=clone(cfg);writing=writing.then(()=>api('settings',{method:'PUT',body:JSON.stringify({settings:body})})).then(()=>{$('#live').textContent='· Saved in JARVIS ✓'}).catch(e=>{toast('Save nahi hua: '+(e.message||e))});
+}
+
+const svcs=()=>DEF.map(d=>({cur:'INR',...d,...(cfg.rates[d.id]||{})}));
+const svc=id=>svcs().find(s=>s.id===id);
+
+/* ---------- proposal state ---------- */
+const blank=()=>({brand:'dob',cName:'',cCo:'',cCity:'',cPhone:'',cWeb:'',cStatus:'',cStatusX:'',cBy:'',cInd:'Real Estate',cIndX:'',pTitle:TITLES[0],pTitleX:'',clientLogo:null,creators:['Sirish Diyawar'],wl:{on:false,name:'',phone:'',email:'',site:'',logo:null},mk:0,pains:[],cPainX:'',sel:{},opt:{on:false,act:1,sels:[{},{},{}],names:[...ONAMES]},tMonths:'3',tDisc:'0',tGst:'18',tValid:'15',tNote:'',pOver:'',pAbout:'',tExtra:'',rc:[...RC_DEF],secs:SECS.map(s=>s[0]),terms:DEF_TERMS.map(i=>TERMS[i])});
+function fix(s){
+  const b=blank();s={...b,...s};
+  if(!BRANDS[s.brand])s.brand='dob';
+  if(!Array.isArray(s.secs))s.secs=b.secs;
+  if(!s.secs.includes('pay')&&!s._v2){s.secs=[...s.secs,'pay','accept']}
+  s._v2=1;
+  if(!s._v3&&!s.secs.includes('rc'))s.secs=[...s.secs,'rc'];
+  s._v3=1;
+  if(!Array.isArray(s.rc))s.rc=[...RC_DEF];
+  if(!Array.isArray(s.terms))s.terms=b.terms;
+  if(!s.opt||!Array.isArray(s.opt.sels))s.opt=b.opt;
+  if(!Array.isArray(s.opt.names))s.opt.names=[...ONAMES];
+  if(!Array.isArray(s.creators))s.creators=b.creators;
+  s.wl={...b.wl,...(s.wl||{})};s.mk=Math.max(0,+s.mk||0);
+  if(!IND[s.cInd]&&s.cInd!==CUSTOM)s.cInd='Real Estate';
+  const clean=o=>{for(const old of ['smm50','smm24'])if(o[old]){if(!o.smmC)o.smmC={...o[old],smm:undefined};delete o[old]}for(const id of Object.keys(o))if(!svc(id))delete o[id];else{if(!svc(id).unit)delete o[id].qty;if(!svc(id).ml)delete o[id].lang}return o};
+  clean(s.sel);s.opt.sels.forEach(clean);
+  return s;
+}
+let st=fix(store.get('pb_draft',{}));
+const S=()=>st.opt.on?st.opt.sels[st.opt.act]:st.sel;
+const setS=v=>{if(st.opt.on)st.opt.sels[st.opt.act]=v;else st.sel=v};
+let editing=false;
+
+/* ---------- static controls ---------- */
+$('#cInd').innerHTML=[...Object.keys(IND),CUSTOM].map(k=>`<option>${k}</option>`).join('');
+$('#pTitle').innerHTML=[...TITLES,CUSTOM].map(t=>`<option>${esc(t)}</option>`).join('');
+$('#cStatus').innerHTML=['<option value="">— Select —</option>',...[...STATUSES,CUSTOM].map(t=>`<option>${esc(t)}</option>`)].join('');
+$('#creators').innerHTML=CREATORS.map(n=>`<label class="tg"><input type="checkbox" data-cr="${esc(n)}">${esc(n)}</label>`).join('');
+$('#pkgs').innerHTML=PKGS.map((p,i)=>`<button data-p="${i}">${p.n}</button>`).join('');
+$('#brands').innerHTML=Object.entries(BRANDS).map(([k,b])=>`<button data-b="${k}" class="${b.sq?'sq':''}" aria-label="${esc(b.label)}"><img src="${b.logo}" alt="${esc(b.label)}"></button>`).join('');
+$('#secs').innerHTML=SECS.map(([k,l])=>`<label class="tg"><input type="checkbox" data-sec="${k}">${l}</label>`).join('');
+$('#terms').innerHTML=TERMS.map((t,i)=>`<label class="tg"><input type="checkbox" data-term="${i}">${esc(t)}</label>`).join('');
+$('#mkChips').innerHTML=[0,10,15,20,25,30].map(v=>`<button class="chip" data-mk="${v}">${v?v+'%':'No markup'}</button>`).join('')+'<input id="mkIn" type="number" min="0" max="300" step="1" aria-label="Custom markup percent" placeholder="%">';
+$('#xRates').innerHTML=QK.map(([k,l])=>`<div><label for="x_${k}">${l} ₹</label><input id="x_${k}" type="number" min="0" data-x="${k}"></div>`).join('');
+
+const FIELDS=['cName','cCo','cCity','cPhone','cWeb','cStatus','cStatusX','cIndX','pTitleX','cBy','cInd','pTitle','cPainX','tMonths','tDisc','tGst','tValid','tNote','pOver','pAbout','tExtra'];
+function toForm(){
+  FIELDS.forEach(f=>{$('#'+f).value=st[f]??''});
+  document.querySelectorAll('[data-sec]').forEach(c=>c.checked=st.secs.includes(c.dataset.sec));
+  document.querySelectorAll('[data-term]').forEach(c=>c.checked=st.terms.includes(TERMS[+c.dataset.term]));
+  document.querySelectorAll('[data-b]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.b===st.brand));
+  $('#optOn').checked=st.opt.on;
+  $('#cIndX').hidden=st.cInd!==CUSTOM;$('#pTitleX').hidden=st.pTitle!==CUSTOM;$('#cStatusX').hidden=st.cStatus!==CUSTOM;
+  document.querySelectorAll('[data-cr]').forEach(c=>c.checked=st.creators.includes(c.dataset.cr));
+  $('#cLogoPrev').innerHTML=st.clientLogo?`<img src="${esc(st.clientLogo.data)}" alt="Client logo">`:'';$('#cLogoDel').hidden=!st.clientLogo;
+  $('#wlOn').checked=st.wl.on;$('#wlBox').hidden=!st.wl.on;
+  document.querySelectorAll('[data-wl]').forEach(i=>{if(document.activeElement!==i)i.value=st.wl[i.dataset.wl]||''});
+  $('#wlLogoPrev').innerHTML=st.wl.logo?`<img src="${esc(st.wl.logo.data)}" alt="Partner logo">`:'';$('#wlLogoDel').hidden=!st.wl.logo;
+  $('#brands').closest('.panel').classList.toggle('dim',st.wl.on);
+  drawMk();
+  drawTeamSel();
+}
+function drawMk(){
+  document.querySelectorAll('[data-mk]').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.mk===+st.mk));
+  const i=$('#mkIn');if(document.activeElement!==i)i.value=[0,10,15,20,25,30].includes(+st.mk)?'':st.mk;
+}
+function drawMkSum(){
+  const el=$('#mkSum');const mk=+st.mk||0;el.hidden=!mk;if(!mk)return;
+  const sels=st.opt.on?st.opt.sels:[st.sel];
+  el.textContent=sels.map((x,i)=>{const a=calc(x,true),c=calc(x);return `${st.opt.on?onames()[i]+': ':''}aapka ${a.join('total')} → client ko ${c.join('total')}`}).join('  |  ')+`  (markup ${mk}%, prices round kiye gaye)`;
+}
+function drawTeamSel(){
+  const names=cfg.team.map(t=>t.name).filter(Boolean);
+  if(!names.includes(st.cBy))st.cBy=names[0]||'';
+  $('#cBy').innerHTML=names.map(n=>`<option ${n===st.cBy?'selected':''}>${esc(n)}</option>`).join('');
+}
+const indName=()=>st.cInd===CUSTOM?(st.cIndX.trim()||'Business'):st.cInd;
+const titleName=()=>st.pTitle===CUSTOM?(st.pTitleX.trim()||TITLES[0]):st.pTitle;
+const statusName=()=>st.cStatus===CUSTOM?st.cStatusX.trim():st.cStatus;
+const indKey=()=>IND[st.cInd]?st.cInd:'Local Business / Other';
+const sales=()=>cfg.team.find(t=>t.name===st.cBy)||{name:st.cBy,phone:''};
+const WLTHEME={ink:'#1f2933',h:'#1f2933',accent:'#2f5d9e',soft:'#eef3f9',bar:'#2f5d9e'};
+const wlBrand=()=>({label:'',logo:st.wl.logo?st.wl.logo.data:'',w:st.wl.logo?Math.min(200,st.wl.logo.w):0,h:st.wl.logo?Math.round(st.wl.logo.h*Math.min(200,st.wl.logo.w)/st.wl.logo.w):0,company:st.wl.name.trim(),theme:WLTHEME,wl:true});
+const curBrand=()=>st.wl.on?wlBrand():BRANDS[st.brand];
+const wlText=t=>String(t).replace(/using the Digital One Box database/g,'using our database').replace(/Digital One Box Pvt\.? Ltd/g,'our team').replace(/Digital One Box/g,'our team')
+  .replace(/CallVexo\s*–\s*AI Calling & Lead Management/g,'AI Calling & Lead Management System').replace(/LeadVexo\s*–\s*Annual Subscription/g,'Lead Generation Platform – Annual Subscription')
+  .replace(/\(CallVexo, LeadVexo\)/g,'').replace(/LeadVexo platform/g,'lead generation platform').replace(/CallVexo/g,'AI Calling System').replace(/LeadVexo/g,'Lead Generation Platform');
+const wlDeep=o=>typeof o==='string'?wlText(o):Array.isArray(o)?o.map(wlDeep):o&&typeof o==='object'?Object.fromEntries(Object.entries(o).map(([k,v])=>[k,k==='url'||k==='qr'||k==='data'||k==='png'?v:wlDeep(v)])):o;
+const mkRound=(v,cur)=>cur==='USD'?(v>=10?Math.round(v):Math.round(v*100)/100):v>=1000?Math.round(v/100)*100:v>=100?Math.round(v/10)*10:Math.round(v);
+const fixUrl=u=>{u=String(u||'').trim();if(!u)return '';if(!/^https?:\/\//i.test(u))u='https://'+u;return /^https:\/\/[^\s<>"']+$/i.test(u.replace(/^http:/i,'https:'))?u.replace(/^http:/i,'https:'):''};
+function cfgToForm(){
+  document.querySelectorAll('[data-pay]').forEach(i=>{if(document.activeElement!==i)i.value=cfg.pay[i.dataset.pay]||''});
+  document.querySelectorAll('[data-x]').forEach(i=>{if(document.activeElement!==i)i.value=cfg.extra[i.dataset.x]});
+  const a=$('#pAddr');if(document.activeElement!==a)a.value=cfg.co.address||'';
+  if(!document.activeElement||!document.activeElement.closest('#teamRows'))$('#teamRows').innerHTML=cfg.team.map((t,i)=>`<div class="two" style="margin-bottom:6px"><input data-tm="${i}" data-f="name" value="${esc(t.name)}" placeholder="Naam" aria-label="Salesperson name"><input data-tm="${i}" data-f="phone" value="${esc(t.phone)}" placeholder="+91 98xxxxxxxx" inputmode="tel" aria-label="Salesperson phone"></div>`).join('');
+  const sb=$('#socBrand').value,sc=cfg.social[sb]||{};
+  if(!document.activeElement||!document.activeElement.closest('#socRows'))$('#socRows').innerHTML=SOC.map(([k,l])=>`<div><label for="so_${k}">${l}</label><input id="so_${k}" data-so="${k}" inputmode="url" value="${esc(sc[k]||'')}" placeholder="https://…"></div>`).join('');
+  drawTeamSel();
+  const q=qrData();$('#qrPrev').innerHTML=q?`<img src="${q}" alt="UPI QR"><span class="note">Ye QR proposal me jayega (UPI: ${esc(cfg.pay.upi)})</span>`:'';
+}
+function drawPains(){
+  const list=[...IND[indKey()].p];st.pains.forEach(p=>{if(!list.includes(p))list.push(p)});
+  $('#pains').innerHTML=list.map(p=>`<button class="chip" aria-pressed="${st.pains.includes(p)}" data-pain="${esc(p)}">${esc(p)}</button>`).join('');
+}
+function drawTabs(){
+  const t=$('#tabs');t.hidden=!st.opt.on;
+  $('#onames').hidden=!st.opt.on;
+  if(!st.opt.on)return;
+  if(st.opt.on&&!(document.activeElement&&document.activeElement.closest('#onames')))$('#onames').innerHTML=onames().map((n,i)=>`<input data-on="${i}" value="${esc(st.opt.names[i]||'')}" placeholder="${ONAMES[i]}" aria-label="Option ${i+1} name">`).join('');
+  const sig=x=>JSON.stringify(Object.keys(x).sort().map(k=>[k,x[k]]));const sg=st.opt.sels.map(sig);
+  const dup=sg[0]===sg[1]||sg[1]===sg[2]||sg[0]===sg[2];
+  t.innerHTML=(dup?'<p class="note" style="color:#e0a100;margin:0 0 6px;flex-basis:100%">Do options me same services hain — tab kholke badlo, warna client ko fark nahi dikhega.</p>':'')+onames().map((n,i)=>{const c=calc(st.opt.sels[i]);return `<button data-tab="${i}" aria-pressed="${i===st.opt.act}">${n}<small>${c.rows.length} services · ${c.hasM?c.join('mNet')+'/mo':c.join('total')}</small></button>`}).join('');
+}
+const openCats=new Set([0,1]);
+function smmQ(s,x){return{...s.smm,...((x&&x.smm)||{})}}
+function drawSvcs(){
+  const q=$('#q').value.trim().toLowerCase();const all=svcs();const sel=S();
+  $('#svcPanel').classList.toggle('editing',editing);
+  $('#bEditP').textContent=editing?'Done':'Edit rates';
+  $('#svcs').innerHTML=CAT_ORDER.map(ci=>{const cat=CATS[ci];
+    const items=all.filter(s=>s.c===ci&&(!q||(s.name+' '+s.del.join(' ')).toLowerCase().includes(q)));
+    if(!items.length)return '';
+    const n=items.filter(s=>sel[s.id]).length;
+    return `<details class="cat" data-cat="${ci}" ${q||openCats.has(ci)?'open':''}><summary>${cat}${n?`<b>${n}</b>`:''}</summary>${items.map(s=>{
+      const x=sel[s.id];const on=!!x;const pr=x?.price??s.price;const qty=x?.qty??s.qty??1;
+      const per=s.bill==='month'?'/mo':s.bill==='year'?'/yr':s.unit?'/'+s.unit:'';const lang=x?.lang??1;
+      const line=on?lineOf(s,x):null;
+      const qq=s.smm?smmQ(s,x):null;
+      return `<div class="svc ${on?'on':''}" data-id="${s.id}">
+        <input type="checkbox" id="ck_${s.id}" ${on?'checked':''}>
+        <label class="nm" for="ck_${s.id}">${esc(s.name)}${s.s?'<span class="tag">CHECK RATE</span>':''}${s.note?`<small>${esc(s.note)}</small>`:''}${line&&line.extra?`<small>+ ${money(line.extra,'INR')} extra content</small>`:''}${line&&+st.mk&&line.amt?`<small>Client ko: ${money(line.price,s.cur)}${per}</small>`:''}</label>
+        <span class="pr">${pr||line?.extra?money((line?line.price:pr),s.cur)+per:'Included'}</span>
+        <div class="ed">${editing?`<input class="full" value="${esc(s.name)}" data-k="name" aria-label="Service name">`:''}<input type="number" min="0" step="any" value="${pr}" data-k="price" aria-label="Rate">${s.unit?`<input type="number" min="1" value="${qty}" data-k="qty" aria-label="Quantity">`:editing?`<select data-k="bill" aria-label="Billing"><option value="month" ${s.bill==='month'?'selected':''}>/month</option><option value="year" ${s.bill==='year'?'selected':''}>/year</option><option value="once" ${s.bill==='once'?'selected':''}>one-time</option></select>`:'<span></span>'}
+        ${on&&!editing&&+st.tGst>0&&(s.cur||'INR')==='INR'?`<label class="full" style="margin:0;display:flex;gap:6px;align-items:center" for="g_${s.id}"><input id="g_${s.id}" type="checkbox" data-k="gst" ${x.gst!==false?'checked':''} style="width:18px;height:18px;min-height:0;flex:none"> GST ${st.tGst}% add karo</label>`:''}
+        ${s.ml&&!editing?`<label class="full" style="margin:0" for="l_${s.id}">Languages: <input id="l_${s.id}" type="number" min="1" max="30" value="${lang}" data-k="lang" style="width:80px;display:inline-block;min-height:36px"></label>`:''}
+        ${editing?`<textarea class="full" data-k="del" rows="4" aria-label="Deliverables, one per line">${esc(s.del.join('\n'))}</textarea>`:''}
+        ${qq?`<div class="qty">${QK.map(([k,l])=>`<div><label for="q_${s.id}_${k}">${l}</label><input id="q_${s.id}_${k}" type="number" min="0" value="${qq[k]}" data-q="${k}"></div>`).join('')}</div>`:''}
+        <span class="hint">${editing?'Naam, rate, billing aur deliverables (ek line = ek point) — poori team ke liye save hoga':'Sirf is proposal ke liye rate'}${s.unit?' · right box = qty ('+esc(s.unit)+'s)':''}${qq?` · Total ${Object.values(qq).reduce((a,b)=>a+(+b||0),0)} pieces/month (default: ${QK.map(([k])=>s.smm[k]).join('/')}) · default se zyada har piece: ${QK.filter(([k])=>s.smm[k]).map(([k,l])=>l+' '+money(cfg.extra[k],'INR')).join(', ')}`:''}</span></div></div>`}).join('')}</details>`}).join('');
+}
+function drawSaved(){
+  const list=store.get('pb_saved',[]);
+  $('#saved').innerHTML=list.length?list.map((p,i)=>`<div><span><b>${esc(p.cCo||p.cName||'Untitled')}</b><br><small style="color:var(--mute)">${esc(p._at||'')}</small></span><span><button data-load="${i}">Open</button> <button data-del="${i}" aria-label="Delete">✕</button></span></div>`).join(''):'<p class="note" style="margin:0">Abhi koi saved proposal nahi.</p>';
+}
+
+/* ---------- calculation ---------- */
+function lineOf(s,x,noMk){
+  const base=+(x.price??s.price)||0;let extra=0,qn=null;
+  if(s.smm){qn=smmQ(s,x);for(const[k]of QK)extra+=Math.max(0,(+qn[k]||0)-(+s.smm[k]||0))*(+cfg.extra[k]||0)}
+  const mk=noMk?0:Math.max(0,+st.mk||0)/100;
+  const price=mk?mkRound((base+extra)*(1+mk),s.cur||'INR'):base+extra;const qty=s.unit?Math.max(1,+(x.qty??s.qty??1)):1;const lang=s.ml?Math.max(1,Math.round(+(x.lang??1))||1):1;
+  return{price,base,extra,qty,lang,amt:price*qty*lang,qn};
+}
+function calc(sel,noMk){
+  sel=sel||S();
+  const m=+st.tMonths||1,d=Math.min(Math.max(+st.tDisc||0,0),90)/100,g=+st.tGst;
+  const rows=svcs().filter(s=>sel[s.id]).map(s=>{const l=lineOf(s,sel[s.id],noMk);return{...s,...l,gst:sel[s.id].gst!==false,period:s.bill==='month'?l.amt*m:l.amt}});
+  const curs=[...new Set(rows.map(r=>r.cur))].sort((a,b)=>a==='INR'?-1:1);
+  const by=curs.map(cur=>{
+    const rs=rows.filter(r=>r.cur===cur);
+    const monthly=rs.filter(r=>r.bill==='month').reduce((a,r)=>a+r.amt,0);
+    const once=rs.filter(r=>r.bill==='once').reduce((a,r)=>a+r.amt,0);
+    const yearly=rs.filter(r=>r.bill==='year').reduce((a,r)=>a+r.amt,0);
+    const sub=monthly*m+once+yearly,disc=sub*d,taxable=sub-disc;
+    const gBase=rs.filter(r=>r.gst!==false).reduce((a,r)=>a+r.period,0)*(1-d);
+    const tax=cur==='INR'&&g>0?gBase*g/100:0;
+    return{cur,monthly,once,sub,disc,taxable,tax,total:taxable+tax,mNet:monthly*(1-d),oNet:once*(1-d),yNet:yearly*(1-d)};
+  });
+  const join=f=>by.filter(b=>b[f]>0).map(b=>money(b[f],b.cur)).join(' + ')||money(0,'INR');
+  const act=[...new Set(rows.flatMap(r=>r.act||[]))];
+  const noG=g>0?rows.filter(r=>!r.gst&&r.cur==='INR'&&r.amt).map(r=>r.name):[];
+  return{rows,m,d,g,by,join,act,noG,hasM:rows.some(r=>r.bill==='month'),hasO:rows.some(r=>r.bill==='once'),hasY:rows.some(r=>r.bill==='year'),usd:curs.includes('USD')};
+}
+function delOf(r){
+  return r.del.map(d=>{
+    if(d!=='{QTY}')return d;
+    const q=r.qn;const parts=QK.filter(([k])=>+q[k]>0).map(([k])=>`${q[k]} ${QLBL[k]}`);
+    const tot=QK.reduce((a,[k])=>a+(+q[k]||0),0);
+    return `${parts.join(' + ')} — ${tot} content pieces per month`;
+  }).concat(r.lang>1?[`Delivered in ${r.lang} languages`]:[]);
+}
+
+/* ---------- extra work rate card ---------- */
+function rcRows(excl){
+  const mk=Math.max(0,+st.mk||0)/100;
+  return RC.filter(r=>st.rc.includes(rcKey(r))&&!(r.id&&excl&&excl.has(r.id))).map(r=>{
+    let p,cur='INR',unit=r.unit;
+    if(r.x)p=+cfg.extra[r.x]||0;else{const s=svc(r.id);if(!s)return null;p=+s.price||0;cur=s.cur||'INR';unit=r.unit||s.unit}
+    if(mk)p=mkRound(p*(1+mk),cur);
+    return p?[r.name,money(p,cur)+(unit?' / '+unit:'')]:null}).filter(Boolean);
+}
+function drawRC(){
+  const el=$('#rcList');if(!el)return;
+  el.innerHTML=RC.map(r=>{const k=rcKey(r);let p,cur='INR',unit=r.unit;if(r.x)p=+cfg.extra[r.x]||0;else{const s=svc(r.id);p=s?+s.price||0:0;cur=s?s.cur||'INR':'INR'}
+    return `<label class="tg" style="margin:0"><input type="checkbox" data-rc="${k}" ${st.rc.includes(k)?'checked':''}>${esc(r.name)} — ${money(p,cur)}${unit?' / '+unit:''}</label>`}).join('');
+}
+
+/* ---------- payment / QR ---------- */
+function qrData(){
+  const u=(cfg.pay.upi||'').trim();if(!u||!window.qrcode)return '';
+  try{const q=window.qrcode(0,'M');q.addData(`upi://pay?pa=${u}&pn=${encodeURIComponent(cfg.pay.accName||CO.name)}&cu=INR`);q.make();return q.createDataURL(5,2)}catch(e){return ''}
+}
+
+/* ---------- proposal model (preview, PDF, Word, Google Doc) ---------- */
+function model(){
+  const WL=st.wl.on;
+  const b=curBrand(),co=st.cCo||st.cName||'Your Business',on=k=>st.secs.includes(k);
+  const O=st.opt.on;
+  const cs=O?st.opt.sels.map(x=>calc(x)):[calc()];
+  const c=O?cs[st.opt.act]:cs[0];
+  const ref=(WL?'PRP-':'DOB-')+ymd().slice(2).replace(/-/g,'')+'-'+(co.replace(/[^A-Za-z]/g,'').slice(0,3).toUpperCase()||'CL');
+  const blocks=[];
+  const union=[];cs.forEach(x=>x.rows.forEach(r=>{if(!union.find(u=>u.id===r.id))union.push(r)}));
+  const short=n=>n.replace(/ –.*$/,'').replace(/ \(.*\)$/,'');
+  const uniq=[...new Set(union.map(r=>short(r.name)))];
+  const listTxt=uniq.length>1?uniq.slice(0,-1).join(', ')+' and '+uniq.at(-1):uniq[0]||'';
+  const pains=[...st.pains];if(st.cPainX.trim())pains.push(st.cPainX.trim());
+  const anyM=cs.some(x=>x.hasM);
+  const gTxt=c.g>0?' incl. GST':c.g===0?' + GST':'';
+
+  if(on('scope')&&union.length){
+    const kv=[['Prepared for',[st.cName,co!==st.cName?co:''].filter(Boolean).join(', ')||co],['Industry',indName()+(st.cCity?' · '+st.cCity:'')]];
+    if(st.cWeb.trim())kv.push(['Project website',st.cWeb.trim()]);
+    if(statusName())kv.push(['Project status',statusName()]);
+    kv.push(['Core services',uniq.join(' • ')]);
+    if(anyM)kv.push(['Engagement',c.m+' month'+(c.m>1?'s (minimum term)':'')]);
+    if(O)kv.push(['Options','Three packages: '+onames().join(', ')+' (recommended: '+onames()[1]+')']);
+    blocks.push({h:'Project scope',type:'kv',items:kv});
+  }
+  if(on('over')){
+    const auto=union.length?`Thank you for the discussion. ${b.company?b.company+' proposes':'We propose'} to act as ${co}'s growth partner${anyM?` for an initial ${c.m}-month engagement`:''}. The programme combines ${listTxt}, managed by one team with clear reporting, so that ${co} can build a stronger presence, reach the right audience and turn interest into business.${O?' We have prepared three options so you can choose the scope that fits your goals and budget.':''}`:'Services select karo — overview yahan auto likh jayega.';
+    blocks.push({h:'Executive overview',type:'p',items:(st.pOver.trim()||auto).split(/\n+/)});
+  }
+  if(on('need')&&pains.length)blocks.push({h:'What we understood',type:'ul',items:pains,lead:`From our conversation, these are the key priorities for ${co}:`});
+  if(union.length){
+    blocks.push({h:'Scope of work & deliverables',type:'svc',items:union.map(r0=>{
+      const i=O?cs.findIndex(x=>x.rows.find(y=>y.id===r0.id)):0;const r=cs[i].rows.find(y=>y.id===r0.id);
+      const inc=O?onames().filter((n,k)=>cs[k].rows.find(y=>y.id===r.id)):[];
+      const sameP=O?new Set(cs.map(x=>x.rows.find(y=>y.id===r.id)).filter(Boolean).map(y=>y.amt)).size===1:true;
+      return{name:r.name+(r.unit&&r.qty>1?` × ${r.qty} ${r.unit}s`:''),
+        priceLabel:!sameP?'See options':r.amt?money(r.amt,r.cur)+(r.bill==='month'?' / month':r.bill==='year'?' / year':' one-time'):'Included',
+        del:delOf(r),meta:[r.note||'',inc.length&&inc.length<3?'Included in: '+inc.join(', '):''].filter(Boolean).join(' · ')}})});
+  }
+  if(on('road')&&anyM&&c.m>=3){
+    blocks.push({h:'Execution roadmap',type:'steps',items:[
+      {t:'Month 1 – Foundation & awareness',d:'Onboarding, account and asset review, strategy and content calendar, setup of campaigns and channels, first content goes live.'},
+      {t:'Month 2 – Growth & engagement',d:'Consistent publishing, campaign optimisation, audience and community engagement, scaling what performs best.'},
+      {t:'Month 3 – Optimise & convert',d:'Focus on quality leads and conversions, retention activities, performance review and next-quarter recommendations.'}]});
+  }
+  if(union.length){
+    if(O){
+      blocks.push({h:'Choose your package',type:'big',items:cs.map((x,i)=>({label:`${onames()[i]}${i===1?' ★':''} · ${x.hasM?x.join('mNet')+'/mo':x.hasY?x.join('yNet')+'/yr':'one-time'}`,value:x.join('total')}))});
+      const head=['Service',...onames().map((n,i)=>i===1?n+' ★':n)];
+      const rows=union.map(u=>[u.name,...cs.map(x=>{const r=x.rows.find(y=>y.id===u.id);return r?(r.amt?money(r.amt,r.cur)+(r.bill==='month'?'/mo':r.bill==='year'?'/yr':''):'Included'):'—'})]);
+      const tot=[];
+      if(anyM)tot.push(['Monthly'+(c.d?' (after discount)':''),...cs.map(x=>x.hasM?x.join('mNet'):'—')]);
+      if(cs.some(x=>x.hasY))tot.push(['Annual subscription'+(c.d?' (after discount)':''),...cs.map(x=>x.hasY?x.join('yNet'):'—')]);
+      if(cs.some(x=>x.hasO))tot.push(['One-time'+(c.d?' (after discount)':''),...cs.map(x=>x.hasO?x.join('oNet'):'—')]);
+      if(c.g>0)tot.push([`GST ${c.g}%`,...cs.map(x=>x.join('tax'))]);
+      tot.push([`Total${anyM?' for '+c.m+' month'+(c.m>1?'s':''):''}${gTxt}`,...cs.map(x=>x.join('total'))]);
+      const notes=[];if(c.g===0)notes.push('All amounts are exclusive of GST.');{const ng=[...new Set(cs.flatMap(x=>x.noG))];if(ng.length)notes.push('GST not applicable on: '+ng.join(', ')+'.')}if(cs.some(x=>x.usd))notes.push('USD components are settled in USD or the agreed INR equivalent on the payment date.');
+      blocks.push({type:'table',head,widths:[40,20,20,20],rows,totals:tot,note:notes.join(' ')});
+    }else{
+      const big=[];
+      if(c.hasM)big.push({label:'Monthly retainer'+(c.d?' (after discount)':''),value:c.join('mNet')});
+      if(c.hasY)big.push({label:'Annual subscription'+(c.d?' (after discount)':''),value:c.join('yNet')});
+      if(c.hasO)big.push({label:'One-time'+(c.d?' (after discount)':''),value:c.join('oNet')});
+      big.push({label:`Total ${c.hasM?'for '+c.m+' month'+(c.m>1?'s':''):'investment'}${gTxt}`,value:c.join('total')});
+      blocks.push({h:'Commercial summary',type:'big',items:big});
+      const rows=[],tot=[];
+      c.rows.forEach(r=>rows.push([r.name+(r.unit?` (${r.qty} × ${money(r.price,r.cur)}/${r.unit}${r.lang>1?' × '+r.lang+' languages':''})`:'')+(r.extra?` (incl. ${money(r.extra,'INR')} extra content)`:''),r.bill==='month'?money(r.amt,r.cur)+' × '+c.m+' mo':r.bill==='year'?'Annual':'One-time',r.amt?money(r.period,r.cur):'Included']));
+      c.by.forEach(x=>{
+        const L=c.usd?` (${x.cur})`:'';
+        tot.push(['Subtotal'+L,'',money(x.sub,x.cur)]);
+        if(c.d)tot.push([`Discount ${Math.round(c.d*100)}%`+L,'','− '+money(x.disc,x.cur)]);
+        if(x.tax)tot.push([`GST ${c.g}%`,'',money(x.tax,x.cur)]);
+        tot.push(['Total payable'+L,'',money(x.total,x.cur)]);
+      });
+      const notes=[];
+      if(c.g===0)notes.push('All amounts are exclusive of GST.');
+      if(c.noG.length)notes.push('GST not applicable on: '+c.noG.join(', ')+'.');
+      if(c.usd)notes.push('USD components are shown separately and are settled in USD or the agreed INR equivalent on the payment date'+(c.g>0?'; GST applies to INR services.':'.'));
+      blocks.push({type:'table',head:['Service','Basis','Amount'],widths:[56,22,22],rows,totals:tot,note:notes.join(' ')});
+    }
+    const act=[...new Set(cs.flatMap(x=>x.act))];
+    if(act.length)blocks.push({h:'Billed at actuals (client approval required)',type:'ul',items:act});
+  }
+  if(on('rc')){
+    const excl=new Set(union.map(r=>r.id));const rr=rcRows(excl);
+    if(rr.length)blocks.push({h:'Additional work – rate card',type:'table',head:['Service','Rate'],widths:[65,35],rows:rr,note:'These rates apply only if extra work is requested and approved. They are not included in the totals above.'+(c.g>0?` GST ${c.g}% extra.`:c.g===0?' Exclusive of GST.':'')});
+  }
+  if(st.tNote.trim())blocks.push({h:'Special offer',type:'p',items:[st.tNote.trim()]});
+  const P=cfg.pay;
+  if(on('pay')&&!WL){
+    const items=[['Account name',P.accName],['Bank',P.bank],['Account no.',P.accNo],['IFSC',P.ifsc],['UPI ID',P.upi],['GSTIN',P.gstin]].filter(r=>String(r[1]||'').trim());
+    const qr=qrData();
+    if(items.length||qr)blocks.push({h:'Payment details',type:'pay',items,qr,qrCaption:qr?'Scan to pay via any UPI app':''});
+  }
+  if(on('about')&&!WL){
+    blocks.push({h:'About '+CO.short,type:'p',items:[`${CO.name} is a technology-driven digital solutions company helping businesses establish, grow and scale their digital presence, with integrated technology, branding, marketing and automation under one roof.`+(b.by?` ${b.company} is a product of ${CO.name}.`:'')]});
+    blocks.push({type:'ul',items:['Digital marketing & social media management','Website & landing page development','Branding & graphic design','Meta & Google Ads management','Lead generation & management (CallVexo, LeadVexo)','AI solutions & automation','Web & mobile app development','Blockchain & Web3 development']});
+    blocks.push({type:'kv',items:[['Website',CO.site],['Email',CO.email],['Phone',CO.phone],['Address',cfg.co.address||'']].filter(r=>r[1])});
+  }
+  const so=WL?{}:(cfg.social[b.soc]||{});
+  const soc=SOC.map(([k,l])=>({k,label:l,url:fixUrl(so[k])})).filter(x=>x.url);
+  if(soc.length)blocks.push({h:'Connect with us',type:'social',items:soc});
+  const sp=WL?{name:st.wl.name.trim(),phone:st.wl.phone.trim()}:sales();
+  const pc=WL?[['Company',st.wl.name.trim()],['Phone / WhatsApp',st.wl.phone.trim()],['Email',st.wl.email.trim()],['Website',st.wl.site.trim()]]:[['Name',sp.name],['Phone / WhatsApp',sp.phone]];
+  if(pc.some(r=>r[1]))blocks.push({h:'Your point of contact',type:'kv',items:pc.filter(r=>r[1])});
+  const terms=[...st.terms];
+  if(anyM&&c.m>1)terms.push(`Minimum engagement: ${c.m} months.`);
+  if(c.g===0&&!terms.some(t=>t.includes('GST')))terms.push('All amounts are exclusive of GST.');
+  if(st.tExtra.trim())st.tExtra.trim().split(/\n+/).forEach(t=>terms.push(t));
+  terms.push(`This proposal is valid until ${localDate(+st.tValid||15)}.`);
+  blocks.push({h:'Terms & conditions',type:'ul',items:terms});
+  if(on('next'))blocks.push({h:'Next steps',type:'steps',items:[{t:'1. Confirm scope',d:O?'Choose your package and confirm the services.':'Approve the services and quantities in this proposal.'},{t:'2. Kick-off',d:'Release the advance payment and share brand assets and access.'},{t:'3. Setup',d:'Strategy, content calendar and campaign setup in week 1.'},{t:'4. Go live',d:'Execution with regular reporting and reviews.'}]});
+  const wa=WL?(st.wl.phone.trim()?digits(st.wl.phone):''):digits(P.wa);
+  if(on('accept')&&wa){
+    const msg=`Hi ${b.company||'team'}, I accept the proposal ${ref} for ${co}.`+(O?' Selected package: ':'');
+    blocks.push({h:'Acceptance',type:'accept',text:`To accept, tap the button below or reply "ACCEPT ${ref}" on WhatsApp to +${wa}.${O?' Please mention the package you choose.':''}`,linkText:'✔  Accept this proposal on WhatsApp',url:`https://wa.me/${wa}?text=${encodeURIComponent(msg)}`});
+  }
+
+  const crt=!WL&&st.creators.length?'Created by '+st.creators.join(' & '):'';
+  const contactLine=[sp.name?`Your contact: ${sp.name}${sp.phone?' · '+sp.phone:''}`:'',crt].filter(Boolean).join(' · ');
+  const M={brand:b,theme:b.theme,company:b.company,contactLine,wl:WL,title:titleName(),subtitle:'Prepared for '+co,clientLogo:st.clientLogo,
+    preparedLine:[st.cName&&st.cName!==co?st.cName:'',st.cCity,indName(),statusName()].filter(Boolean).join(' · '),
+    metaLine:[`${localDate()} · Ref ${ref}`,sp.name?`Your contact: ${sp.name}${sp.phone?' ('+sp.phone+')':''}`:'',crt].filter(Boolean).join(' · '),crt,
+    footer:WL?[st.wl.name,st.wl.phone,st.wl.email,st.wl.site].map(x=>x.trim()).filter(Boolean).join(' · '):`${b.company}${b.by?' · '+b.by:''} · ${cfg.co.address?cfg.co.address+' · ':''}${CO.site} · ${CO.email} · ${CO.phone}`,
+    footerShort:(b.company?b.company+' · ':'')+`Proposal for ${co}`,ref,co,blocks,cs};
+  if(WL){M.blocks=wlDeep(M.blocks);M.preparedLine=wlText(M.preparedLine)}
+  return M;
+}
+
+/* ---------- HTML preview ---------- */
+function html(m){
+  const t=m.theme;
+  const tbl=(head,rows,tot=[],cls='')=>`<table class="${cls}">${head?`<thead><tr>${head.map(h=>`<th style="background:${t.h}">${esc(h)}</th>`).join('')}</tr></thead>`:''}<tbody>${rows.map(r=>`<tr>${r.map(x=>`<td>${esc(x)}</td>`).join('')}</tr>`).join('')}${tot.map(r=>`<tr class="tot" style="background:${t.soft}">${r.map(x=>`<td>${esc(x)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+  const H=h=>h?`<h3 style="color:${t.h};border-color:${t.accent}">${esc(h)}</h3>`:'';
+  const body=m.blocks.map(b=>{
+    let parts=[];
+    if(b.type==='p')parts=b.items.map(x=>`<p>${esc(x)}</p>`);
+    if(b.type==='ul')parts=[(b.lead?`<p>${esc(b.lead)}</p>`:'')+`<ul>${b.items.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`];
+    if(b.type==='kv')parts=[tbl(null,b.items,[],'kv')];
+    if(b.type==='table')parts=[tbl(b.head,b.rows,b.totals)+(b.note?`<p class="tnote">${esc(b.note)}</p>`:'')];
+    if(b.type==='svc')parts=b.items.map(x=>`<div class="sv"><h4><span style="color:${t.ink};white-space:normal">${esc(x.name)}</span><span style="color:${t.accent}">${esc(x.priceLabel)}</span></h4><ul>${x.del.map(d=>`<li>${esc(d)}</li>`).join('')}</ul>${x.meta?`<small>${esc(x.meta)}</small>`:''}</div>`);
+    if(b.type==='big')parts=[`<div class="big">${b.items.map(i=>`<div style="background:${t.soft}"><small>${esc(i.label)}</small><b style="color:${t.h}">${esc(i.value)}</b></div>`).join('')}</div>`];
+    if(b.type==='steps')parts=[`<div class="steps">${b.items.map(i=>`<div style="border-color:${t.accent}"><b style="color:${t.h}">${esc(i.t)}</b>${esc(i.d)}</div>`).join('')}</div>`];
+    if(b.type==='pay')parts=[(b.items.length?tbl(null,b.items,[],'kv'):'')+(b.qr?`<div class="payq"><img src="${b.qr}" alt="UPI QR code"><span class="tnote">${esc(b.qrCaption)}</span></div>`:'')];
+    if(b.type==='social')parts=[`<div class="soc">${b.items.map(x=>`<a href="${esc(x.url)}" target="_blank" rel="noopener"><img src="${iconImg(x.k)}" alt="">${esc(x.label)}</a>`).join('')}</div>`];
+    if(b.type==='accept')parts=[`<p>${esc(b.text)}</p><a class="acc" style="background:${t.accent}" href="${esc(b.url)}" target="_blank" rel="noopener">${esc(b.linkText)}</a><div class="sign"><div>Client signature &amp; date</div><div>For ${esc(m.company||'Service provider')}</div></div>`];
+    if(!b.h)return parts.join('');
+    const first=parts.shift()||'';
+    return `<div class="kp">${H(b.h)}${first.length<2600?first:''}</div>${first.length<2600?'':first}${parts.join('')}`;
+  }).join('');
+  return `<div class="pbar" style="background:${t.bar}"></div><div class="pp">
+    <div class="phead">${m.brand.logo?`<img src="${esc(m.brand.logo)}" alt="${esc(m.company)}" class="${m.brand.sq?'sq':''}">`:m.company?`<b style="font-size:24px;color:${t.h}">${esc(m.company)}</b>`:'<span></span>'}<div class="meta">${m.clientLogo?`<img class="clogo" src="${esc(m.clientLogo.data)}" alt="Client logo">`:''}${esc(localDate())}<br>Ref ${esc(m.ref)}${!m.wl&&cfg.pay.gstin?'<br>GSTIN '+esc(cfg.pay.gstin):''}</div></div>
+    <div class="ptitle" style="color:${t.h}">${esc(m.title)}</div>
+    <p class="psub" style="color:${t.accent}">${esc(m.subtitle)}</p>
+    <p class="pline">${esc(m.preparedLine)}</p><p class="pline">${esc(m.contactLine)}</p>
+    ${m.blocks.some(b=>b.type==='svc')?'':'<p class="empty" style="margin-top:24px">Left side se services tick karo — proposal yahan banega.</p>'}
+    ${body}
+    ${m.footer?`<div class="pfoot">${esc(m.footer)}</div>`:''}</div>`;
+}
+
+/* ---------- WhatsApp ---------- */
+function waText(){
+  const m=model();const O=st.opt.on;const c=m.cs[O?st.opt.act:0];
+  let t=`Hi ${st.cName||''}, thank you for your time today!\n\nAs discussed, here is our proposal for *${m.co}*:\n\n`;
+  if(O){
+    m.cs.forEach((x,i)=>{t+=`*${onames()[i]}${i===1?' ⭐':''}*: ${x.rows.map(r=>r.name.replace(/ –.*$/,'')).join(', ')}\n→ ${x.hasM?x.join('mNet')+'/month, ':''}${x.hasY?x.join('yNet')+'/year, ':''}total ${x.join('total')}\n\n`});
+  }else{
+    c.rows.forEach(r=>{t+=`✅ *${r.name}*${r.lang>1?' ('+r.lang+' languages)':''} – ${r.amt?money(r.amt,r.cur)+(r.bill==='month'?'/month':r.bill==='year'?'/year':' (one-time)'):'Included'}\n`});
+    t+='\n';
+    if(c.hasM)t+=`Monthly: ${c.join('mNet')}${c.d?` (${Math.round(c.d*100)}% off)`:''}\n`;
+    if(c.hasY)t+=`Annual: ${c.join('yNet')}\n`;
+    if(c.hasO)t+=`One-time: ${c.join('oNet')}\n`;
+    t+=`*Total${c.hasM?` for ${c.m} month${c.m>1?'s':''}`:''}: ${c.join('total')}*\n`;
+  }
+  t+=c.g>0?'(Amounts incl. 18% GST)\n':c.g===0?'(Amounts + GST)\n':'';
+  if(m.cs.some(x=>x.act.length))t+=`Ad spend / third-party costs are separate.\n`;
+  if(st.tNote.trim())t+=`\n🎁 ${st.tNote.trim()}\n`;
+  const sp=st.wl.on?{name:st.wl.name.trim(),phone:st.wl.phone.trim()}:sales();t+=`\nDetailed proposal PDF attached. Valid till ${localDate(+st.tValid||15)}.\nShall we get started?`;
+  if(st.wl.on){if(sp.name||sp.phone)t+=`\n\n– ${[sp.name,sp.phone].filter(Boolean).join(', ')}`}else t+=`\n\n– ${sp.name}${sp.phone?' ('+sp.phone+')':''}, ${m.company}\n${CO.site}`;
+  if(st.wl.on)t=wlText(t);
+  return t;
+}
+
+function render(){
+  store.set('pb_draft',st);$('#paper').innerHTML=html(model());
+  const ph=digits(st.cPhone);$('#waLink').href=`https://wa.me/${ph}?text=${encodeURIComponent(waText())}`;
+  drawTabs();drawMkSum();
+}
+function full(){toForm();drawPains();drawSvcs();drawRC();drawSaved();cfgToForm();render()}
+
+/* ---------- capabilities ---------- */
+let dl=null,mcp=null,sample=null;
+const browserDl={save:async({filename,data})=>{const blob=data instanceof Blob?data:new Blob([data]);const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=filename;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),4000);return{status:'saved'}}};
+let TOKEN='',API_BASE='',ROLE='admin';
+async function api(path,opt={}){
+  if(!TOKEN||!/^https?:\/\//.test(API_BASE))throw new Error('JARVIS se connect nahi hua — page reload karo.');
+  const r=await fetch(API_BASE+'/proposals/'+path,{...opt,headers:{'content-type':'application/json',authorization:'Bearer '+TOKEN,...(opt.headers||{})}});
+  let j={};try{j=await r.json()}catch(e){}
+  if(r.status===401){window.parent.postMessage({type:'jarvis-auth-refresh'},location.origin);throw new Error('Session refresh ho rahi hai — ek baar phir try karo.')}
+  if(!r.ok||j.success===false)throw new Error((j.error&&j.error.message)||('Error '+r.status));
+  return j.data;
+}
+/* Bank details are never cached in this browser: only the server keeps them, sealed. */
+const cacheCfg=()=>store.set('pb_cfg',{...cfg,pay:{wa:cfg.pay.wa}});
+
+/* ---------- downloads ---------- */
+const fname=ext=>(`Proposal - ${model().co}${curBrand().company?' - '+curBrand().company:''}`).replace(/[^\p{L}\p{N} ._-]/gu,'').replace(/\s+/g,' ').trim()+'.'+ext;
+async function save(name,data){
+  if(!dl){toast('Download yahan available nahi — artifact ko claude.ai pe kholo');return}
+  try{await dl.save({filename:name,data});toast('Downloaded: '+name)}
+  catch(e){toast(e&&e.code==='declined'?'Download cancel kiya':'Download nahi hua: '+(e&&e.message||e))}
+}
+async function pdfBlob(){
+  if(!window.html2pdf)throw new Error('PDF library load ho rahi hai, 2 sec baad try karo');
+  const box=document.createElement('div');box.style.cssText='position:fixed;left:-10000px;top:0;width:794px;background:#fff';
+  const el=document.createElement('article');el.id='paper';el.className='pdf';el.innerHTML=html(model());
+  $('#paper').id='paperLive';box.appendChild(el);document.body.appendChild(box);
+  try{
+    await Promise.all([...el.querySelectorAll('img')].map(i=>i.complete?0:new Promise(r=>{i.onload=i.onerror=r})));
+    const opt={margin:[8,0,12,0],enableLinks:true,image:{type:'jpeg',quality:.95},html2canvas:{scale:2,useCORS:true,backgroundColor:'#ffffff'},jsPDF:{unit:'mm',format:'a4',orientation:'portrait'},pagebreak:{mode:['css','legacy'],avoid:['.kp','.sv','tr','.big','.steps div','.phead','p','li','.payq','.sign','.soc']}};
+    const pdf=await html2pdf().set(opt).from(el).toPdf().get('pdf');
+    const n=pdf.internal.getNumberOfPages();const fs=model().footerShort;
+    for(let i=1;i<=n;i++){pdf.setPage(i);pdf.setFontSize(8);pdf.setTextColor(138,152,168);pdf.text(`${fs}  ·  Page ${i} of ${n}`,105,290,{align:'center'})}
+    return pdf.output('blob');
+  }finally{box.remove();$('#paperLive').id='paper'}
+}
+async function docxBlob(){
+  if(!window.buildDocx||!window.docx)throw new Error('Word library load ho rahi hai, 2 sec baad try karo');
+  const b=curBrand();
+  const m=model();
+  for(const bl of m.blocks)if(bl.type==='social')for(const x of bl.items){
+    if(ICON_PNG[x.k])x.png=ICON_PNG[x.k];else try{const img=new Image();img.src=iconUrl(x.k);await img.decode();const cv=document.createElement('canvas');cv.width=cv.height=48;cv.getContext('2d').drawImage(img,0,0,48,48);x.png=cv.toDataURL('image/png')}catch(e){}
+  }
+  let logo=null;
+  if(b.wl){if(b.logo){const bin=atob(b.logo.split(',')[1]);const u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);logo={data:u,w:b.w,h:b.h}}}
+  else{const r=await fetch(b.logo);logo={data:new Uint8Array(await r.arrayBuffer()),w:b.w,h:b.h}}
+  return window.buildDocx(m,logo);
+}
+async function busy(btn,fn,label='Ban raha hai…'){btn.disabled=true;const t=btn.textContent;btn.textContent=label;try{await fn()}catch(e){toast(e.message||String(e))}finally{btn.disabled=false;btn.textContent=t}}
+const doPdf=e=>busy(e.currentTarget,async()=>save(fname('pdf'),await pdfBlob()));
+$('#bPdf').addEventListener('click',doPdf);$('#bPdf2').addEventListener('click',doPdf);
+$('#bDoc').addEventListener('click',e=>busy(e.currentTarget,async()=>save(fname('docx'),await docxBlob())));
+
+/* ---------- connector errors ---------- */
+function mcpMsg(e,name){
+  const c=e&&e.code;
+  if(c==='needs_reauth')return `${name} ko dobara connect karo (claude.ai → Settings → Connectors).`;
+  if(c==='server_not_connected'||c==='server_not_found')return `${name} connected nahi hai — claude.ai → Settings → Connectors me check karo.`;
+  if(c==='approval_required')return `${name} ke liye permission chahiye — button dobara dabao aur Allow karo.`;
+  if(c==='not_in_manifest'||c==='blocked_by_policy')return `${name} is page ke liye on nahi hai.`;
+  if(c==='selection_required')return `${name} ke 2 connection hain — claude.ai me ek choose karo.`;
+  if(c==='server_unavailable')return `${name} abhi respond nahi kar raha, thodi der baad try karo.`;
+  return `${name}: ${e&&e.message||e}`;
+}
+const textOf=res=>(res&&res.content||[]).filter(b=>b.type==='text').map(b=>b.text).join('\n')||(typeof res?.payload==='string'?res.payload:JSON.stringify(res?.payload??''));
+
+/* ---------- Google Doc ---------- */
+$('#bGdoc').addEventListener('click',e=>busy(e.currentTarget,async()=>{
+  if(!mcp){toast('Google Doc ke liye artifact ko claude.ai pe kholo');return}
+  const blob=await docxBlob();const buf=new Uint8Array(await blob.arrayBuffer());
+  let bin='';for(let i=0;i<buf.length;i+=0x8000)bin+=String.fromCharCode.apply(null,buf.subarray(i,i+0x8000));
+  try{
+    const res=await mcp.callTool('Google Drive','create_file',{title:fname('docx').replace(/\.docx$/,''),base64Content:btoa(bin),contentMimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'});
+    const p=res.payload&&typeof res.payload==='object'?(res.payload.file||res.payload):{};
+    let url=p.webViewLink||p.alternateLink||p.url||(p.id?`https://docs.google.com/document/d/${p.id}/edit`:'');
+    if(!/^https:\/\//.test(url))url='';
+    const out=$('#gdocOut');out.textContent='';
+    if(url){out.append('Google Doc ban gaya: ');const a=document.createElement('a');a.href=url;a.target='_blank';a.rel='noopener';a.textContent='Open Google Doc';out.append(a)}
+    else out.textContent='Google Doc ban gaya — apni Google Drive me dekho.';
+    toast('Google Doc ready');
+  }catch(err){toast(mcpMsg(err,'Google Drive'))}
+},'Google Doc ban raha…'));
+
+/* ---------- AI fill ---------- */
+const aiS=m=>{$('#aiStatus').textContent=m};
+async function aiFill(notes){
+  if(!sample){aiS('AI yahan available nahi — artifact ko claude.ai pe kholo.');return}
+  const cat=svcs().map(s=>`${s.id}: ${s.name} — ${s.amt??''}${money(s.price,s.cur)}${s.bill==='month'?'/month':s.unit?'/'+s.unit:' one-time'}${s.smm?` (default content ${QK.map(([k])=>k+'='+s.smm[k]).join(', ')})`:''}`).join('\n');
+  const prompt=`You fill a sales proposal form for an Indian digital agency from a salesperson's call notes (may be Hindi, English or Hinglish).
+Reply with ONLY one JSON object, no other text, with these keys (omit a key if the notes don't say):
+{"contact":string,"company":string,"city":string,"phone":string (digits),"industry":one of ${JSON.stringify(Object.keys(IND))} or any short industry name,"title":one of ${JSON.stringify(TITLES)},"website":string,"status":one of ${JSON.stringify(STATUSES)},
+"pains":[short client needs in clear professional English, 3-7 words each, max 6],
+"services":[{"id":catalogue id,"qty":number only for per-unit services,"languages":number only for video services when several languages are asked,"price":number only if the notes state a negotiated price,"content":{"static":n (banners),"carousel":n,"reels":n,"graphics":n,"blogs":n} only for social media ids when the notes give counts}],
+"months":1|3|6|12,"discount":number percent,"offer":string special offer in English,"overview":2-3 sentence executive overview in English addressed to the client}
+Pick services that match what the client asked for; do not add services nobody mentioned, except that a lead-generation need may use meta10 and a social media need smm20 (or smmC for crypto).
+Catalogue (id: name — rate):
+${cat}
+
+Call notes:
+${notes.slice(0,24000)}`;
+  aiS('AI soch raha hai… (10–40 sec)');
+  try{
+    const r=await sample.json(prompt,{cache:false});
+    applyAi(r||{});aiS('Bhar diya ✓ — check karke zarurat ho to badlo.');
+  }catch(e){
+    const c=e&&e.code;
+    aiS(c==='not_granted'?'AI ki permission nahi mili.':c==='rate_limited'?'Abhi limit lag gayi — thodi der baad try karo.':c==='invalid_json'?'AI ka jawab samajh nahi aaya — dobara dabao.':c==='cancelled'?'':'AI se nahi hua: '+(e&&e.message||e));
+  }
+}
+function applyAi(r){
+  const str=v=>typeof v==='string'?v.trim():'';
+  if(str(r.contact))st.cName=str(r.contact);
+  if(str(r.company))st.cCo=str(r.company);
+  if(str(r.city))st.cCity=str(r.city);
+  if(str(r.phone))st.cPhone=str(r.phone).replace(/[^\d+]/g,'');
+  if(IND[r.industry])st.cInd=r.industry;else if(str(r.industry)){st.cInd=CUSTOM;st.cIndX=str(r.industry)}
+  if(str(r.website))st.cWeb=str(r.website);
+  if(STATUSES.includes(r.status))st.cStatus=r.status;
+  if(TITLES.includes(r.title))st.pTitle=r.title;
+  if(Array.isArray(r.pains))st.pains=[...new Set([...st.pains,...r.pains.map(String).map(s=>s.trim()).filter(Boolean).slice(0,6)])];
+  if(Array.isArray(r.services)&&r.services.length){
+    const sel={};
+    r.services.forEach(x=>{const s=x&&svc(String(x.id));if(!s)return;const o={};
+      if(s.unit&&+x.qty>0)o.qty=Math.round(+x.qty);
+      if(s.ml&&+x.languages>1)o.lang=Math.min(30,Math.round(+x.languages));
+      if(+x.price>0)o.price=+x.price;
+      if(s.smm&&x.content&&typeof x.content==='object'){o.smm={};QK.forEach(([k])=>{if(Number.isFinite(+x.content[k]))o.smm[k]=Math.max(0,Math.round(+x.content[k]))})}
+      sel[s.id]=o;openCats.add(s.c)});
+    setS(sel);
+  }
+  if([1,3,6,12].includes(+r.months))st.tMonths=String(+r.months);
+  if(+r.discount>0&&+r.discount<=90)st.tDisc=String(+r.discount);
+  if(str(r.offer))st.tNote=str(r.offer);
+  if(str(r.overview))st.pOver=str(r.overview);
+  full();
+}
+$('#bAi').addEventListener('click',e=>{const n=$('#aiNotes').value.trim();if(!n){aiS('Pehle call notes likho ya Granola se meeting laao.');return}busy(e.currentTarget,()=>aiFill(n),'AI bhar raha…')});
+
+/* ---------- AI overview from project details ---------- */
+$('#bOver').addEventListener('click',e=>{
+  const out=$('#overStatus');
+  if(!sample){out.textContent='AI yahan available nahi — artifact ko claude.ai pe kholo.';return}
+  const m=model();const c=m.cs[st.opt.on?st.opt.act:0];
+  const svcNames=[...new Set(m.cs.flatMap(x=>x.rows.map(r=>r.name)))];
+  const facts=[
+    ['Our company',st.wl.on?(m.company||'(do not name any company; write as "we")'):m.company+(BRANDS[st.brand].by?' ('+BRANDS[st.brand].by+')':'')],
+    ['Client project / company',m.co],['Contact person',st.cName],['Industry',indName()],['City / market',st.cCity],
+    ['Project website',st.cWeb],['Project status',statusName()],['About the project (from the client / their website)',st.pAbout],
+    ['Client needs',[...st.pains,st.cPainX].filter(x=>String(x).trim()).join('; ')],
+    ['Services we propose',svcNames.join(', ')],['Engagement',c.hasM?c.m+' months':''],['Three package options offered',st.opt.on?'yes':'']
+  ].filter(f=>String(f[1]||'').trim()).map(f=>`${f[0]}: ${f[1]}`).join('\n');
+  const prompt=`Write the "Executive overview" section of a sales proposal from a digital agency to its client.
+Write 3 to 5 sentences of plain professional English, addressed to the client, no heading, no bullet points, no markdown.
+Start by showing we understand the client's project: what it is, its current status and what it is trying to achieve. Then say how the proposed services work together to help it, and close with the outcome we aim for.
+Use ONLY the facts below. Do not invent features, numbers, results, dates or claims about the project that are not stated. If little is known about the project, keep that part general rather than guessing. You cannot open the website; mention it only as the project's site if useful.
+
+Facts:
+${facts}`;
+  busy(e.currentTarget,async()=>{
+    out.textContent='AI likh raha hai…';
+    try{const{text}=await sample(prompt,{cache:false});st.pOver=st.wl.on?wlText(text.trim()):text.trim();$('#pOver').value=st.pOver;render();out.textContent='Overview likh diya ✓ — zarurat ho to box me badlo.'}
+    catch(err){const k=err&&err.code;out.textContent=k==='not_granted'?'AI ki permission nahi mili.':k==='rate_limited'?'Abhi limit lag gayi — thodi der baad try karo.':k==='cancelled'?'':'AI se nahi hua: '+(err&&err.message||err)}
+  },'AI likh raha…');
+});
+
+/* ---------- Granola ---------- */
+const decode=s=>new DOMParser().parseFromString('<!doctype html><body>'+s,'text/html').body.textContent;
+$('#bGran').addEventListener('click',e=>busy(e.currentTarget,async()=>{
+  if(!mcp){aiS('Granola ke liye artifact ko claude.ai pe kholo.');return}
+  aiS('Granola se pichhle 14 din ki meetings la raha hoon…');
+  try{
+    const res=await mcp.callTool('Granola','search_meetings',{from_date:ymd(-14),limit:15,max_participants:3});
+    const txt=textOf(res);const out=[];
+    for(const m of txt.matchAll(/<meeting\s([^>]*)>/g)){
+      const a={};for(const x of m[1].matchAll(/([\w_]+)="([^"]*)"/g))a[x[1]]=decode(x[2]);
+      if(a.id)out.push(a);
+    }
+    if(!out.length){aiS('Pichhle 14 din me koi Granola meeting nahi mili.');$('#mlist').innerHTML='';return}
+    $('#mlist').innerHTML=out.map(a=>`<button data-mid="${esc(a.id)}" data-mt="${esc(a.title||'Meeting')}">${esc(a.title||'Meeting')}<small>${esc(a.meeting_at?new Date(a.meeting_at).toLocaleString('en-IN',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'')}</small></button>`).join('');
+    aiS('Meeting choose karo — uski notes se proposal bharega.');
+  }catch(err){aiS(mcpMsg(err,'Granola'))}
+},'Laa raha…'));
+$('#mlist').addEventListener('click',e=>{const b=e.target.closest('[data-mid]');if(!b)return;
+  busy(b,async()=>{
+    aiS('Meeting notes padh raha hoon…');
+    try{
+      const res=await mcp.callTool('Granola','get_meetings',{meeting_ids:[b.dataset.mid],attachments:'none'});
+      const txt=decode(textOf(res).replace(/<[^>]+>/g,' ')).replace(/[ \t]+/g,' ').replace(/\n\s*\n+/g,'\n').trim();
+      $('#aiNotes').value=`[Granola: ${b.dataset.mt}]\n`+txt.slice(0,6000);
+      $('#mlist').innerHTML='';
+      await aiFill(txt);
+    }catch(err){aiS(mcpMsg(err,'Granola'))}
+  },'Padh raha…');
+});
+
+/* ---------- events ---------- */
+FIELDS.forEach(f=>$('#'+f).addEventListener('input',e=>{st[f]=e.target.value;if(f==='tGst'||f==='cInd')drawSvcs();render()}));
+$('#cInd').addEventListener('change',e=>{
+  st.cInd=e.target.value;
+  if(!Object.keys(S()).length&&IND[st.cInd])IND[st.cInd].r.forEach(id=>S()[id]={});
+  if(st.cInd.startsWith('Crypto')&&!st.terms.includes(TERMS[9]))st.terms.push(TERMS[9]);
+  drawPains();drawSvcs();toForm();render();
+});
+['pTitle','cStatus'].forEach(f=>$('#'+f).addEventListener('change',()=>{toForm();render()}));
+$('#creators').addEventListener('change',e=>{const n=e.target.dataset.cr;if(!n)return;st.creators=e.target.checked?[...st.creators,n].sort((a,b)=>CREATORS.indexOf(a)-CREATORS.indexOf(b)):st.creators.filter(x=>x!==n);render()});
+$('#cLogo').addEventListener('change',async e=>{
+  const f=e.target.files&&e.target.files[0];e.target.value='';if(!f)return;
+  try{
+    const url=URL.createObjectURL(f);const img=new Image();img.src=url;await img.decode();
+    const sc=Math.min(1,360/img.naturalWidth,200/img.naturalHeight);const w=Math.max(1,Math.round(img.naturalWidth*sc)),h=Math.max(1,Math.round(img.naturalHeight*sc));
+    const cv=document.createElement('canvas');cv.width=w;cv.height=h;cv.getContext('2d').drawImage(img,0,0,w,h);URL.revokeObjectURL(url);
+    st.clientLogo={data:cv.toDataURL('image/png'),w,h};toForm();render();toast('Logo add ho gaya');
+  }catch(err){toast('Ye image nahi khul rahi — PNG ya JPG try karo')}
+});
+$('#cLogoDel').addEventListener('click',()=>{st.clientLogo=null;toForm();render()});
+$('#onames').addEventListener('input',e=>{const i=e.target.dataset.on;if(i===undefined)return;st.opt.names[+i]=e.target.value;render()});
+$('#teamRows').addEventListener('input',e=>{const i=e.target.dataset.tm;if(i===undefined)return;const old=cfg.team[+i].name;cfg.team[+i][e.target.dataset.f]=e.target.value;if(e.target.dataset.f==='name'&&st.cBy===old)st.cBy=e.target.value;drawTeamSel();render()});
+$('#teamRows').addEventListener('change',()=>{cfg.team=cfg.team.filter((t,i,a)=>t.name.trim()||t.phone.trim()||i===a.length-1);saveCfg()});
+$('#teamAdd').addEventListener('click',()=>{cfg.team.push({name:'',phone:''});cfgToForm();const ins=$('#teamRows').querySelectorAll('input');ins[ins.length-2]?.focus()});
+$('#socBrand').addEventListener('change',()=>cfgToForm());
+$('#socRows').addEventListener('input',e=>{const k=e.target.dataset.so;if(!k)return;const b=$('#socBrand').value;cfg.social[b]={...(cfg.social[b]||{}),[k]:e.target.value.trim()};render()});
+$('#socRows').addEventListener('change',()=>saveCfg());
+$('#pAddr').addEventListener('input',e=>{cfg.co.address=e.target.value.trim();render()});
+$('#pAddr').addEventListener('change',()=>saveCfg());
+$('#wlOn').addEventListener('change',e=>{st.wl.on=e.target.checked;toForm();render();toast(st.wl.on?'White-label on — company details hat gayi':'White-label off')});
+$('#wlBox').addEventListener('input',e=>{const k=e.target.dataset.wl;if(!k)return;st.wl[k]=e.target.value;render()});
+async function readLogo(f){
+  const url=URL.createObjectURL(f);const img=new Image();img.src=url;await img.decode();
+  const sc=Math.min(1,360/img.naturalWidth,200/img.naturalHeight);const w=Math.max(1,Math.round(img.naturalWidth*sc)),h=Math.max(1,Math.round(img.naturalHeight*sc));
+  const cv=document.createElement('canvas');cv.width=w;cv.height=h;cv.getContext('2d').drawImage(img,0,0,w,h);URL.revokeObjectURL(url);
+  return{data:cv.toDataURL('image/png'),w,h};
+}
+$('#wlLogo').addEventListener('change',async e=>{const f=e.target.files&&e.target.files[0];e.target.value='';if(!f)return;try{st.wl.logo=await readLogo(f);toForm();render();toast('Partner logo add ho gaya')}catch(err){toast('Ye image nahi khul rahi — PNG ya JPG try karo')}});
+$('#wlLogoDel').addEventListener('click',()=>{st.wl.logo=null;toForm();render()});
+$('#mkChips').addEventListener('click',e=>{const b=e.target.closest('[data-mk]');if(!b)return;st.mk=+b.dataset.mk;drawMk();drawSvcs();render()});
+$('#mkChips').addEventListener('input',e=>{if(e.target.id!=='mkIn')return;st.mk=Math.min(300,Math.max(0,+e.target.value||0));drawMk();drawSvcs();render()});
+$('#brands').addEventListener('click',e=>{const b=e.target.closest('[data-b]');if(!b)return;st.brand=b.dataset.b;toForm();render()});
+$('#pains').addEventListener('click',e=>{const b=e.target.closest('[data-pain]');if(!b)return;const p=b.dataset.pain;st.pains=st.pains.includes(p)?st.pains.filter(x=>x!==p):[...st.pains,p];drawPains();render()});
+$('#pkgs').addEventListener('click',e=>{const b=e.target.closest('[data-p]');if(!b)return;const p=PKGS[b.dataset.p];const sel={};p.ids.forEach(e=>{const[id,o]=Array.isArray(e)?e:[e,{}];sel[id]={...o};openCats.add(svc(id).c)});setS(sel);drawSvcs();render();toast(p.n+' package'+(st.opt.on?' → '+onames()[st.opt.act]:'')+' selected')});
+$('#q').addEventListener('input',drawSvcs);
+$('#svcs').addEventListener('toggle',e=>{const d=e.target;if(d.dataset&&d.dataset.cat){d.open?openCats.add(+d.dataset.cat):openCats.delete(+d.dataset.cat)}},true);
+$('#svcs').addEventListener('change',e=>{
+  const row=e.target.closest('.svc');if(!row)return;const id=row.dataset.id;const sel=S();
+  if(e.target.dataset.k==='gst'){if(sel[id]){if(e.target.checked)delete sel[id].gst;else sel[id].gst=false}drawSvcs();render();return}
+  if(e.target.type==='checkbox'){if(e.target.checked)sel[id]={};else delete sel[id];drawSvcs();render();return}
+  const v=+e.target.value;
+  if(e.target.dataset.q){const k=e.target.dataset.q;if(sel[id]){sel[id].smm={...(sel[id].smm||{}),[k]:Math.max(0,Math.round(v||0))}}drawSvcs();render();return}
+  const k=e.target.dataset.k;
+  if(k==='name'&&editing){cfg.rates[id]={...(cfg.rates[id]||{}),name:e.target.value.trim()||svc(id).name};saveCfg()}
+  if(k==='bill'&&editing){cfg.rates[id]={...(cfg.rates[id]||{}),bill:e.target.value};saveCfg()}
+  if(k==='del'&&editing){const d=e.target.value.split('\n').map(x=>x.trim()).filter(Boolean);cfg.rates[id]={...(cfg.rates[id]||{}),del:d.length?d:svc(id).del};saveCfg()}
+  if(k==='lang'&&sel[id])sel[id].lang=Math.min(30,Math.max(1,Math.round(v)||1));
+  if(k==='price'){if(editing){cfg.rates[id]={...(cfg.rates[id]||{}),price:v};saveCfg();if(sel[id])delete sel[id].price}else if(sel[id])sel[id].price=v}
+  if(k==='qty'){if(editing){cfg.rates[id]={...(cfg.rates[id]||{}),qty:Math.max(1,v)};saveCfg()}else if(sel[id])sel[id].qty=Math.max(1,v||1)}
+  drawSvcs();render();
+});
+$('#bEditP').addEventListener('click',()=>{editing=!editing;drawSvcs();drawRC();if(!editing)toast(dbDoc?'Rates poori team ke liye saved':'Rates saved')});
+$('#optOn').addEventListener('change',e=>{
+  if(e.target.checked){const cur=clone(st.sel);const T=TIERS[indKey()==='Crypto / Token Project'?'crypto':'def'];
+    const mk=ids=>Object.fromEntries(ids.map(id=>[id,{}]));
+    const b0=mk(T[0]),b1={...mk(T[1]),...cur},b2={...mk(T[2]),...clone(b1)};
+    st.opt={on:true,act:1,sels:[b0,clone(b1),b2],names:st.opt.names||[...ONAMES]};
+    toast('3 alag options bana diye — har tab me check karke badal sakte ho')}
+  else{st.sel=clone(st.opt.sels[st.opt.act]);st.opt.on=false}
+  drawSvcs();render();
+});
+$('#tabs').addEventListener('click',e=>{const b=e.target.closest('[data-tab]');if(!b)return;st.opt.act=+b.dataset.tab;drawSvcs();render()});
+$('#rcList').addEventListener('change',e=>{const k=e.target.dataset.rc;if(!k)return;st.rc=e.target.checked?[...new Set([...st.rc,k])]:st.rc.filter(x=>x!==k);render()});
+$('#secs').addEventListener('change',e=>{const k=e.target.dataset.sec;st.secs=e.target.checked?[...st.secs,k]:st.secs.filter(x=>x!==k);render()});
+$('#terms').addEventListener('change',e=>{const t=TERMS[+e.target.dataset.term];st.terms=e.target.checked?[...st.terms,t]:st.terms.filter(x=>x!==t);render()});
+document.querySelectorAll('[data-pay]').forEach(i=>{i.addEventListener('input',()=>{cfg.pay[i.dataset.pay]=i.value.trim();render()});i.addEventListener('change',()=>{saveCfg();cfgToForm()})});
+$('#xRates').addEventListener('change',e=>{const k=e.target.dataset.x;if(!k)return;cfg.extra[k]=Math.max(0,+e.target.value||0);saveCfg();drawSvcs();drawRC();render()});
+$('#bNew').addEventListener('click',()=>{st=fix({});IND[st.cInd].r.forEach(id=>st.sel[id]={});$('#aiNotes').value='';aiS('');full();$('#cName').focus();toast('Naya proposal')});
+$('#bSave').addEventListener('click',()=>{const list=store.get('pb_saved',[]);const d=new Date();if(!st._id)st._id=String(Date.now());const item={...clone(st),_at:d.toLocaleDateString('en-IN')+' '+d.toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'})};const i=list.findIndex(p=>p._id===st._id);if(i>=0)list[i]=item;else list.unshift(item);store.set('pb_saved',list.slice(0,50));drawSaved();render();toast('Saved')});
+$('#saved').addEventListener('click',e=>{const list=store.get('pb_saved',[]);const l=e.target.closest('[data-load]'),d=e.target.closest('[data-del]');
+  if(l){st=fix(clone(list[+l.dataset.load]));full();toast('Opened')}
+  if(d){list.splice(+d.dataset.del,1);store.set('pb_saved',list);drawSaved()}});
+$('#bWa').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(waText());toast('WhatsApp text copied')}catch(e){toast('Copy blocked — browser ne allow nahi kiya')}});
+
+if(!Object.keys(st.sel).length&&!st.cName&&!st.opt.on)IND[st.cInd].r.forEach(id=>st.sel[id]={});
+full();
+window.addEventListener('load',()=>{cfgToForm();render()});
+
+dl=browserDl;
+function applyRole(){
+  const admin=ROLE==='admin';
+  $('#bEditP').hidden=!admin;if(!admin&&editing){editing=false;drawSvcs()}
+  document.querySelectorAll('#setBox input,#setBox textarea,#setBox select,#teamAdd').forEach(el=>{if(el.id!=='socBrand')el.disabled=!admin});
+  $('#setNote').textContent='Ye details JARVIS me save hoti hain. Bank details encrypt hoke rakhi jaati hain.';
+  $('#live').textContent='· Saved in JARVIS';
+  $('#ptip').textContent='Word file Google Drive me upload karke "Open with Google Docs" karo — Google Doc ban jayega.';
+}
+async function loadSettings(){
+  const j=await api('settings');ROLE=j.role||'admin';
+  cfg=mergeCfg(j.settings||{});cacheCfg();
+  $('#connecting').hidden=true;drawSvcs();cfgToForm();toForm();render();applyRole();
+}
+/* The Proposals page hands this frame the API base and the access token. Only
+   messages from the page that holds this frame, on our own origin, count. */
+window.addEventListener('message',e=>{
+  if(e.origin!==location.origin||e.source!==window.parent)return;
+  const d=e.data||{};
+  if(d.type==='jarvis-auth'&&typeof d.token==='string'&&d.token){
+    const first=!TOKEN;TOKEN=d.token;API_BASE=String(d.apiBase||'').replace(/\/+$/,'');
+    if(first)loadSettings().catch(err=>{$('#connecting').textContent=err.message||'JARVIS se connect nahi hua.'});
+  }
+  if(d.type==='jarvis-open-proposal'&&d.state&&typeof d.state==='object'&&!Array.isArray(d.state)){
+    st=fix(clone(d.state));full();toast('Proposal khul gaya — check karke PDF/Word download karo');
+  }
+});
+if(window.parent!==window)window.parent.postMessage({type:'jarvis-auth-request'},location.origin);
+else $('#connecting').textContent='Ye page JARVIS dashboard ke Proposals tab me khulta hai.';
+
+}
+
+</script>
+</body>
+</html>

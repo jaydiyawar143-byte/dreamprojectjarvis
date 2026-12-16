@@ -57,6 +57,8 @@ export {
 } from "./repositories/google-connection-repository.js";
 export { PrismaWhatsAppRepository } from "./repositories/whatsapp-repository.js";
 export { PrismaN8nRepository } from "./repositories/n8n-repository.js";
+export { PrismaN8nGrantRepository } from "./repositories/n8n-grant-repository.js";
+export { PrismaN8nAccessRepository } from "./repositories/n8n-access-repository.js";
 
 // UI V2 — per-user third-party credentials (encrypted envelopes at rest).
 export { PrismaCredentialRepository, type StoredCredential } from "./repositories/credential-repository.js";
@@ -124,6 +126,7 @@ export {
   type ResearchWrite,
   type ReportWrite,
 } from "./repositories/marketing-repository.js";
+export { PrismaProposalRepository, type ProposalRow, type ProposalSummaryRow } from "./repositories/proposal-repository.js";
 
 // Phase 17 Stage 3A — tenants (Organizations). The repository READS what an
 // authorization boundary asks on every protected request. The writer is

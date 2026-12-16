@@ -22,6 +22,7 @@ import { createKnowledgeRouter } from "./routes/knowledge.js";
 import { createMemoryRouter } from "./routes/memory.js";
 import { createProjectsRouter } from "./routes/projects.js";
 import { createMarketingRouter } from "./routes/marketing.js";
+import { createProposalsRouter } from "./routes/proposals.js";
 import { startMemoryRetentionSweep, type MemoryRetentionScheduler } from "./services/memory-retention-scheduler.js";
 import { N8nExecutionSweep, startN8nExecutionSweep, type N8nExecutionSweepScheduler } from "./services/n8n-execution-sweeper.js";
 import { createDashboardRouter } from "./routes/dashboard.js";
@@ -41,6 +42,8 @@ import { checkGoogleHealth } from "./services/health/google-health-check.js";
 import { createWhatsAppRouter } from "./routes/whatsapp.js";
 import { createN8nRouter } from "./routes/n8n.js";
 import { createN8nMcpRouter } from "./routes/n8n-mcp.js";
+import { createN8nPermissionRouter } from "./routes/n8n-permissions.js";
+import { createN8nAccessRouter } from "./routes/n8n-access.js";
 import { createAutomationLibraryRouter } from "./routes/automation-library.js";
 import { createAutomationPlanningRouter } from "./routes/automation-planning.js";
 import { createVoiceRouter } from "./routes/voice.js";
@@ -58,12 +61,17 @@ import {
   installProcessErrorHandlers,
 } from "./middleware/error-handler.js";
 import { EncryptionService } from "@jarvis/security";
-import { prisma, PrismaGoogleConnectionRepository, PrismaOAuthStateRepository, PrismaWhatsAppRepository, PrismaN8nRepository, PrismaCredentialRepository, PrismaTaskRepository, PrismaPreferenceRepository, PrismaMapsUsageRepository, PrismaOutcomeRepository, PrismaAuditRepository } from "@jarvis/db";
-import { AtomicRateLimiter, RATE_LIMIT_NAMESPACES } from "./services/rate-limiter.js";
-import { SHARED_TEST_BUDGETS } from "./services/integrations/command-service.js";
+import { prisma, PrismaGoogleConnectionRepository, PrismaOAuthStateRepository, PrismaWhatsAppRepository, PrismaN8nRepository, PrismaCredentialRepository, PrismaTaskRepository, PrismaPreferenceRepository, PrismaMapsUsageRepository, PrismaOutcomeRepository } from "@jarvis/db";
 import { metaAvailability } from "./services/tenancy/meta-ads-access.js";
 import { createWhatsAppConfig, isWhatsAppConfigured } from "@jarvis/whatsapp";
-import { createN8nConfig, isN8nConfigured } from "@jarvis/n8n";
+import { createN8nConfigFromEnv, inspectN8nConfig, isN8nConfigured } from "@jarvis/n8n";
+import { createTelegramConfig, createTelegramProvider, isTelegramConfigured } from "@jarvis/telegram";
+import {
+  readBriefingSettings,
+  startTelegramBriefingLoop,
+  TelegramBriefingService,
+  type TelegramBriefingLoop,
+} from "./services/telegram/daily-briefing.js";
 import {
   createVoiceConfig,
   describeVoiceConfigStatus,
@@ -199,12 +207,17 @@ if (isWhatsAppConfigured()) {
 // its /callback route authenticates an HMAC over the RAW request body, so it
 // must install its own express.raw() before the app-wide JSON parser consumes
 // the stream. Its authenticated GET routes are unaffected by the placement.
-if (isN8nConfigured()) {
+// Mounted only for a configuration the validator ACCEPTS. Present-but-invalid
+// values (a base URL with no scheme) used to reach the config builder here and
+// throw at start-up, while the integrations page reported the same state as a
+// configuration error; both now read the one inspection.
+if (inspectN8nConfig().state === "VALID") {
   app.use(
     "/api/v1/n8n",
     createN8nRouter(container, {
       repo: new PrismaN8nRepository(prisma),
-      config: createN8nConfig(),
+      access: container.n8nAccess,
+      config: createN8nConfigFromEnv(),
       auditLogger: container.auditLogger,
       // UEE-4.2B — a confirmed callback resolves the task that was waiting on the run.
       onRunSettled: async ({ userId, toolExecutionId, status }) => {
@@ -219,11 +232,13 @@ if (isN8nConfigured()) {
     })
   );
 } else {
-  console.log(JSON.stringify({
-    level: "info",
-    event: "n8n_routes_disabled",
-    reason: "n8n base URL, API key or callback secret is not configured",
-  }));
+  // Said through the operational log (timestamp, service, component, redaction).
+  // The reason names which settings are missing or invalid — never a value.
+  operationalLog.child("n8n").info("n8n_routes_disabled", {
+    reason: "n8n base URL, API key or callback secret is not configured, or one of them is not valid",
+    state: inspectN8nConfig().state,
+    invalidFields: inspectN8nConfig().invalid,
+  });
 }
 
 // Phase 19.6 — the desktop agent's routes, mounted here for the reason the
@@ -309,6 +324,9 @@ app.use(
     metaAvailable: async (userId) => (await metaAvailability(container.sharedAccess, userId)) === "available",
   })
 );
+// Proposals — the client-proposal builder. Every endpoint runs one proposal
+// tool through the executor; the router implements nothing of its own.
+app.use("/api/v1/proposals", createProposalsRouter({ tokenService: container.tokenService, executor: container.executor }));
 app.use("/api/v1/dashboard", createDashboardRouter(container));
 // UI V2 — read-only windows on data the server already owns. Both are
 // auth-gated; activity is scoped to the caller's own rows.
@@ -359,6 +377,9 @@ app.use("/api/v1/n8n/mcp", createN8nMcpRouter(container));
 // activates, edits and runs nothing.
 // ---------------------------------------------------------------------------
 app.use("/api/v1/n8n/library", createAutomationLibraryRouter(container));
+// n8n Phase B.2 — Organization owners and admins managing workflow permissions.
+app.use("/api/v1/n8n/permissions", createN8nPermissionRouter(container, container.n8nPermissions));
+app.use("/api/v1/n8n/access", createN8nAccessRouter(container, container.n8nWorkflowAccess));
 // Phase 18.4 — workflow planning: matching and drafts. Drafts live in JARVIS;
 // nothing here reaches n8n, and no endpoint deploys, activates or runs one.
 app.use("/api/v1/n8n/planning", createAutomationPlanningRouter(container));
@@ -466,9 +487,6 @@ if (isVoiceConfigured()) {
 
 const googleAdsMounted = Boolean(process.env.JARVIS_ENCRYPTION_KEY);
 
-// Phase 17 (M3) — connection tests take a slot before reaching a provider.
-const credentialTestSlots = new AtomicRateLimiter(new PrismaAuditRepository(prisma), RATE_LIMIT_NAMESPACES.integration);
-
 // ---------------------------------------------------------------------------
 // UI V2 — Agent Credential Center.
 //
@@ -481,22 +499,10 @@ const credentialTestSlots = new AtomicRateLimiter(new PrismaAuditRepository(pris
 if (process.env.JARVIS_ENCRYPTION_KEY) {
   app.use(
     "/api/v1/credentials",
-    createCredentialsRouter(container, {
-      repo: new PrismaCredentialRepository(prisma),
-      encryption: EncryptionService.fromEnv(),
-      googleAdsMounted,
-      // Phase 17 (M3) — the same per-account test budget the Integration
-      // Control Center reserves from: one window, held in PostgreSQL.
-      testBudget: {
-        reserveForUser: (userId: string) =>
-          credentialTestSlots.reserve(
-            userId,
-            "test_slot",
-            SHARED_TEST_BUDGETS.perUser.limit,
-            SHARED_TEST_BUDGETS.perUser.windowMs
-          ),
-      },
-    })
+    // Phase 2A.1 — an adapter over the integration command service, which holds
+    // the storage, the encryption, the test budget and the audit. It is given
+    // nothing but whether Google OAuth is mounted.
+    createCredentialsRouter(container, { googleAdsMounted })
   );
 } else {
   console.log(JSON.stringify({
@@ -593,6 +599,14 @@ export const integrationHealth = new IntegrationHealthService({
   },
 });
 
+// Phase 2A — the Integration Center's Google "Test connection" is this same
+// provider-backed check, through this same cached, single-flight service: one
+// check per user at a time, one cache, one definition of "Google is working".
+// Bound here because the health service is built after the container.
+container.integrationCommands?.setGoogleHealth({
+  check: (userId: string) => integrationHealth.check(userId, "google", "manual_test"),
+});
+
 // ---------------------------------------------------------------------------
 // On-demand health, for troubleshooting.
 //
@@ -659,6 +673,12 @@ if (process.env.JARVIS_ENCRYPTION_KEY) {
     createGoogleAuthRouter(container, {
       connections: new PrismaGoogleConnectionRepository(prisma, EncryptionService.fromEnv()),
       oauthStates: new PrismaOAuthStateRepository(prisma),
+      // Phase 2A — /connect and /disconnect are adapters over the command
+      // service's commands, so they carry its rate limit, audit and voice rules.
+      ...(container.integrationCommands ? { commands: container.integrationCommands } : {}),
+      // Phase 2A.1 — the callback's audit rows: attributed to the user the state
+      // was created for, counts and codes only.
+      audit: container.auditLogger,
       // Connect, reconnect and permission upgrade all land here, so one hook
       // covers every case in which the grant could have changed.
       onConnectionChanged: (userId) =>
@@ -729,6 +749,8 @@ let taskSchedulerLoop: TaskSchedulerLoop | null = null;
 let memoryRetentionSweep: MemoryRetentionScheduler | null = null;
 /** UEE-4.2B — the n8n execution sweep; assigned after `listen`, stopped on shutdown. */
 let n8nExecutionSweep: N8nExecutionSweepScheduler | null = null;
+/** Telegram daily briefing; assigned after `listen` only when switched on, stopped on shutdown. */
+let telegramBriefingLoop: TelegramBriefingLoop | null = null;
 
 const jarvisShutdown = createShutdownController({
   lifecycle,
@@ -741,6 +763,7 @@ const jarvisShutdown = createShutdownController({
     await taskSchedulerLoop?.stop();
     await memoryRetentionSweep?.stop();
     await n8nExecutionSweep?.stop();
+    await telegramBriefingLoop?.stop();
     await getBrowserRuntime()?.shutdown();
     await Promise.all(getMcpConnections().map((connection) => connection.close()));
     await getN8nMcpConnector()?.close();
@@ -851,6 +874,43 @@ httpServer.listen(env.PORT, () => {
       intervalMs: env.N8N_SWEEP_INTERVAL_MS,
       log: (level, event, meta) => operationalLog.child("n8n-execution-sweep")[level](event, meta),
     });
+  }
+
+  // -------------------------------------------------------------------------
+  // Telegram daily briefing (docs/TELEGRAM.md).
+  //
+  // OFF unless TELEGRAM_BRIEFING_ENABLED=true AND the bot token, the allowed
+  // chat id and the JARVIS user id are present and valid. It only SENDS: no
+  // inbound route, webhook or poller is mounted, so it works on a local
+  // machine with no public URL. Any configuration problem logs a reason and
+  // leaves the API running normally.
+  // -------------------------------------------------------------------------
+  const briefing = readBriefingSettings();
+  if (!briefing.enabled) {
+    operationalLog.child("telegram")["info"]("telegram_briefing_disabled", { reason: briefing.reason });
+  } else if (!isTelegramConfigured()) {
+    operationalLog.child("telegram")["warn"]("telegram_briefing_disabled", {
+      reason: "TELEGRAM_BOT_TOKEN or TELEGRAM_ALLOWED_CHAT_ID is not set",
+    });
+  } else {
+    try {
+      const sender = createTelegramProvider(createTelegramConfig());
+      telegramBriefingLoop = startTelegramBriefingLoop({
+        service: new TelegramBriefingService({
+          google: container.googleWorkspace,
+          sender,
+          settings: briefing.settings,
+        }),
+        settings: briefing.settings,
+        lifecycle,
+        log: (level, event, meta) => operationalLog.child("telegram")[level](event, meta),
+      });
+    } catch (err) {
+      // createTelegramConfig names the offending field, never its value.
+      operationalLog.child("telegram")["warn"]("telegram_briefing_disabled", {
+        reason: err instanceof Error ? err.message : "invalid Telegram configuration",
+      });
+    }
   }
 
   // -------------------------------------------------------------------------

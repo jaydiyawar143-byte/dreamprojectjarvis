@@ -102,17 +102,19 @@ function originOf(url: string | undefined): string | null {
  * than an empty endpoint that 401s later. A missing token is NOT an error — the
  * config is still usable, and discovery will report AUTH_FAILURE honestly.
  */
-export function createN8nMcpConfig(input: N8nMcpConfigInput = {}): N8nMcpConfig {
-  const baseUrl = input.baseUrl ?? process.env.N8N_BASE_URL;
-  const endpointRaw = input.endpoint ?? process.env.N8N_MCP_ENDPOINT;
+export function createN8nMcpConfig(input: N8nMcpConfigInput): N8nMcpConfig {
+  // Exactly what is given (n8n Phase B.4-1): `createN8nMcpConfigFromEnv` is
+  // the deployment's own path.
+  const baseUrl = input.baseUrl;
+  const endpointRaw = input.endpoint;
   const endpoint = resolveN8nMcpEndpoint(baseUrl, endpointRaw);
   if (endpoint === null) {
     throw new Error("n8n MCP configuration error: N8N_BASE_URL or N8N_MCP_ENDPOINT is required");
   }
 
-  const tokenRaw = input.token ?? process.env.N8N_MCP_TOKEN ?? null;
-  const timeoutRaw = input.timeoutMs ?? process.env.N8N_MCP_TIMEOUT_MS;
-  const originsRaw = input.allowedOrigins ?? parseOrigins(process.env.N8N_MCP_ALLOWED_ORIGINS);
+  const tokenRaw = input.token ?? null;
+  const timeoutRaw = input.timeoutMs;
+  const originsRaw = input.allowedOrigins ?? [];
 
   const result = n8nMcpConfigSchema.safeParse({
     endpoint,
@@ -144,6 +146,17 @@ export function createN8nMcpConfig(input: N8nMcpConfigInput = {}): N8nMcpConfig 
     timeoutMs: result.data.timeoutMs,
     allowedOrigins: [...allowed].sort(),
   };
+}
+
+/** The deployment's own MCP connection, from its operator's N8N_* variables. */
+export function createN8nMcpConfigFromEnv(env: NodeJS.ProcessEnv = process.env): N8nMcpConfig {
+  return createN8nMcpConfig({
+    baseUrl: env.N8N_BASE_URL,
+    endpoint: env.N8N_MCP_ENDPOINT,
+    token: env.N8N_MCP_TOKEN,
+    timeoutMs: env.N8N_MCP_TIMEOUT_MS as unknown as number | undefined,
+    allowedOrigins: parseOrigins(env.N8N_MCP_ALLOWED_ORIGINS),
+  });
 }
 
 /**

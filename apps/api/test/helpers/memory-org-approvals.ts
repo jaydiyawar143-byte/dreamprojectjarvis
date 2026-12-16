@@ -99,6 +99,8 @@ export class MemoryOrgApprovals implements IApprovalRepository {
   async decide(id: string, deciderId: string, decision: "approved" | "rejected"): Promise<"ok" | "self_approval_forbidden" | "not_an_approver" | "not_waiting"> {
     const row = this.rows.get(id);
     if (!row || this.effective(row).status !== "pending") return "not_waiting";
+    // An ordinary approval is decided by its requester alone, as the real store does.
+    if (!row.tenantId && deciderId !== row.userId) return "not_an_approver";
     if (row.tenantId) {
       if (decision === "approved" && deciderId === row.userId) return "self_approval_forbidden";
       const membership = await this.tenancy.findMembership(deciderId, row.tenantId);

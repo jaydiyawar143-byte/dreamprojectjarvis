@@ -117,6 +117,9 @@ const pendingActions = {
   async getActivePendingAction() {
     return active;
   },
+  async getWaitingWorkflowRun() {
+    return null;
+  },
   async confirmPendingAction() {
     return { success: false, message: "not in this test" };
   },

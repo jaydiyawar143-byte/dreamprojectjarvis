@@ -192,9 +192,26 @@ const ALL_REGISTERED_TOOLS = [
   // failing on `weather.current`.
   "weather.current",
   "market.quote",
+  // Read-only NSE/BSE analysis, registered beside the ambient tools.
+  "trading.analyze",
   "system.status",
   "time.now",
   "tasks.list",
+  // Phase 1F — the to-do write, registered with the other ambient tools (general assistant only).
+  "tasks.create",
+  "tasks.update",
+  // Phase B — n8n workflow discovery, registered on every deployment (general assistant and automation agent).
+  "n8n.workflows.list",
+  // n8n B.3 — workflow access, registered on every deployment (its service
+  // answers "n8n is not configured" where it is not). Automation agent only.
+  "n8n.access.available",
+  "n8n.access.add",
+  "n8n.access.request",
+  "n8n.access.mine",
+  "n8n.access.requests",
+  "n8n.access.review",
+  "n8n.access.assignments",
+  "n8n.access.revoke",
   // Phase 15 — the marketing workspace. The first thirteen are registered
   // unconditionally (they reach JARVIS's own database only); the two page
   // reads when BROWSER_ENABLED is set; the two publish tools when the Meta
@@ -216,6 +233,11 @@ const ALL_REGISTERED_TOOLS = [
   "marketing.competitor.analyze",
   "marketing.publish.prepare",
   "marketing.content.publish",
+  // Proposals — registered on every deployment; the page's settings tools are
+  // registered too but on no agent's allowlist.
+  "proposal.list",
+  "proposal.get",
+  "proposal.create",
 ];
 
 function fakeTool(overrides: Partial<ITool> & { id: string }): ITool {
@@ -277,7 +299,11 @@ const actingOnly = (names: string[]): string[] =>
       // capability tools these assertions already exclude, for the same
       // reason — every agent holds it, so counting it would say nothing
       // about what a given agent can DO.
-      n !== "self-describe"
+      n !== "self-describe" &&
+      // Phase B — `n8n.workflows.list` is discovery, not action: READ_ONLY, it
+      // lists the caller's own registered workflows and never runs one or calls
+      // n8n. Running a workflow is still the one acting tool, `n8n.trigger`.
+      n !== "n8n-workflows-list"
   );
 
 describe("Sprint 6 — per-agent tool definition filtering", () => {
@@ -322,7 +348,21 @@ describe("Sprint 6 — per-agent tool definition filtering", () => {
       "automation-draft-get",
       "automation-draft-list",
     ]);
-    expect(actingOnly(defs).filter((n) => !library.includes(n) && !planning.includes(n))).toEqual(["n8n-trigger"]);
+    // n8n B.3 — workflow access: four reads, a request that only records one,
+    // and three changes to WHO may use a workflow, each confirmed by the actor.
+    // None of them runs a workflow.
+    const access = defs.filter((n) => n.startsWith("n8n-access-"));
+    expect(access).toEqual([
+      "n8n-access-available",
+      "n8n-access-add",
+      "n8n-access-request",
+      "n8n-access-mine",
+      "n8n-access-requests",
+      "n8n-access-review",
+      "n8n-access-assignments",
+      "n8n-access-revoke",
+    ]);
+    expect(actingOnly(defs).filter((n) => !library.includes(n) && !planning.includes(n) && !access.includes(n))).toEqual(["n8n-trigger"]);
     expect(defs).not.toContain("whatsapp-send");
     expect(defs).not.toContain("meta-insights");
     // It can READ integration state; it cannot change anyone's connection.
@@ -557,7 +597,7 @@ describe("Sprint 6 — allowlists match the tools the container can register", (
     // S8.6 — plus the reviewed MCP tools, which the container registers from
     // the same manifest whenever JARVIS_MCP_ENABLED is true.
     const registered = new Set(
-      ALL_REGISTERED_TOOLS.concat(["data.csv.analyze"], MCP_READ_TOOLS).map((id) => id)
+      ALL_REGISTERED_TOOLS.concat(["data.csv.analyze", "web.research"], MCP_READ_TOOLS).map((id) => id)
     );
 
     for (const policy of Object.values(AGENT_POLICIES)) {

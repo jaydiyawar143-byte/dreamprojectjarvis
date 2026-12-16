@@ -2049,7 +2049,15 @@ export type CredentialStatus =
    * JARVIS runs uses it. Never CONNECTED: the tools do not run on it.
    */
   | "VERIFIED_NOT_USED"
-  | "INVALID";
+  | "INVALID"
+  // Phase 2A: states the older vocabulary had to hide. The same classification
+  // the Integration Center uses; the server decides, this only names them.
+  | "PERMISSION_MISSING"
+  | "NEEDS_REAUTH"
+  | "VERIFICATION_UNAVAILABLE";
+
+/** What the last check reached: the provider, or only the stored connection. */
+export type VerificationBasis = "provider" | "stored_state";
 
 export interface CredentialField {
   name: string;
@@ -2074,12 +2082,18 @@ export interface CredentialProvider {
   effectiveSource: string;
   values?: Record<string, string>;
   connectUrl?: string;
+  /** The shared classification of this integration's state, and its plain words. */
+  statusKind?: string;
+  statusLabel?: string;
+  /** Null when nothing has been checked recently: "not recently verified". */
+  verifiedBy?: VerificationBasis | null;
 }
 
 export interface CredentialTestResult {
   status: CredentialStatus;
   detail: string;
   checkedAt: string;
+  verifiedBy?: VerificationBasis | null;
 }
 
 export async function listCredentials(): Promise<
@@ -2740,6 +2754,9 @@ export interface Integration {
   lastTestedAt: string | null;
   lastSuccessfulSyncAt: string | null;
   lastError: string | null;
+
+  /** What the most recent check reached. Absent: not recently verified. */
+  verification?: { basis: VerificationBasis; outcome: string; checkedAt: string } | null;
 
   effectiveSource: string;
   supportedCommands: IntegrationCommand[];
@@ -3660,4 +3677,42 @@ export function confirmDesktopCommand(deviceId: string, approvalId: string): Pro
 
 export function listDesktopCommands(deviceId: string): Promise<ApiResponse<DesktopCommand[]>> {
   return request(`/desktop/devices/${encodeURIComponent(deviceId)}/commands`);
+}
+
+// ---------------------------------------------------------------------------
+// Proposals — the client-proposal builder. The builder itself is a static page
+// (public/proposal-builder) shown in an iframe; it receives the API base and
+// the current access token from the Proposals page by postMessage.
+// ---------------------------------------------------------------------------
+
+export interface ProposalSummary {
+  id: string;
+  reference: string;
+  clientName: string;
+  createdAt: string;
+  total: string;
+}
+
+export interface ProposalDetail extends ProposalSummary {
+  brand: string;
+  months: number;
+  monthly: string | null;
+  oneTime: string | null;
+  yearly: string | null;
+  services: { id: string; name: string; amount: string }[];
+  billedAtActuals: string[];
+  builderState: Record<string, unknown>;
+}
+
+/** The API base the builder iframe calls. Never a secret. */
+export function proposalsApiBase(): string {
+  return API_BASE;
+}
+
+export function listProposals(): Promise<ApiResponse<{ proposals: ProposalSummary[] }>> {
+  return request("/proposals");
+}
+
+export function getProposal(id: string): Promise<ApiResponse<{ proposal: ProposalDetail }>> {
+  return request(`/proposals/${encodeURIComponent(id)}`);
 }

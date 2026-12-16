@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { RoleZodSchema } from "./common.js";
 import { InputModeSchema } from "./voice.js";
+import type { PendingAction } from "./common.js";
 
 export const AuthContextSchema = z.object({
   userId: z.string(),
@@ -41,6 +42,13 @@ export const SessionContextSchema = z.object({
    * refuse what speech may not start. Absent: typed.
    */
   inputMode: InputModeSchema.optional(),
+  /**
+   * A3 — set by the orchestrator during the turn, read by the chat route after
+   * it, even when the turn failed: the n8n run this turn left waiting, and
+   * whether another was refused beside one. Never from a request.
+   */
+  n8nPendingAction: z.custom<PendingAction>().optional(),
+  n8nSecondRunRefused: z.boolean().optional(),
 });
 
 export type SessionContext = z.infer<typeof SessionContextSchema>;

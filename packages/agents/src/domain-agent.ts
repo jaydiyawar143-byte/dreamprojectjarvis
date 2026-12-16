@@ -304,7 +304,7 @@ export abstract class DomainAgent extends BaseAgent {
 
     if (tr.status === "permission_denied") {
       lines.push(
-        "ACTION: This agent is not authorized to perform that action. Tell the user plainly and do not retry it."
+        "ACTION: This was refused, and the ERROR below says why — say exactly that, and do not retry it. Do NOT tell the user they lack authorization or permission unless the ERROR names THEIR role or permissions as the cause: a tool this assistant does not have, or is not allowed to use here, is not a statement about the user."
       );
     }
 

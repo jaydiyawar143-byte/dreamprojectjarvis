@@ -1,7 +1,8 @@
 import { describe, it, expect } from "vitest";
 import type { ToolContext } from "@jarvis/core";
-import { N8nTriggerWorkflowTool, validateTriggerPayload } from "../src/tools/n8n-tools.js";
+import { validateTriggerPayload } from "../src/tools/n8n-tools.js";
 import { InMemoryN8nRepository, MockN8nProvider, mockKeyDeriver } from "../src/tools/n8n-mock.js";
+import { preApprovedN8nTool } from "./helpers/preapproved-n8n.js";
 
 const ctx = (userId = "user-1", traceId: string | undefined = "trace-1"): ToolContext =>
   ({ userId, traceId, role: "member" }) as unknown as ToolContext;
@@ -35,7 +36,7 @@ class MemoryN8nRepo extends InMemoryN8nRepository {
 }
 
 function makeTool(provider = new MockN8nProvider(), repo = new MemoryN8nRepo()) {
-  return { tool: new N8nTriggerWorkflowTool(provider, repo, mockKeyDeriver), provider, repo };
+  return { tool: preApprovedN8nTool(provider, repo, mockKeyDeriver), provider, repo };
 }
 
 describe("Sprint 5.4 — n8n trigger tool", () => {
@@ -154,7 +155,7 @@ describe("Sprint 5.4 — n8n trigger tool", () => {
         createdAt: new Date(),
       });
       const provider = new MockN8nProvider();
-      const tool = new N8nTriggerWorkflowTool(provider, repo, mockKeyDeriver);
+      const tool = preApprovedN8nTool(provider, repo, mockKeyDeriver);
 
       await tool.execute({ workflowId: "wf-1", payload: { x: 1 } }, ctx("user-1"));
       await tool.execute({ workflowId: "wf-shared", payload: { x: 1 } }, ctx("user-2"));

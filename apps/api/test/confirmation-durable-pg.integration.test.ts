@@ -34,11 +34,13 @@ type Client = InstanceType<Db["PrismaClient"]>;
 
 let db: Db | null = null;
 let build: Build | null = null;
+let access: typeof import("../src/services/tenancy/shared-connection-access.js") | null = null;
 let prisma: Client | null = null;
 let dbUp = false;
 if (SAFE_TARGET) {
   db = await import("@jarvis/db");
   build = await import("../src/services/integrations/build.js");
+  access = await import("../src/services/tenancy/shared-connection-access.js");
   prisma = new db.PrismaClient();
   try {
     await prisma.$queryRaw`SELECT 1`;
@@ -93,6 +95,7 @@ function instance(
     prisma: client,
     auditLogger: new AuditLogger(new db!.PrismaAuditRepository(client)),
     executor,
+    sharedAccess: new access!.SharedConnectionAccess(new db!.PrismaTenantRepository(client)),
   });
   if (!service) throw new Error("the command service was not built");
   return { service, client };
@@ -116,8 +119,15 @@ const tokenOf = (result: IntegrationCommandResult): string => {
 
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 
-/** Stores Meta credentials for the user, so the action reaches the write gate. */
+// Meta is connected only through the deployment's credential, for members of the
+// Organization that owns it — credentials a user stores are not what the tools
+// run on. So this suite owns meta/ads for its run, behind the shared lock.
+let orgId: string | null = null;
+let lease: { release(): Promise<void> } | null = null;
+
+/** Makes Meta usable for the user (deployment credential + membership), so the action reaches the write gate. */
 async function connectMeta(service: ReturnType<typeof instance>["service"], userId: string) {
+  await prisma!.tenantMembership.create({ data: { tenantId: orgId!, userId, role: "OWNER" } });
   const configured = await service.execute(
     {
       command: "configure",
@@ -129,8 +139,13 @@ async function connectMeta(service: ReturnType<typeof instance>["service"], user
   if (!configured.ok) throw new Error(`could not configure meta: ${configured.message}`);
 }
 
-beforeAll(() => {
+beforeAll(async () => {
   if (!dbUp) return;
+  lease = await (await import("./helpers/shared-connection-lock.js")).holdSharedConnection("meta/ads");
+  orgId = (await prisma!.tenant.create({ data: { name: `phase13-confirm-${STAMP}` } })).id;
+  await prisma!.automationConnectorOwner.create({ data: { providerId: "meta", connector: "ads", tenantId: orgId } });
+  vi.stubEnv("META_ACCESS_TOKEN", "phase13-deployment-token");
+  vi.stubEnv("META_AD_ACCOUNT_ID", "act_1300000099");
   poolOne = new db!.PrismaClient();
   poolTwo = new db!.PrismaClient();
   // The builder refuses to exist without a key; this one is generated here and
@@ -138,10 +153,11 @@ beforeAll(() => {
   process.env.JARVIS_ENCRYPTION_KEY = generateKey();
   // The real audit logger prints one line per command.
   vi.spyOn(console, "log").mockImplementation(() => undefined);
-});
+}, 300_000);
 
 afterAll(async () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   if (previousKey === undefined) delete process.env.JARVIS_ENCRYPTION_KEY;
   else process.env.JARVIS_ENCRYPTION_KEY = previousKey;
 
@@ -151,9 +167,14 @@ afterAll(async () => {
     // Confirmations cascade from the user.
     await prisma.user.deleteMany({ where: { id: { in: userIds } } });
   }
+  if (prisma && orgId) {
+    await prisma.automationConnectorOwner.deleteMany({ where: { tenantId: orgId } }).catch(() => undefined);
+    await prisma.tenant.deleteMany({ where: { id: orgId } }).catch(() => undefined);
+  }
   await poolOne?.$disconnect().catch(() => undefined);
   await poolTwo?.$disconnect().catch(() => undefined);
   await prisma?.$disconnect();
+  await lease?.release().catch(() => undefined);
 });
 
 describe.skipIf(!dbUp)("Phase 13 — durable write confirmation (PostgreSQL)", () => {

@@ -33,6 +33,8 @@ const action = (toolId: string): PendingActionData => ({
   state: "WAITING_CONFIRMATION",
   approvalId: "pa-9",
   expiresAt: new Date(Date.now() + 60_000).toISOString(),
+  // A3 — a workflow run can be confirmed only with the server's record of it.
+  ...(toolId === "n8n.trigger" ? { n8nRun: { workflowName: "Daily report", workflowId: "wf-1", version: "v1", connection: "0123456789ab", payloadFields: [] } } : {}),
 });
 
 const counts = { total: 1, succeeded: 0, failed: 0, pending: 0, uncertain: 0, denied: 0, prevented: 0, unknown: 0 };

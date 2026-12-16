@@ -46,8 +46,9 @@ import {
   type UnifiedExecutionOutcome,
 } from "@jarvis/core";
 import { AgentRegistry, ConversationalAssistant, Orchestrator, routeExecution } from "@jarvis/agents";
-import { BaseTool, N8nTriggerWorkflowTool, ToolExecutor } from "@jarvis/tools";
+import { BaseTool, ToolExecutor } from "@jarvis/tools";
 import { N8nSandboxError, type N8nSandboxExecutionResult, type N8nSandboxResult } from "@jarvis/n8n";
+import { preApprovedN8nTool } from "./helpers/preapproved-n8n.js";
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -183,6 +184,7 @@ describe("n8n workflow triggers", () => {
     const record = { id: "record-1", status: "TRIGGERED", webhookPath: "secret-hook-path" };
     const repo = {
       findWorkflowForUser: async () => ({ id: "wf-1", userId: "u1", name: "Lead capture", webhookPath: "secret-hook-path", isActive: true, createdAt: new Date(0) }),
+      listRunKeys: async () => [],
       beginExecution: async () => ({ record, created: true }),
       markTriggered: async () => undefined,
       markFailed: async () => undefined,
@@ -193,7 +195,7 @@ describe("n8n workflow triggers", () => {
         return { remoteExecutionId: "remote-9", responseSummary: `body ${SECRET}` };
       },
     };
-    const tool = new N8nTriggerWorkflowTool(provider as never, repo as never, { hashPayload: () => "h", buildIdempotencyKey: () => "k" });
+    const tool = preApprovedN8nTool(provider as never, repo as never, { hashPayload: () => "h", buildIdempotencyKey: () => "k" });
     return {
       async run(): Promise<ToolExecutionResult> {
         const result = await tool.execute({ workflowId: "wf-1", payload: { token: SECRET } }, { userId: "u1", traceId: "t" });
