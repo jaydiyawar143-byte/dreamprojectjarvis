@@ -12,6 +12,9 @@ export function formatTradingResult(data: unknown): string | null {
   if (!data || typeof data !== "object") return null;
   const d = data as Record<string, unknown>;
   let lines: string[];
+  if (typeof d.skill === "string" && typeof d.output === "string") {
+    return d.output.slice(0, 4000);
+  }
   if ("trend" in d && "asOf" in d) {
     lines = [
       `${String(d.symbol)} (${String(d.exchange)}), as of ${String(d.asOf)}`,

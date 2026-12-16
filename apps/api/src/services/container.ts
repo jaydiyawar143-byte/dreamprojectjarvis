@@ -33,6 +33,7 @@ import {
   createWeatherPort,
 } from "./ambient-adapter.js";
 import { createPriceHistoryPort } from "./providers/price-history-provider.js";
+import { createTradingSkillsRunner } from "./providers/trading-skills-runner.js";
 import { MapsUsageGuard, resolveMonthlyLimit, setMapsUsageGuard } from "./maps-usage-guard.js";
 import { OpenAIAdapter, OpenAIEmbeddingProvider, NotConfiguredAIProvider } from "@jarvis/ai-openai";
 import { isOpenAIConfigured } from "@jarvis/config";
@@ -1311,7 +1312,8 @@ function createMetaToolRegistry(
     }));
   }
 
-  for (const tool of createTradingTools(createPriceHistoryPort())) {
+  const priceHistory = createPriceHistoryPort();
+  for (const tool of createTradingTools(priceHistory, createTradingSkillsRunner(priceHistory))) {
     registry.register(tool);
   }
 

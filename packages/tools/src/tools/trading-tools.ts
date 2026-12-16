@@ -20,6 +20,24 @@ export interface PriceHistoryPort {
   ): Promise<{ data: Candle[] | null; source: string; reason?: string }>;
 }
 
+export interface TradingSkillsPort {
+  list(): Array<{ name: string; calculator: boolean }>;
+  /** A skill's written instructions, or null when there is no such skill. */
+  guide(skill: string): string | null;
+  run(input: {
+    skill: string;
+    args: string[];
+    data: string;
+    symbols: string[];
+    exchange: "NSE" | "BSE";
+  }): Promise<{ ok: boolean; output: string }>;
+}
+
+/** Splits a command line into arguments; quotes keep spaces together. No shell is involved. */
+export function splitArgs(text: string): string[] {
+  return [...text.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]!);
+}
+
 const toNumber = (value: unknown): number =>
   typeof value === "number" ? value : typeof value === "string" ? Number(value.replace(/[,₹\s]/g, "")) : NaN;
 
@@ -35,7 +53,10 @@ const optional = (description: string, name: string, type = "number") => ({
  * only one more definition inside the model's per-request tool budget.
  */
 export class TradingAnalysisTool extends BaseTool {
-  constructor(private readonly history: PriceHistoryPort) {
+  constructor(
+    private readonly history: PriceHistoryPort,
+    private readonly skills?: TradingSkillsPort
+  ) {
     super(
       "trading.analyze",
       "Trading Analysis",
@@ -48,11 +69,14 @@ export class TradingAnalysisTool extends BaseTool {
         "'charges' (segment, buy, sell, quantity, broker) = brokerage, taxes and net profit for delivery " +
         "or intraday, not futures or options. Always use this instead of answering from memory or " +
         "calculating yourself, and ask for any missing value. For 'technical', state the as-of date and " +
-        "that the latest candle may be incomplete; for 'charges', state the rates date. This is analysis, " +
-        "not investment advice.",
+        "that the latest candle may be incomplete; for 'charges', state the rates date. " +
+        "For anything else (screener, portfolio, F&O and options, tax, market regime, FII/DII, sectors, " +
+        "IPO, results, backtest, pairs, stop-loss and more): 'skills' lists them; 'guide' (skill) gives " +
+        "the instructions and calculator commands, read it first; 'run' (skill, args, and data or symbols) " +
+        "runs the calculator. This is analysis, not investment advice.",
       "research",
       [
-        { name: "action", type: "string", description: "technical, position_size, risk_reward or charges", required: true },
+        { name: "action", type: "string", description: "technical, position_size, risk_reward, charges, skills, guide or run", required: true },
         optional("NSE symbol such as RELIANCE, or NIFTY, BANKNIFTY, SENSEX", "symbol", "string"),
         optional("'NSE' (default) or 'BSE'", "exchange", "string"),
         optional("Trading capital in rupees", "capital"),
@@ -66,6 +90,14 @@ export class TradingAnalysisTool extends BaseTool {
         optional("Sell price per share", "sell"),
         optional("Number of shares", "quantity"),
         optional(`One of ${TRADE_BROKERS.join(", ")}`, "broker", "string"),
+        optional("Skill name for guide or run, e.g. portfolio-review", "skill", "string"),
+        optional("run: calculator arguments, e.g. review data.csv. File names only, no paths", "args", "string"),
+        optional("run: CSV text the user gave; the calculator reads it as data.csv", "data", "string"),
+        optional(
+          "run: comma-separated symbols; daily prices are saved as SYMBOL.csv and in the folder prices",
+          "symbols",
+          "string"
+        ),
       ],
       false,
       ["read"],
@@ -123,7 +155,10 @@ export class TradingAnalysisTool extends BaseTool {
           })
         );
       }
-      return this.failure("action must be technical, position_size, risk_reward or charges.");
+      if (action === "skills" || action === "guide" || action === "run") {
+        return await this.skill(action, params, exchange);
+      }
+      return this.failure("action must be technical, position_size, risk_reward, charges, skills, guide or run.");
     } catch (error) {
       return this.failure(error instanceof Error ? error.message : "The calculation failed.");
     }
@@ -131,6 +166,32 @@ export class TradingAnalysisTool extends BaseTool {
 
   private done(result: object, source?: string): ToolResult {
     return this.success({ ...result }, { ...(source ? { source } : {}), readOnly: true });
+  }
+
+  private async skill(
+    action: "skills" | "guide" | "run",
+    params: Record<string, unknown>,
+    exchange: "NSE" | "BSE"
+  ): Promise<ToolResult> {
+    if (!this.skills) return this.failure("The trading skills are not installed.");
+    if (action === "skills") return this.done({ skills: this.skills.list() });
+    const skill = String(params.skill ?? "").trim().toLowerCase();
+    if (action === "guide") {
+      const guide = this.skills.guide(skill);
+      return guide ? this.done({ skill, guide }) : this.failure("No such skill. Use the 'skills' action.");
+    }
+    const symbols = String(params.symbols ?? "")
+      .split(",")
+      .map((s) => s.trim().toUpperCase())
+      .filter(Boolean);
+    const result = await this.skills.run({
+      skill,
+      args: splitArgs(String(params.args ?? "")),
+      data: String(params.data ?? ""),
+      symbols,
+      exchange,
+    });
+    return result.ok ? this.done({ skill, output: result.output }) : this.failure(result.output);
   }
 
   private async technical(params: Record<string, unknown>, exchange: "NSE" | "BSE"): Promise<ToolResult> {
@@ -142,6 +203,6 @@ export class TradingAnalysisTool extends BaseTool {
   }
 }
 
-export function createTradingTools(history: PriceHistoryPort): BaseTool[] {
-  return [new TradingAnalysisTool(history)];
+export function createTradingTools(history: PriceHistoryPort, skills?: TradingSkillsPort): BaseTool[] {
+  return [new TradingAnalysisTool(history, skills)];
 }

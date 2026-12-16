@@ -45,7 +45,8 @@ FROM node:24-alpine AS base
 # is the preparing user's home (/root, closed to others), and the services run
 # as `node`, which would find nothing there and download it again.
 ENV COREPACK_HOME=/usr/local/share/corepack
-RUN apk add --no-cache libc6-compat openssl \
+# python3 runs the vendored trading calculators (standard library only).
+RUN apk add --no-cache libc6-compat openssl python3 \
     && corepack enable \
     && corepack prepare pnpm@9.0.0 --activate
 WORKDIR /workspace
