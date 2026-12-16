@@ -30,6 +30,12 @@ describe("trading maths", () => {
     }
   });
 
+  it("separates the risk budget from the loss at the stop and says why it was capped", () => {
+    const got = positionSize({ capital: 100000, riskPct: 1, entry: 500, stop: 480 });
+    expect(got).toMatchObject({ quantity: 40, quantityByRisk: 47, riskBudget: 1000, riskAmount: 850 });
+    expect(got.explanation).toContain("20% per-stock limit");
+  });
+
   it("refuses inputs that cannot be traded", () => {
     expect(() => positionSize({ capital: 100000, riskPct: 1, entry: 500, stop: 500 })).toThrow();
     expect(() => riskReward({ entry: 100, stop: 90, target: 95 })).toThrow();

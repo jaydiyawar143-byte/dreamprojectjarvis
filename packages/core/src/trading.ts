@@ -93,6 +93,8 @@ export function tradeCharges(input: TradeChargesInput) {
   };
 }
 
+const paise = (value: number): number => Math.round(value * 100) / 100;
+
 /** Round-trip cost assumed per share when sizing, as a percentage of entry. */
 const ASSUMED_COST_PCT = 0.25;
 
@@ -115,7 +117,9 @@ export function positionSize(input: {
   if (perShare === 0) throw new Error("stop must differ from entry");
 
   const cost = (entry * ASSUMED_COST_PCT) / 100;
-  let quantity = Math.floor((capital * riskPct) / 100 / (perShare + cost));
+  const riskBudget = (capital * riskPct) / 100;
+  let quantity = Math.floor(riskBudget / (perShare + cost));
+  const quantityByRisk = quantity;
   const cappedByAllocation = quantity * entry > (capital * maxAllocationPct) / 100;
   if (cappedByAllocation) quantity = Math.floor((capital * maxAllocationPct) / 100 / entry);
 
@@ -123,7 +127,13 @@ export function positionSize(input: {
     side: stop < entry ? "long" : "short",
     quantity,
     positionValue: quantity * entry,
-    riskAmount: quantity * (perShare + cost),
+    riskBudget: paise(riskBudget),
+    riskAmount: paise(quantity * (perShare + cost)),
+    quantityByRisk,
+    maxAllocationPct,
+    explanation: cappedByAllocation
+      ? `Risk alone allows ${quantityByRisk} shares; the ${maxAllocationPct}% per-stock limit reduces it to ${quantity}.`
+      : `The quantity is set by the risk budget.`,
     stopDistancePct: (perShare / entry) * 100,
     cappedByAllocation,
     assumedCostPct: ASSUMED_COST_PCT,
