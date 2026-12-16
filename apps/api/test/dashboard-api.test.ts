@@ -14,7 +14,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import type { Router } from "express";
 import { createDashboardRouter } from "../src/routes/dashboard.js";
-import type { ToolExecutionResult } from "@jarvis/core";
+import { integrationDisabledReason, integrationStateUnavailableReason, type ToolExecutionResult } from "@jarvis/core";
 import { accessOver, memoryTenancy, organizationOwningEverything, type MemoryTenancy } from "./helpers/shared-access.js";
 
 const USER_A = "user-alpha";
@@ -45,6 +45,8 @@ class FakeExecutor {
    * wrong is exactly the defect this fake exists to catch.
    */
   status: ToolExecutionResult["status"] = "completed";
+  /** The executor's `error` for a non-completed status (Stage 2: the integration-state gate's sentence). */
+  error: string | undefined = undefined;
 
   async execute(request: {
     toolId: string;
@@ -60,6 +62,7 @@ class FakeExecutor {
         executionId: "exec-1",
         toolId: request.toolId,
         status: this.status,
+        ...(this.error !== undefined ? { error: this.error } : {}),
         startedAt: new Date(),
       } as unknown as ToolExecutionResult;
     }
@@ -913,5 +916,76 @@ describe("dashboard API — Meta belongs to its Organization (Phase 17)", () => 
       expect(res.body.error.code, route).toBe("AUTHORIZATION_UNAVAILABLE");
     }
     expect(executor.calls).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Integration Reliability Stage 2 — a switched-off integration is not a
+// permission problem. The integration-state gate answers `permission_denied`
+// with one of two fixed sentences; the dashboard must not call that "not
+// authorized", and must not call a state it could not verify an outage.
+// ---------------------------------------------------------------------------
+
+describe("a switched-off Meta integration on the dashboard (Stage 2)", () => {
+  const ROUTES = [
+    `/meta/overview?${RANGE}`,
+    `/meta/timeseries?${RANGE}`,
+    `/meta/campaigns?${RANGE}`,
+    "/meta/account",
+  ];
+
+  it("is reported as INTEGRATION_DISABLED (409) with the fixed sentence — never FORBIDDEN, never 502", async () => {
+    for (const route of ROUTES) {
+      const executor = new FakeExecutor();
+      executor.status = "permission_denied";
+      executor.error = integrationDisabledReason("meta");
+      const { router } = makeRouter({ executor });
+      const res = await call(router, "GET", route, { token: TOKEN_A });
+      expect(res.status, route).toBe(409);
+      expect(res.body.error.code, route).toBe("INTEGRATION_DISABLED");
+      expect(res.body.error.message, route).toBe(integrationDisabledReason("meta"));
+    }
+  });
+
+  it("is reported as INTEGRATION_STATE_UNAVAILABLE (503) when the state could not be verified", async () => {
+    for (const route of ROUTES) {
+      const executor = new FakeExecutor();
+      executor.status = "permission_denied";
+      executor.error = integrationStateUnavailableReason("meta");
+      const { router } = makeRouter({ executor });
+      const res = await call(router, "GET", route, { token: TOKEN_A });
+      expect(res.status, route).toBe(503);
+      expect(res.body.error.code, route).toBe("INTEGRATION_STATE_UNAVAILABLE");
+      expect(res.body.error.message, route).toBe(integrationStateUnavailableReason("meta"));
+    }
+  });
+
+  it("keeps an ordinary permission denial as 403 FORBIDDEN", async () => {
+    for (const error of [undefined, "Missing permission: read", "Meta Ads is not available to your account."]) {
+      const executor = new FakeExecutor();
+      executor.status = "permission_denied";
+      executor.error = error;
+      const { router } = makeRouter({ executor });
+      const res = await call(router, "GET", `/meta/overview?${RANGE}`, { token: TOKEN_A });
+      expect(res.status, String(error)).toBe(403);
+      expect(res.body.error.code, String(error)).toBe("FORBIDDEN");
+    }
+  });
+
+  it("does not read a lookalike sentence as the switch", async () => {
+    const executor = new FakeExecutor();
+    executor.status = "permission_denied";
+    executor.error = `${integrationDisabledReason("meta")} (and more)`;
+    const { router } = makeRouter({ executor });
+    const res = await call(router, "GET", `/meta/overview?${RANGE}`, { token: TOKEN_A });
+    expect(res.body.error.code).toBe("FORBIDDEN");
+  });
+
+  it("still reports an upstream failure as 502", async () => {
+    const executor = new FakeExecutor();
+    executor.failWith = "Meta API timed out";
+    const { router } = makeRouter({ executor });
+    const res = await call(router, "GET", `/meta/overview?${RANGE}`, { token: TOKEN_A });
+    expect(res.status).toBe(502);
   });
 });

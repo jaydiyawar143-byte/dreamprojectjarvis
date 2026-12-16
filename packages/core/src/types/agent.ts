@@ -94,6 +94,16 @@ export interface AgentContext {
   // it; now none can. Recall reaches an agent as turn context, and an agent
   // reads memories only through the `memory.list` tool.
   toolRegistry: ToolRegistry;
+  /**
+   * Integration Reliability Stage 2 — tools the registry view above leaves out
+   * THIS TURN because their integration is switched off, or its state could not
+   * be verified, mapped to the server's fixed sentence saying so. Computed per
+   * turn by the orchestrator, so switching an integration back on takes effect
+   * on the next turn. Absent or empty: nothing was withheld. An agent that
+   * preloads context through a lookup reads this to say WHY a tool is missing
+   * instead of reporting "not authorized".
+   */
+  unavailableTools?: Readonly<Record<string, string>>;
   auditLogger: AuditLogger;
 }
 

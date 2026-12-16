@@ -1,18 +1,21 @@
 import { Router } from "express";
 import type { Response } from "express";
 import { randomUUID } from "crypto";
-import { DESKTOP_CHAT_EXECUTION_TIMEOUT_MS, JarvisRequestSchema, JarvisError, isDesktopChatTool, looksLikeDesktopRequest, voiceConfirmationRefusal } from "@jarvis/core";
+import { DESKTOP_CHAT_EXECUTION_TIMEOUT_MS, CHAT_TIMEOUT_MESSAGE, JarvisRequestSchema, JarvisError, isDesktopChatTool, looksLikeDesktopRequest, raceWithDeadline, resolveChatTurnTimeoutMs, voiceConfirmationRefusal } from "@jarvis/core";
 import { N8N_TRIGGER_TOOL_ID, isSafeToSurface, maskIdentifiersInText, readWorkflowRunConfirmation, reportApprovedExecution } from "@jarvis/core";
 import type { SessionContext, AuthContext } from "@jarvis/core";
 import { createAuthMiddleware, type AuthenticatedRequest } from "../middleware/auth.js";
+import { classifyChatError, writeChatDiagnostic, type OperationalLog } from "../services/observability/index.js";
 import { detectIntent, detectMemoryCommand, detectWorkRequest, looksLikeBrowsingRequest, PendingActionConflictError, type PendingActionService } from "@jarvis/agents";
 import type {
   AuditLogger,
   ConversationStorePort,
+  DeadlineOutcome,
   InputMode,
   IOrchestrator,
   ITokenService,
   IToolExecutor,
+  JarvisResponse,
   PendingAction,
   Role,
   WorkflowRunReader,
@@ -153,11 +156,25 @@ export interface ChatRouterDeps {
    * is refused all the same, unrecorded.
    */
   auditLogger?: AuditLogger;
+  /**
+   * P0 — how long this route waits for the orchestrator before answering
+   * `CHAT_TIMEOUT` and aborting the turn. Absent: the shared default, bounded
+   * by `resolveChatTurnTimeoutMs`. The orchestrator has its own bound; this one
+   * is the hard one, because it also covers a dependency that never returns.
+   */
+  chatTimeoutMs?: number;
+  /**
+   * P0 — where a failed turn writes its one diagnostic line. Absent: nothing is
+   * written, which is how this route behaved before.
+   */
+  log?: OperationalLog;
 }
 
 export function createChatRouter(container: ChatRouterDeps): Router {
   const router = Router();
   const requireAuth = createAuthMiddleware(container.tokenService);
+  const turnTimeoutMs = resolveChatTurnTimeoutMs(container.chatTimeoutMs);
+  const chatLog = container.log?.child("chat") ?? null;
 
   // ---------------------------------------------------------------------------
   // Phase 10.4 — CLIENT DISCONNECT POLICY (authoritative)
@@ -866,10 +883,80 @@ export function createChatRouter(container: ChatRouterDeps): Router {
       // this saved message. Server-set, like the traceId; never from the body.
       sessionContext.userMessageId = savedUserMessage.id;
 
-      let response = await container.orchestrator.process(
-        { ...jarvisRequest, conversationId, conversationHistory },
-        sessionContext
-      );
+      // -----------------------------------------------------------------------
+      // P0 — THE BOUNDED TURN.
+      //
+      // Three things now end a chat turn that used to run until an answer
+      // appeared: the browser leaving, the route's deadline, and the
+      // orchestrator's own. The route's is the hard one — it is the only bound
+      // that a dependency which never settles cannot evade — and it is
+      // enforced by racing the turn, not by waiting for it to notice.
+      //
+      // The controller is what makes the bound END the work rather than stop
+      // waiting for it: the orchestrator checks the signal between phases.
+      // Work already inside a provider call when it fires finishes and is
+      // discarded (a provider promise cannot be cancelled from outside).
+      // -----------------------------------------------------------------------
+      const turnController = new AbortController();
+      const onClientGone = () => {
+        // A close after the response was written is normal completion, not a
+        // person leaving.
+        if (res.writableEnded) return;
+        turnController.abort();
+      };
+      res.once?.("close", onClientGone);
+
+      let outcome: DeadlineOutcome<JarvisResponse>;
+      try {
+        outcome = await raceWithDeadline(
+          container.orchestrator.process(
+            { ...jarvisRequest, conversationId, conversationHistory },
+            sessionContext,
+            { signal: turnController.signal }
+          ),
+          { timeoutMs: turnTimeoutMs, signal: turnController.signal }
+        );
+      } finally {
+        res.off?.("close", onClientGone);
+      }
+
+      if (outcome.kind === "aborted") {
+        // Nobody is listening. The turn was told to stop; no response, no
+        // persistence, no failure audit — this is not a fault.
+        if (chatLog) {
+          writeChatDiagnostic(chatLog, {
+            event: "chat_turn_cancelled",
+            level: "debug",
+            traceId,
+            conversationId,
+          });
+        }
+        return;
+      }
+
+      if (outcome.kind === "timeout") {
+        turnController.abort();
+        if (chatLog) {
+          writeChatDiagnostic(chatLog, {
+            event: "chat_turn_timed_out",
+            level: "warn",
+            traceId,
+            conversationId,
+            timeoutMs: turnTimeoutMs,
+            status: 504,
+            classification: { errorClass: "CHAT_TIMEOUT" },
+          });
+        }
+        res.status(504).json({
+          success: false,
+          error: { code: "CHAT_TIMEOUT", message: CHAT_TIMEOUT_MESSAGE },
+          traceId,
+          timestamp: new Date().toISOString(),
+        });
+        return;
+      }
+
+      let response = outcome.value;
 
       // Check if the response contains a pending action (from orchestrator)
       //
@@ -926,11 +1013,17 @@ export function createChatRouter(container: ChatRouterDeps): Router {
       // identifier either — a chat history is long-lived and widely read, and
       // masking only the live response would leave the durable copy exposed.
       // -----------------------------------------------------------------
-      if (response.success && response.data?.message) {
+      if (response.data?.message) {
         response.data.message = maskIdentifiersInText(response.data.message);
       }
 
-      if (response.success && response.data?.message) {
+      // An incomplete turn is a FAILURE, but it is also the only answer the
+      // person gets. Keep that one message so the transcript says why nothing
+      // was verified; an ordinary failure still writes nothing.
+      const incompleteTurn =
+        response.data?.metadata !== undefined &&
+        (response.data.metadata as Record<string, unknown>).incompleteTurn === true;
+      if (response.data?.message && (response.success || incompleteTurn)) {
         await container.conversationRepo.addMessage({
           conversationId,
           role: "assistant",
@@ -952,6 +1045,35 @@ export function createChatRouter(container: ChatRouterDeps): Router {
 
       res.status(response.success ? 200 : mapErrorCode(response.error?.code)).json(response);
     } catch (error) {
+      // P0 — one line, correlated by the trace id the response carries. The
+      // classification is an allowlist of names and codes; the message, the
+      // body and anything the error was constructed with never reach it.
+      const classification = classifyChatError(error);
+
+      if (classification.errorClass === "ABORTED") {
+        // The caller's own decision arriving as an exception. Nothing to say.
+        if (chatLog) {
+          writeChatDiagnostic(chatLog, {
+            event: "chat_turn_cancelled",
+            level: "debug",
+            traceId,
+          });
+        }
+        return;
+      }
+
+      if (chatLog) {
+        writeChatDiagnostic(chatLog, {
+          event: "chat_turn_failed",
+          level: "error",
+          traceId,
+          status: 500,
+          classification,
+        });
+      }
+
+      if (res.headersSent) return;
+
       const message =
         error instanceof Error && !(error instanceof JarvisError)
           ? "Internal server error"
@@ -990,6 +1112,8 @@ function mapErrorCode(code?: string): number {
     case "AI_PROVIDER_UNAVAILABLE": return 503;
     // R-25 — this conversation no longer fits the model's context window.
     case "CONTEXT_LENGTH_EXCEEDED": return 413;
+    // P0 — the turn passed its deadline and was stopped.
+    case "CHAT_TIMEOUT": return 504;
     default: return 500;
   }
 }

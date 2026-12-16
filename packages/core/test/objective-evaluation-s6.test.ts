@@ -26,11 +26,14 @@ import {
   buildObjectiveEvaluation,
   normalizeEvidence,
   INTEGRATION_TOOL_COMMAND,
+  OBJECTIVE_ATTRIBUTION_SKILL_FOR_UNLISTED_TOOLS,
+  OBJECTIVE_TASK_TOOL_INTENT,
   type EvidenceFact,
   type ObjectiveEvaluation,
   type ObjectiveAssessment,
 } from "../src/objective-evaluation.js";
 import { extractObjectives } from "../src/objective-extraction.js";
+import { SKILL_CATALOG, SKILL_UNLISTED_TOOLS, skillForToolId } from "../src/capability-presentation.js";
 import type { AuditEntry } from "../src/types/common.js";
 import type { ConversationMessage } from "../src/types/conversation.js";
 import type { RiskLevel } from "../src/types/tool.js";
@@ -53,6 +56,11 @@ const RISK: Readonly<Record<string, RiskLevel>> = {
   "integration.enable": "LOW_IMPACT",
   "integration.disable": "LOW_IMPACT",
   "task.create": "LOW_IMPACT",
+  "task.get": "READ_ONLY",
+  "task.list": "READ_ONLY",
+  "task.updateStatus": "LOW_IMPACT",
+  "mcp.dates.days_between": "READ_ONLY",
+  "mcp.units.convert_length": "READ_ONLY",
   "system.status": "READ_ONLY",
   "time.now": "READ_ONLY",
   "weather.current": "READ_ONLY",
@@ -1095,5 +1103,398 @@ describe("the integration tool → command map", () => {
       "integration.disable": "disable",
       "integration.disconnect": "disconnect",
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task tools in a multi-objective request (attribution only)
+//
+// The Task Engine's tools are in no skill on purpose, so rule A1 could never
+// match one to an objective that names "task", and with two objectives of one
+// class the single-objective fallback (A2) is off, so a legitimate task.list was
+// ATTRIBUTION_AMBIGUOUS. `attribute()` now attributes exactly these four ids
+// under the skill an objective's words name; nothing else about them changed.
+// ---------------------------------------------------------------------------
+
+describe("task tools in a multi-objective request", () => {
+  it("A. two retrieval objectives, each with a task.list: both EVIDENCED, citing the evidence", () => {
+    const t = new Trace().request("List my tasks and show pending tasks").tool("task.list");
+    const first = t.last;
+    t.tool("task.list");
+    const second = t.last;
+    t.verdict("success").reply();
+    const ev = t.build();
+    expect(ev.objectives.map((o) => o.evidenceClass)).toEqual(["RETRIEVE", "RETRIEVE"]);
+    expect(verdicts(ev)).toEqual([
+      ["EVIDENCED", "RETRIEVE_READ_PROVEN", null],
+      ["EVIDENCED", "RETRIEVE_READ_PROVEN", null],
+    ]);
+    expect(ev.assessments[0]!.evidence).toEqual([ref(first), ref(second)]);
+  });
+
+  it("B. two creation objectives, each with a task.create: both EVIDENCED", () => {
+    const t = new Trace().request("Create a task Alpha and create a task Beta").tool("task.create").tool("task.create").verdict("success").reply();
+    const ev = t.build();
+    expect(ev.objectives.map((o) => o.evidenceClass)).toEqual(["EXTERNAL_WRITE", "EXTERNAL_WRITE"]);
+    expect(verdicts(ev)).toEqual([
+      ["EVIDENCED", "WRITE_EXECUTION_PROVEN", null],
+      ["EVIDENCED", "WRITE_EXECUTION_PROVEN", null],
+    ]);
+  });
+
+  it("C. a mixed workflow (create, list, update, list pending): no objective is left ambiguous, each read and write is proven", () => {
+    const t = new Trace()
+      .request("Create a task Alpha, list my tasks, update the task Alpha to completed and show pending tasks")
+      .tool("task.create")
+      .tool("task.list")
+      .tool("task.updateStatus")
+      .tool("task.list")
+      .verdict("success")
+      .reply();
+    const ev = t.build();
+    expect(ev.objectives.length).toBeGreaterThanOrEqual(3);
+    for (const a of ev.assessments) {
+      expect(a.rule, a.objectiveId).not.toBe("ATTRIBUTION_AMBIGUOUS");
+      expect(a.missing, a.objectiveId).not.toBe("ATTRIBUTION");
+    }
+    ev.objectives.forEach((o, i) => {
+      if (o.evidenceClass === "RETRIEVE" || o.evidenceClass === "EXTERNAL_WRITE") {
+        expect(ev.assessments[i]!.status, o.text).toBe("EVIDENCED");
+      }
+    });
+  });
+
+  it("keeps the side rule: a task write is never counted for a read objective", () => {
+    const t = new Trace().request("List my tasks and show pending tasks").tool("task.create").verdict("success").reply();
+    expect(verdicts(t.build()).every(([status]) => status !== "EVIDENCED")).toBe(true);
+  });
+
+  it("does not turn a failure into success: a failed task.list is not evidence", () => {
+    const t = new Trace().request("List my tasks and show pending tasks").tool("task.list", "failure").verdict("failure").reply();
+    expect(verdicts(t.build()).every(([status]) => status === "BLOCKED")).toBe(true);
+  });
+});
+
+describe("the ambiguity protection that must stay", () => {
+  it("two same-class objectives naming no skill still cannot share a read", () => {
+    const t = new Trace().request("Show me the status, and show what changed").tool("time.now").verdict("success").reply();
+    expect(verdicts(t.build())).toEqual([
+      ["NOT_EVALUABLE", "ATTRIBUTION_AMBIGUOUS", "ATTRIBUTION"],
+      ["NOT_EVALUABLE", "ATTRIBUTION_AMBIGUOUS", "ATTRIBUTION"],
+    ]);
+  });
+
+  it("an unknown tool is still never attributed, whatever it is called", () => {
+    for (const toolId of ["mystery.tool", "task.mystery", "tasks.mystery", "task.list.extra"]) {
+      const t = new Trace().request("Check my tasks and show pending tasks").tool(toolId).verdict("success").reply();
+      expect(verdicts(t.build()), toolId).toEqual([
+        ["NOT_EVALUABLE", "ATTRIBUTION_AMBIGUOUS", "ATTRIBUTION"],
+        ["NOT_EVALUABLE", "ATTRIBUTION_AMBIGUOUS", "ATTRIBUTION"],
+      ]);
+    }
+  });
+
+  it("an unmapped mcp.* tool keeps its behaviour: still ambiguous with two same-class objectives", () => {
+    const t = new Trace()
+      .request("Check the days between dates and check the length conversion")
+      .tool("mcp.dates.days_between")
+      .tool("mcp.units.convert_length")
+      .verdict("success")
+      .reply();
+    expect(verdicts(t.build())).toEqual([
+      ["NOT_EVALUABLE", "ATTRIBUTION_AMBIGUOUS", "ATTRIBUTION"],
+      ["NOT_EVALUABLE", "ATTRIBUTION_AMBIGUOUS", "ATTRIBUTION"],
+    ]);
+  });
+
+  it("a task tool is not attributed to objectives that name a different skill", () => {
+    const t = new Trace().request("Check the weather and check the stock price").tool("task.list").verdict("success").reply();
+    expect(verdicts(t.build())).toEqual([
+      ["NOT_EVALUABLE", "ATTRIBUTION_AMBIGUOUS", "ATTRIBUTION"],
+      ["NOT_EVALUABLE", "ATTRIBUTION_AMBIGUOUS", "ATTRIBUTION"],
+    ]);
+  });
+});
+
+describe("the attribution mapping is attribution-only", () => {
+  it("maps exactly the four task tools, to a skill that exists", () => {
+    expect(Object.keys(OBJECTIVE_ATTRIBUTION_SKILL_FOR_UNLISTED_TOOLS).sort()).toEqual(["task.create", "task.get", "task.list", "task.updateStatus"]);
+    for (const skill of Object.values(OBJECTIVE_ATTRIBUTION_SKILL_FOR_UNLISTED_TOOLS)) {
+      expect(SKILL_CATALOG.some((entry) => entry.id === skill), skill).toBe(true);
+    }
+  });
+
+  it("leaves the capability policy as it was: the task tools are still unlisted and belong to no skill", () => {
+    const unlisted = SKILL_UNLISTED_TOOLS.map((tool) => tool.id);
+    for (const id of Object.keys(OBJECTIVE_ATTRIBUTION_SKILL_FOR_UNLISTED_TOOLS)) {
+      expect(unlisted, id).toContain(id);
+      expect(skillForToolId(id), id).toBeUndefined();
+    }
+  });
+
+  it("is read by the evaluator alone: no capability source mentions it", () => {
+    for (const file of ["capability-presentation.ts", "capability-catalog.ts", "execution-capability.ts"]) {
+      expect(readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8"), file).not.toContain("OBJECTIVE_ATTRIBUTION_SKILL_FOR_UNLISTED_TOOLS");
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The multi-step task workflow that failed live, end to end through the
+// evaluator: two creations, a read, a status update, a read. Extraction gives
+// each its own objective (creation is a write, "mark … COMPLETED" is its own
+// write), and the task tools are attributed to them.
+// ---------------------------------------------------------------------------
+
+describe("the live multi-step task workflow", () => {
+  const REQUEST =
+    "Create a task to follow up with the client tomorrow. Then create another task to prepare the marketing proposal. " +
+    "Show me all pending tasks. Finally, mark the first newly created task as COMPLETED and show me the remaining pending tasks.";
+
+  it("every objective is evidenced when the tools ran: nothing is COMPOSE-only, RESPONSE-only or ambiguous", () => {
+    const t = new Trace()
+      .request(REQUEST)
+      .tool("task.create")
+      .tool("task.create")
+      .tool("task.list")
+      .tool("task.updateStatus")
+      .tool("task.list")
+      .verdict("success")
+      .reply();
+    const ev = t.build();
+    expect(ev.objectives.map((o) => o.evidenceClass)).toEqual(["EXTERNAL_WRITE", "EXTERNAL_WRITE", "RETRIEVE", "EXTERNAL_WRITE", "RETRIEVE"]);
+    expect(verdicts(ev)).toEqual([
+      ["EVIDENCED", "WRITE_EXECUTION_PROVEN", null],
+      ["EVIDENCED", "WRITE_EXECUTION_PROVEN", null],
+      ["EVIDENCED", "RETRIEVE_READ_PROVEN", null],
+      ["EVIDENCED", "WRITE_EXECUTION_PROVEN", null],
+      ["EVIDENCED", "RETRIEVE_READ_PROVEN", null],
+    ]);
+  });
+
+  it("when only task.create was attempted and refused: the two creations are BLOCKED, the status update was never attempted, the reads are not credited", () => {
+    const t = new Trace().request(REQUEST);
+    for (let i = 0; i < 3; i += 1) t.audit("agent.tool_not_requested", { toolId: "task.create", result: "rejected" });
+    t.verdict("success").reply();
+    const ev = t.build();
+    const [w1, w2, r1, w3, r2] = ev.assessments;
+    for (const w of [w1, w2]) expect([w!.status, w!.rule]).toEqual(["BLOCKED", "WRITE_ATTEMPTS_STOPPED"]);
+    // Refused creations are not attempts at "mark … COMPLETED": nobody tried it.
+    expect([w3!.status, w3!.rule]).toEqual(["NOT_ATTEMPTED", "WRITE_NOT_ATTEMPTED"]);
+    for (const r of [r1, r2]) expect([r!.status, r!.rule]).toEqual(["NOT_EVALUABLE", "RESPONSE_ONLY"]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Each task tool proves its own kind of objective, and nothing else
+//
+// The skill mapping made every task tool evidence for every objective about
+// "tasks": two successful task.create rows made "mark the first task COMPLETED"
+// EVIDENCED although task.updateStatus never ran. A task tool now has to FIT the
+// objective, under the skill rule (A1) and the lone-objective fallback (A2).
+// ---------------------------------------------------------------------------
+
+describe("task tools prove only their own kind of objective", () => {
+  const STATUS_OBJECTIVE = "mark the first task as COMPLETED";
+  const request = (text: string) => new Trace().request(text);
+
+  it("A. two successful task.create calls do not prove a status-update objective", () => {
+    const t = request(`Create a task Alpha, create a task Beta and ${STATUS_OBJECTIVE}`).tool("task.create").tool("task.create").verdict("success").reply();
+    const ev = t.build();
+    expect(ev.objectives.map((o) => o.evidenceClass)).toEqual(["EXTERNAL_WRITE", "EXTERNAL_WRITE", "EXTERNAL_WRITE"]);
+    expect(verdicts(ev)).toEqual([
+      ["EVIDENCED", "WRITE_EXECUTION_PROVEN", null],
+      ["EVIDENCED", "WRITE_EXECUTION_PROVEN", null],
+      ["NOT_ATTEMPTED", "WRITE_NOT_ATTEMPTED", null],
+    ]);
+  });
+
+  it("A2. nor does it when the status update is the ONLY write objective (the lone-objective fallback)", () => {
+    const t = request("Mark the first task as COMPLETED").tool("task.create").verdict("success").reply();
+    const a = one(t.build());
+    expect(a.status).not.toBe("EVIDENCED");
+    expect([a.status, a.rule]).toEqual(["NOT_ATTEMPTED", "WRITE_NOT_ATTEMPTED"]);
+  });
+
+  it("B. a successful task.updateStatus proves the status-update objective, citing that row", () => {
+    const t = request(`Create a task Alpha and ${STATUS_OBJECTIVE}`).tool("task.create");
+    const created = t.last;
+    t.tool("task.updateStatus");
+    const updated = t.last;
+    t.verdict("success").reply();
+    const ev = t.build();
+    expect(verdicts(ev)).toEqual([
+      ["EVIDENCED", "WRITE_EXECUTION_PROVEN", null],
+      ["EVIDENCED", "WRITE_EXECUTION_PROVEN", null],
+    ]);
+    // Each objective cites only its own tool's row.
+    expect(ev.assessments[0]!.evidence).toEqual([ref(created)]);
+    expect(ev.assessments[1]!.evidence).toEqual([ref(updated)]);
+  });
+
+  it("B2. and task.updateStatus does not prove a creation objective", () => {
+    const t = request("Create a task Alpha and create a task Beta").tool("task.updateStatus").verdict("success").reply();
+    for (const a of t.build().assessments) {
+      expect(a.status).not.toBe("EVIDENCED");
+      expect(a.rule).toBe("WRITE_NOT_ATTEMPTED");
+    }
+  });
+
+  it("C. a failed task.updateStatus does not prove completion — even beside successful creations", () => {
+    const t = request(`Create a task Alpha and ${STATUS_OBJECTIVE}`).tool("task.create").tool("task.updateStatus", "failure").verdict("success").reply();
+    const [created, updated] = t.build().assessments;
+    expect([created!.status, created!.rule]).toEqual(["EVIDENCED", "WRITE_EXECUTION_PROVEN"]);
+    expect([updated!.status, updated!.rule]).toEqual(["BLOCKED", "WRITE_ATTEMPTS_STOPPED"]);
+  });
+
+  it("C2. a refused task.updateStatus does not prove it either", () => {
+    const t = request(STATUS_OBJECTIVE.replace(/^m/, "M")).audit("agent.tool_not_requested", { toolId: "task.updateStatus", result: "rejected" }).verdict("success").reply();
+    expect([one(t.build()).status, one(t.build()).rule]).toEqual(["BLOCKED", "WRITE_ATTEMPTS_STOPPED"]);
+  });
+
+  it("D. a task.list does not prove a creation or a status-update objective", () => {
+    const t = request(`Create a task Alpha and ${STATUS_OBJECTIVE}`).tool("task.list").verdict("success").reply();
+    for (const a of t.build().assessments) {
+      expect(a.status).not.toBe("EVIDENCED");
+      expect(a.rule).toBe("WRITE_NOT_ATTEMPTED");
+    }
+  });
+
+  it("D2. and neither task.create nor task.updateStatus proves a retrieval", () => {
+    const t = request("Show my tasks and show pending tasks").tool("task.create").tool("task.updateStatus").verdict("success").reply();
+    for (const a of t.build().assessments) {
+      expect(a.status).not.toBe("EVIDENCED");
+      expect(a.status).toBe("NOT_EVALUABLE");
+    }
+  });
+
+  it("D3. a task.list proves task retrievals", () => {
+    const t = request("Show my tasks and show pending tasks").tool("task.list").verdict("success").reply();
+    expect(verdicts(t.build())).toEqual([
+      ["EVIDENCED", "RETRIEVE_READ_PROVEN", null],
+      ["EVIDENCED", "RETRIEVE_READ_PROVEN", null],
+    ]);
+  });
+
+  it("task.get proves a task-detail retrieval — and only that", () => {
+    const detail = request("Show me the details of the first task").tool("task.get").verdict("success").reply();
+    expect(verdicts(detail.build())).toEqual([["EVIDENCED", "RETRIEVE_READ_PROVEN", null]]);
+
+    // Not a creation, not a status update …
+    const wrongKind = request("Create a task Alpha and mark the first task as COMPLETED").tool("task.get").verdict("success").reply();
+    for (const a of wrongKind.build().assessments) expect(a.status).not.toBe("EVIDENCED");
+
+    // … and not a request for the whole list: one task is not "all pending tasks".
+    const list = request("Show all my pending tasks").tool("task.get").verdict("success").reply();
+    expect(one(list.build()).status).not.toBe("EVIDENCED");
+  });
+
+  it("the earliest verb decides: a creation that mentions an update is still a creation", () => {
+    const t = request("Create a task to update the pricing sheet").tool("task.create").verdict("success").reply();
+    expect(verdicts(t.build())).toEqual([["EVIDENCED", "WRITE_EXECUTION_PROVEN", null]]);
+    const wrong = request("Create a task to update the pricing sheet").tool("task.updateStatus").verdict("success").reply();
+    expect(one(wrong.build()).status).not.toBe("EVIDENCED");
+  });
+
+  it("an order that names neither verb is not decided by a task tool: it stays ambiguous, never proven", () => {
+    const t = request("Do the task thing and show my tasks").tool("task.create").verdict("success").reply();
+    for (const a of t.build().assessments) expect(a.status).not.toBe("EVIDENCED");
+  });
+
+  it("E. the lone creation and the lone retrieval are still evidenced by their own tool", () => {
+    expect(verdicts(request("Create a task to call the bank").tool("task.create").verdict("success").reply().build())).toEqual([
+      ["EVIDENCED", "WRITE_EXECUTION_PROVEN", null],
+    ]);
+    expect(verdicts(request("List all my tasks").tool("task.list").verdict("success").reply().build())).toEqual([
+      ["EVIDENCED", "RETRIEVE_READ_PROVEN", null],
+    ]);
+  });
+});
+
+describe("the protections that must stay", () => {
+  it("F. unknown task-shaped tools are never attributed", () => {
+    for (const toolId of ["task.mystery", "task.createMany", "tasks.mystery", "task.list.extra"]) {
+      const t = new Trace().request("Create a task Alpha and mark the first task as COMPLETED").tool(toolId).verdict("success").reply();
+      for (const a of t.build().assessments) expect(a.status, toolId).not.toBe("EVIDENCED");
+    }
+  });
+
+  it("F2. an unmapped mcp.* tool keeps its behaviour with two same-class objectives", () => {
+    const t = new Trace()
+      .request("Check the days between dates and check the length conversion")
+      .tool("mcp.dates.days_between")
+      .tool("mcp.units.convert_length")
+      .verdict("success")
+      .reply();
+    expect(verdicts(t.build())).toEqual([
+      ["NOT_EVALUABLE", "ATTRIBUTION_AMBIGUOUS", "ATTRIBUTION"],
+      ["NOT_EVALUABLE", "ATTRIBUTION_AMBIGUOUS", "ATTRIBUTION"],
+    ]);
+  });
+
+  it("F3. a task tool is not a way to prove an objective about another skill", () => {
+    const t = new Trace().request("Check the weather and check the stock price").tool("task.list").verdict("success").reply();
+    expect(verdicts(t.build())).toEqual([
+      ["NOT_EVALUABLE", "ATTRIBUTION_AMBIGUOUS", "ATTRIBUTION"],
+      ["NOT_EVALUABLE", "ATTRIBUTION_AMBIGUOUS", "ATTRIBUTION"],
+    ]);
+  });
+
+  it("non-task tools attribute exactly as before, including the lone-objective fallback", () => {
+    expect(verdicts(new Trace().request("Check the weather").tool("weather.current").verdict("success").reply().build())).toEqual([
+      ["EVIDENCED", "RETRIEVE_READ_PROVEN", null],
+    ]);
+    expect(verdicts(new Trace().request("Show me the status, and show what changed").tool("time.now").verdict("success").reply().build())).toEqual([
+      ["NOT_EVALUABLE", "ATTRIBUTION_AMBIGUOUS", "ATTRIBUTION"],
+      ["NOT_EVALUABLE", "ATTRIBUTION_AMBIGUOUS", "ATTRIBUTION"],
+    ]);
+  });
+
+  it("G. the intent map names exactly the four task tools, and no capability source reads it", () => {
+    expect(Object.keys(OBJECTIVE_TASK_TOOL_INTENT).sort()).toEqual(Object.keys(OBJECTIVE_ATTRIBUTION_SKILL_FOR_UNLISTED_TOOLS).sort());
+    expect(Object.values(OBJECTIVE_TASK_TOOL_INTENT).sort()).toEqual(["create", "detail", "list", "status"]);
+    for (const file of ["capability-presentation.ts", "capability-catalog.ts", "execution-capability.ts"]) {
+      expect(readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8"), file).not.toContain("OBJECTIVE_TASK_TOOL_INTENT");
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The live QA wording "Update ITS status …" names no skill. With several write
+// objectives the old fallback was off, so the matching task.updateStatus row was
+// ambiguous. It is now attributable only when that tool fits ONE objective.
+// ---------------------------------------------------------------------------
+
+describe("uniquely identifiable pronoun status objectives", () => {
+  const STATUS = "Update its status from PENDING to RUNNING, then from RUNNING to COMPLETED.";
+
+  it("credits the one status objective its mapped tool actually performed", () => {
+    const t = new Trace()
+      .request(
+        `Create a task Alpha. ${STATUS} Show pending tasks. ` +
+          "If any operation fails, stop and report the exact error."
+      )
+      .tool("task.create")
+      .tool("task.updateStatus")
+      .tool("task.list")
+      .verdict("success")
+      .reply();
+    const ev = t.build();
+    const statusIndex = ev.objectives.findIndex((o) => /Update its status/i.test(o.text));
+    expect(statusIndex).toBeGreaterThanOrEqual(0);
+    expect(ev.objectives[statusIndex]!.skills).toEqual([]);
+    expect(verdicts(ev)[statusIndex]).toEqual(["EVIDENCED", "WRITE_EXECUTION_PROVEN", null]);
+    for (const a of ev.assessments) expect(a.rule, a.objectiveId).not.toBe("ATTRIBUTION_AMBIGUOUS");
+  });
+
+  it("one task.updateStatus never proves two status objectives", () => {
+    const t = new Trace()
+      .request("Update its status to RUNNING. Update its status to COMPLETED.")
+      .tool("task.updateStatus")
+      .verdict("success")
+      .reply();
+    const ev = t.build();
+    expect(ev.objectives).toHaveLength(2);
+    expect(verdicts(ev).every(([status]) => status !== "EVIDENCED")).toBe(true);
   });
 });

@@ -30,7 +30,9 @@ import {
   listTasks,
   updateTask,
   type TaskRecord,
+  type TaskStatusCounts,
 } from "@/lib/api";
+import { parseTaskStatusCounts } from "@/components/office/office-model";
 import { WidgetShell } from "./widget-shell";
 
 type Bucket = "OVERDUE" | "TODAY" | "UPCOMING" | "SOMEDAY";
@@ -250,6 +252,10 @@ function dueLabel(task: TaskRecord): string {
 
 export function TasksWidget() {
   const [tasks, setTasks] = useState<TaskRecord[]>([]);
+  // The dashboard's work counts come from the same uncapped GROUP BY the
+  // assistant's `task.list` reads. The row list is capped at 50; its length is
+  // a page size, not an answer to "how many are pending".
+  const [workCounts, setWorkCounts] = useState<TaskStatusCounts | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [adding, setAdding] = useState(false);
@@ -258,13 +264,22 @@ export function TasksWidget() {
 
   const load = useCallback(async () => {
     setError(null);
-    // Completed rows ARE fetched, because a finished JARVIS run is exactly the
-    // thing worth seeing — "did it work?" is the question the section answers.
-    // Completed TODOS are then dropped below, so the buckets keep behaving as
-    // they always have: this widens what is fetched, not what is shown there.
-    const res = await listTasks(true);
-    if (res.success && res.data) setTasks(res.data.tasks);
-    else setError(res.error?.message ?? "Could not load tasks.");
+    // The dashboard list is the ACTIVE queue. Completed work is history, so it
+    // is not fetched here; its uncapped total still arrives in `statusCounts`,
+    // which is how a "Done · N" heading stays accurate without putting a
+    // finished run back in the active section. Completed TODOS are dropped by
+    // the same server filter, which is what the buckets showed before.
+    const res = await listTasks(false);
+    if (res.success && res.data) {
+      setTasks(res.data.tasks);
+      // The route adds the same uncapped GROUP BY the assistant quotes. An
+      // older API without it falls back to the listed rows rather than
+      // inventing a number; production always sends it.
+      setWorkCounts(parseTaskStatusCounts(res.data.statusCounts));
+    } else {
+      setError(res.error?.message ?? "Could not load tasks.");
+      setWorkCounts(null);
+    }
     setLoading(false);
   }, []);
 
@@ -282,12 +297,24 @@ export function TasksWidget() {
       COMPLETED: [],
     };
     for (const task of tasks) {
-      if (isJarvisTask(task)) groups[workStatusOf(task)].push(task);
+      if (!isJarvisTask(task)) continue;
+      const status = workStatusOf(task);
+      // COMPLETED work is history and never appears as an active row, even if
+      // an older API or a stale response still carries one. Its total stays in
+      // `statusCounts`, so the group heading can still say how much history
+      // exists without listing the finished tasks here.
+      if (status === "COMPLETED") continue;
+      groups[status].push(task);
     }
     return groups;
   }, [tasks]);
 
-  const hasWork = useMemo(() => tasks.some(isJarvisTask), [tasks]);
+  const hasWork = useMemo(
+    () =>
+      tasks.some(isJarvisTask) ||
+      (workCounts !== null && WORK_ORDER.some((status) => workCounts[status] > 0)),
+    [tasks, workCounts]
+  );
   /** Any OPEN todo — the heading is pointless above an empty half. */
   const hasTodos = useMemo(
     () => tasks.some((t) => !isJarvisTask(t) && !t.completedAt),
@@ -341,6 +368,9 @@ export function TasksWidget() {
 
   const order: Bucket[] = ["OVERDUE", "TODAY", "UPCOMING", "SOMEDAY"];
   const hasAny = tasks.length > 0;
+  /** Server totals when present; the listed rows only as a fallback. */
+  const workCountOf = (status: WorkStatus) =>
+    workCounts ? workCounts[status] : work[status].length;
 
   return (
     <WidgetShell
@@ -417,9 +447,10 @@ export function TasksWidget() {
 
           {WORK_ORDER.map((status) => {
             const items = work[status];
+            const count = workCountOf(status);
             // Only groups that contain something. An empty "FAILED · 0" is a
             // row of chrome on a widget whose whole constraint is height.
-            if (items.length === 0) return null;
+            if (items.length === 0 && count === 0) return null;
             const Icon = WORK_ICON[status];
             return (
               <div key={status} data-testid={`task-work-${status}`}>
@@ -427,7 +458,7 @@ export function TasksWidget() {
                   className={`mb-0.5 flex items-center gap-1 font-mono text-xs uppercase tracking-hud ${WORK_TONE[status]}`}
                 >
                   <Icon size={10} aria-hidden="true" />
-                  {WORK_LABEL[status]} · {items.length}
+                  {WORK_LABEL[status]} · {count}
                 </p>
                 <ul className="space-y-0.5">
                   {items.slice(0, 5).map((task) => {

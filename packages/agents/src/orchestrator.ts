@@ -28,11 +28,24 @@ import type {
   MemoryRecallPort,
   MemoryLearningControl,
   ToolAccessGate,
+  OrchestrationOptions,
+  OrchestrationDiagnostics,
 } from "@jarvis/core";
+import { integrationStateTargetOf, integrationStateUnavailableReason, type IntegrationId } from "@jarvis/core";
 import { JarvisError, decideSurface, classifyToolFailures, toClientErrorDetails, rankMemories, scoreMemoryRelevance, MEMORY_SIMILARITY_FLOOR } from "@jarvis/core";
+// P0 — the bounded turn. The turn has a deadline, the pre-model prelude has a
+// shorter one, and the caller may stop the turn with its own signal.
+import {
+  ChatDeadlineError,
+  DEFAULT_CHAT_PRELUDE_TIMEOUT_MS,
+  DEFAULT_CHAT_TURN_TIMEOUT_MS,
+  raceWithDeadline,
+  resolveChatPreludeTimeoutMs,
+  resolveChatTurnTimeoutMs,
+} from "@jarvis/core";
 import { DESKTOP_CHAT_REFUSALS, DESKTOP_CHAT_TOOL_IDS, VOICE_TOOL_REFUSED_CODE, voiceToolRefusal, N8N_TRIGGER_TOOL_ID, N8nApprovalAlreadyWaitingError } from "@jarvis/core";
 import type { DesktopChatPort, DesktopChatProposal } from "@jarvis/core";
-import type { SurfaceDecision, UnifiedExecutionOutcome } from "@jarvis/core";
+import type { ExecutionReport, SurfaceDecision, UnifiedExecutionOutcome } from "@jarvis/core";
 import type { AgentPolicy, AgentResolution, ISkillContextProvider } from "@jarvis/core";
 import { renderSkillContext } from "@jarvis/core";
 import { buildExecutionReport, capabilityRefForTool, outcomeFromToolExecution, reconcileToolExecutionSummary } from "@jarvis/core";
@@ -182,9 +195,63 @@ function safeErrorCode(error: unknown): string | undefined {
   return typeof code === "string" && /^[A-Z0-9_]{1,40}$/.test(code) ? code : undefined;
 }
 
+/** P0 — the phases a turn passes through, for a failure's classification. */
+type TurnStage = "selection" | "prelude" | "agent" | "tools" | "unknown";
+
+/**
+ * P0 — the reason a caller's signal gives, as something throwable.
+ *
+ * `AbortController.abort()` without an argument reasons a DOMException named
+ * "AbortError"; a caller that aborts with its own Error has that instead. Both
+ * end the turn; neither is a failure to report.
+ */
+function abortReason(signal: AbortSignal | undefined): unknown {
+  const reason = signal?.reason;
+  if (reason !== undefined) return reason;
+  const error = new Error("The request was cancelled");
+  error.name = "AbortError";
+  return error;
+}
+
+/** P0 — whether a failure is the caller's own cancellation, not a fault. */
+function isAbortError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { name?: unknown }).name === "AbortError"
+  );
+}
+
+interface ProposedToolCall {
+  toolId: string;
+  params: Record<string, unknown>;
+}
+
+/** A stable signature over parameters. Used only to compare rounds, never shown. */
+function stableSignature(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "undefined";
+  if (Array.isArray(value)) return `[${value.map(stableSignature).join(",")}]`;
+  const obj = value as Record<string, unknown>;
+  return `{${Object.keys(obj)
+    .sort()
+    .map((key) => `${JSON.stringify(key)}:${stableSignature(obj[key])}`)
+    .join(",")}}`;
+}
+
+/** The identity of a tool round: same tools, same parameters, same order. */
+function toolRoundSignature(actions: readonly ProposedToolCall[]): string {
+  return actions.map((a) => `${a.toolId}(${stableSignature(a.params)})`).join("|");
+}
+
 export class Orchestrator implements IOrchestrator {
   private readonly maxToolExecutions: number;
   private readonly maxOrchestrationDepth: number;
+  /** P0 — how long one turn may take end to end, checked between phases. */
+  private readonly turnTimeoutMs: number;
+  /** P0 — how much of the turn the pre-model prelude may spend. */
+  private readonly preludeTimeoutMs: number;
+  /** P0 — where a bounded turn reports what happened to it. */
+  private readonly diagnostics: OrchestrationDiagnostics | null;
   private readonly memoryStore: MemoryRecallPort | null;
   private readonly memoryControl: { get(userId: string): Promise<MemoryLearningControl> } | null;
   private readonly memoryExtractor: IMemoryExtractor | null;
@@ -197,6 +264,8 @@ export class Orchestrator implements IOrchestrator {
   private readonly permissionChecker: IPermissionChecker | null;
   /** Phase 17 — who may use a tool at all, asked before a pending action exists. */
   private readonly accessGate: ToolAccessGate | null;
+  /** Stage 2 — the integration-state gate alone, asked once per integration per turn. */
+  private readonly integrationStateGate: ToolAccessGate | null;
   private readonly pendingActionService: import("./pending-action-service.js").PendingActionService | null;
   /** S3 — semantic planning context. Null keeps the prompt exactly as it was. */
   private readonly skillContextProvider: ISkillContextProvider | null;
@@ -218,6 +287,19 @@ export class Orchestrator implements IOrchestrator {
   ) {
     this.maxToolExecutions = config.maxToolExecutions ?? DEFAULT_MAX_TOOL_EXECUTIONS;
     this.maxOrchestrationDepth = config.maxOrchestrationDepth ?? DEFAULT_MAX_ORCHESTRATION_DEPTH;
+    // P0 — a declared-but-unread config key becomes the turn's bound. The
+    // resolver keeps an out-of-range value from producing an instant or an
+    // infinite deadline; the prelude can never outlast the turn it belongs to.
+    this.turnTimeoutMs = resolveChatTurnTimeoutMs(
+      config.defaultTimeoutMs ?? DEFAULT_CHAT_TURN_TIMEOUT_MS
+    );
+    this.preludeTimeoutMs = Math.min(
+      this.turnTimeoutMs,
+      resolveChatPreludeTimeoutMs(
+        config.preludeTimeoutMs ?? DEFAULT_CHAT_PRELUDE_TIMEOUT_MS
+      )
+    );
+    this.diagnostics = config.diagnostics ?? null;
     this.memoryStore = config.memoryStore ?? null;
     this.memoryControl = config.memoryControl ?? null;
     this.memoryExtractor = config.memoryExtractor ?? null;
@@ -241,6 +323,7 @@ export class Orchestrator implements IOrchestrator {
     this.toolApprovalService = config.toolApprovalService ?? null;
     this.permissionChecker = config.permissionChecker ?? null;
     this.accessGate = config.accessGate ?? null;
+    this.integrationStateGate = config.integrationStateGate ?? null;
     this.pendingActionService = (config as unknown as { pendingActionService?: import("./pending-action-service.js").PendingActionService }).pendingActionService ?? null;
     this.skillContextProvider = config.skillContext ?? null;
     this.switchedOffTools = { ...(config.switchedOffTools ?? {}) };
@@ -253,10 +336,15 @@ export class Orchestrator implements IOrchestrator {
 
   async process(
     request: JarvisRequest,
-    context: SessionContext
+    context: SessionContext,
+    options: OrchestrationOptions = {}
   ): Promise<JarvisResponse> {
     const traceId = context.traceId;
     const startedAt = new Date();
+    const signal = options.signal;
+    const deadlineAt = startedAt.getTime() + this.turnTimeoutMs;
+    /** P0 — where the turn was when it failed, for its diagnostic line. */
+    let stage: TurnStage = "selection";
 
     try {
       // Phase 19 — a request to open, read or capture a page, on a server with
@@ -279,7 +367,16 @@ export class Orchestrator implements IOrchestrator {
 
       const { agent, policy, resolution } = this.selectAgent(request, context);
       context.agentId = agent.id;
-      await this.initializeAgent(agent, context, policy);
+
+      // P0 — selection is cheap, but a turn already stopped must not go on to
+      // initialise an agent and retrieve context for an answer nobody waits for.
+      this.assertTurnActive(signal, deadlineAt);
+      stage = "prelude";
+      // Stage 2 — what the user's integration switches take away this turn, read
+      // fresh every turn. Before the agent is initialised: an agent preloads
+      // account context through a lookup that bypasses the executor's gate.
+      const { withheld, reasons: unavailableTools } = await this.resolveWithheldTools(policy, context.auth.userId);
+      await this.initializeAgent(agent, context, policy, withheld);
 
       const agentContext = {
         userId: context.auth.userId,
@@ -291,11 +388,16 @@ export class Orchestrator implements IOrchestrator {
         // policy grants, so an agent that looks a tool up directly (the Meta
         // and Google agents both preload account context this way) cannot
         // reach a provider it does not own.
-        toolRegistry: this.scopeRegistryForAgent(policy),
+        toolRegistry: this.scopeRegistryForAgent(policy, withheld),
+        ...(withheld.size > 0 ? { unavailableTools } : {}),
         auditLogger: this.auditLogger,
       };
 
       await agent.initialize(agentContext);
+
+      // P0 — the agent is ready; the turn may still have been stopped while
+      // initialisation was in flight.
+      this.assertTurnActive(signal, deadlineAt);
 
       if (process.env.NODE_ENV === "development") {
         console.log(JSON.stringify({
@@ -325,11 +427,55 @@ export class Orchestrator implements IOrchestrator {
       // The composed context is BYTE-IDENTICAL to what serial execution
       // produced: knowledge block, then memory block.
       // ---------------------------------------------------------------------
+      //
+      // P0 — EACH RETRIEVAL IS BOUNDED SEPARATELY. The prelude has its own
+      // deadline, and a retrieval that runs past it is abandoned while the
+      // turn continues with the other two. Removing retrieval to make turns
+      // fast is not the goal; bounding it is. What was found is still used,
+      // what was not is recorded (`preludeTimedOut`) rather than dropped in
+      // silence, and a caller that stopped the turn stops here instead.
+      let preludeTimedOut = false;
+      const bounded = async <T>(work: Promise<T>, fallback: T): Promise<T> => {
+        const outcome = await raceWithDeadline(work, {
+          timeoutMs: this.preludeTimeoutMs,
+          signal,
+        });
+        if (outcome.kind === "aborted") throw abortReason(signal);
+        if (outcome.kind === "timeout") {
+          preludeTimedOut = true;
+          return fallback;
+        }
+        return outcome.value;
+      };
+
       const [memory, knowledgeResult, skillBlock] = await Promise.all([
-        this.recallMemoryBlock(request.message, context.auth.userId, context.projectId ?? null),
-        this.retrieveKnowledgeContext(request.message, context.auth.userId),
-        this.buildSkillBlock(context.auth.userId, policy),
+        bounded(
+          this.recallMemoryBlock(request.message, context.auth.userId, context.projectId ?? null),
+          { block: "", memoryIds: [] as string[] }
+        ),
+        bounded(this.retrieveKnowledgeContext(request.message, context.auth.userId), {
+          applyTo: (message: string): KnowledgeInjection => ({
+            message,
+            chunks: [],
+            outcome: "failed" as const,
+            retrievedAt: null,
+          }),
+        }),
+        bounded(this.buildSkillBlock(context.auth.userId, policy), ""),
       ]);
+
+      if (preludeTimedOut) {
+        this.diagnostics?.preludeTimedOut?.({
+          traceId,
+          ...(context.conversationId ? { conversationId: context.conversationId } : {}),
+          timeoutMs: this.preludeTimeoutMs,
+        });
+      }
+
+      // P0 — the prelude owed the answer its context; the answer itself gets a
+      // fresh check, because the bound that just expired may have been the
+      // caller's own cancellation.
+      this.assertTurnActive(signal, deadlineAt);
 
       const knowledge = knowledgeResult.applyTo(memory.block);
       // S3 — the skill block is the OUTERMOST prefix, ahead of knowledge and
@@ -367,6 +513,8 @@ export class Orchestrator implements IOrchestrator {
       let totalToolExecutions = 0;
       let depth = 0;
       let pendingActionData: Record<string, unknown> | undefined;
+      /** The tool rounds already executed. Repeating one with no new outcome ends the turn. */
+      const seenToolRounds = new Set<string>();
 
       // Bounded rejection recovery — see the block above `REFUSAL_STATUSES`.
       // What was refused in THIS request, by call fingerprint. Local to the
@@ -379,6 +527,13 @@ export class Orchestrator implements IOrchestrator {
       let recoveryStop: AgentOutput | null = null;
 
       while (depth < this.maxOrchestrationDepth || recoveryStop !== null) {
+        // P0 — one checkpoint per model call. A stopped turn stops here rather
+        // than asking a model for a word that will be thrown away. A recovery
+        // stop makes no model call, so it has nothing to check.
+        if (!recoveryStop) {
+          stage = "agent";
+          this.assertTurnActive(signal, deadlineAt);
+        }
         let output: AgentOutput = recoveryStop ?? (await agent.process(currentInput));
 
         if (!recoveryStop && output.actions && output.actions.length > 0 && refusedCalls.size > 0) {
@@ -483,11 +638,13 @@ export class Orchestrator implements IOrchestrator {
 
           this.logStructuredToolExecution(context, toolSummary, startedAt);
 
-          this.extractMemoryAsync(
-            request.message,
-            output.message,
-            context,
-          ).catch(() => {});
+          if (!signal?.aborted) {
+            this.extractMemoryAsync(
+              request.message,
+              output.message,
+              context,
+            ).catch(() => {});
+          }
 
           const responseMetadata: Record<string, unknown> = {
             ...output.metadata,
@@ -567,6 +724,23 @@ export class Orchestrator implements IOrchestrator {
           );
         }
 
+        // No-progress detection. The SAME tools with the SAME parameters are
+        // not a new attempt at the objective: if the model proposes them again,
+        // stop before executing them and say the turn was not verified. Nothing
+        // is retried and the depth cap is untouched.
+        const roundSignature = toolRoundSignature(output.actions);
+        if (seenToolRounds.has(roundSignature)) {
+          return await this.finishIncompleteTurn(
+            "NO_PROGRESS",
+            traceId,
+            context,
+            startedAt,
+            allToolResults,
+            { repeatedToolCount: output.actions.length, completedToolCount: totalToolExecutions }
+          );
+        }
+        seenToolRounds.add(roundSignature);
+
         // A call refused earlier in this request, with the same effective
         // arguments, is answered with that refusal and NOT sent through the
         // gates again. Every other call in the round — including one that
@@ -584,6 +758,11 @@ export class Orchestrator implements IOrchestrator {
           );
         }
 
+        // P0 — one checkpoint per tool round, before anything leaves the
+        // process. A stopped turn never starts an external write it would then
+        // have to explain.
+        stage = "tools";
+        this.assertTurnActive(signal, deadlineAt);
         const executed =
           freshActions.length > 0
             ? await this.executeTools(freshActions, context, policy, request.message)
@@ -688,12 +867,41 @@ export class Orchestrator implements IOrchestrator {
         depth++;
       }
 
-      throw new JarvisError(
-        "INTERNAL_ERROR",
-        "Orchestration depth limit exceeded",
-        { maxDepth: this.maxOrchestrationDepth }
+      // The fifth round ended without an answer. Say so; never turn a bounded
+      // turn into a bare error or let a model's earlier words imply completion.
+      return await this.finishIncompleteTurn(
+        "DEPTH_LIMIT",
+        traceId,
+        context,
+        startedAt,
+        allToolResults,
+        { maxDepth: this.maxOrchestrationDepth, completedToolCount: totalToolExecutions }
       );
     } catch (error) {
+      // P0 — the caller stopped the turn. It asked for no answer, so there is
+      // no failure to record and no response to manufacture. The rejection
+      // propagates to the caller's own deadline race, which is already
+      // decided and observes it.
+      if (isAbortError(error)) {
+        throw error;
+      }
+
+      // P0 — one diagnostic wherever a turn failed, correlated by the trace id
+      // the chat route already minted. Identifiers and stable classifications
+      // only: never the message, the prompt, a parameter or a credential.
+      this.diagnostics?.turnFailed?.({
+        traceId,
+        ...(context.conversationId ? { conversationId: context.conversationId } : {}),
+        ...(context.agentId ? { agentId: context.agentId } : {}),
+        stage,
+        errorClass:
+          error instanceof JarvisError
+            ? error.code
+            : (safeErrorCode(error) ?? "unexpected"),
+        ...(error instanceof Error ? { errorName: error.name } : {}),
+        aborted: false,
+      });
+
       if (error instanceof JarvisError) {
         await this.auditRequest(context, "failure", startedAt, error.message);
         return this.buildErrorResponse(error, traceId, context);
@@ -707,6 +915,21 @@ export class Orchestrator implements IOrchestrator {
         context
       );
     }
+  }
+
+  /**
+   * P0 — the checkpoint every phase passes through.
+   *
+   * A promise cannot be cancelled from outside, so a turn stops at its next
+   * checkpoint: after selection, after initialisation, after the prelude,
+   * before each model call and before each tool round. That is what makes a
+   * deadline or a cancellation END the work instead of merely ending the wait
+   * for it. Work already inside a provider call when the signal fires finishes;
+   * its result is discarded (see `OrchestrationOptions`).
+   */
+  private assertTurnActive(signal: AbortSignal | undefined, deadlineAt: number): void {
+    if (signal?.aborted) throw abortReason(signal);
+    if (Date.now() >= deadlineAt) throw new ChatDeadlineError(this.turnTimeoutMs);
   }
 
   // -----------------------------------------------------------------------
@@ -1286,8 +1509,11 @@ export class Orchestrator implements IOrchestrator {
     );
   }
 
-  /** The tool view an agent is given, narrowed to its policy. */
-  private scopeRegistryForAgent(policy: AgentPolicy | undefined): {
+  /** The tool view an agent is given, narrowed to its policy and, this turn, to what its user's integration switches allow. */
+  private scopeRegistryForAgent(
+    policy: AgentPolicy | undefined,
+    withheld?: ReadonlySet<string>
+  ): {
     get(toolId: string): ITool | undefined;
     getAll(): ITool[];
   } {
@@ -1296,20 +1522,77 @@ export class Orchestrator implements IOrchestrator {
       getAll: () => [],
     };
     if (!policy) return base;
-    return scopedToolRegistry(base, policy.allowedTools);
+    return scopedToolRegistry(base, policy.allowedTools, withheld);
+  }
+
+  /**
+   * Integration Reliability Stage 2 — which of this agent's tools the user's
+   * integration switches take away THIS TURN.
+   *
+   * The Meta Ads and Google Ads agents look a few tools up in their registry
+   * view and run them past `ToolExecutor` to preload account context, so the
+   * executor's gate never sees those calls. Withholding the tool from the view
+   * is what keeps them from reaching a provider: `get` answers undefined and the
+   * agent says why (`unavailableTools`) instead of calling anything. No call is
+   * added here — this only asks the state gate.
+   *
+   * - One question per integration, not per tool: the answer is the user's
+   *   switch for that integration, the same for every tool on it.
+   * - Computed fresh every turn and never remembered, so switching an
+   *   integration back on takes effect on the next turn.
+   * - Fails closed: a gate that throws withholds the integration's tools.
+   * - Only STATE refusals withhold. This asks the state gate alone, so a role
+   *   or ownership refusal can never remove a tool from an agent's view.
+   */
+  private async resolveWithheldTools(
+    policy: AgentPolicy | undefined,
+    userId: string
+  ): Promise<{ withheld: Set<string>; reasons: Record<string, string> }> {
+    const withheld = new Set<string>();
+    const reasons: Record<string, string> = {};
+    if (!policy || !this.integrationStateGate) return { withheld, reasons };
+
+    const byIntegration = new Map<IntegrationId, string[]>();
+    for (const toolId of policy.allowedTools) {
+      const integration = integrationStateTargetOf(toolId);
+      if (!integration) continue;
+      byIntegration.set(integration, [...(byIntegration.get(integration) ?? []), toolId]);
+    }
+
+    const gate = this.integrationStateGate;
+    // The questions are independent (one small read each), so they are asked together.
+    const answers = await Promise.all(
+      [...byIntegration].map(async ([integration, toolIds]) => {
+        try {
+          const answer = await gate.check({ toolId: toolIds[0]!, userId });
+          return { toolIds, reason: answer.allowed ? null : answer.reason };
+        } catch {
+          return { toolIds, reason: integrationStateUnavailableReason(integration) };
+        }
+      })
+    );
+    for (const { toolIds, reason } of answers) {
+      if (reason === null) continue;
+      for (const toolId of toolIds) {
+        withheld.add(toolId);
+        reasons[toolId] = reason;
+      }
+    }
+    return { withheld, reasons };
   }
 
   private async initializeAgent(
     agent: IAgent,
     context: SessionContext,
-    policy: AgentPolicy | undefined
+    policy: AgentPolicy | undefined,
+    withheld?: ReadonlySet<string>
   ): Promise<void> {
     if (agent.getStatus() === "idle") {
       await agent.initialize({
         userId: context.auth.userId,
         conversationId: context.conversationId,
         traceId: context.traceId,
-        toolRegistry: this.scopeRegistryForAgent(policy),
+        toolRegistry: this.scopeRegistryForAgent(policy, withheld),
         auditLogger: this.auditLogger,
       });
     }
@@ -1562,7 +1845,9 @@ export class Orchestrator implements IOrchestrator {
       // Nothing executes and no pending action/approval is ever created here.
       // ---------------------------------------------------------------------
       if (tool && tool.risk !== "READ_ONLY" && !desktopAction) {
-        const verdict = classifyWriteIntent(userMessage);
+        // The tool is named so a mixed message ("create a task, then show me my
+        // campaigns") authorizes only a write that is ABOUT what was ordered.
+        const verdict = classifyWriteIntent(userMessage, { toolId: tool.id ?? action.toolId });
 
         if (verdict.verdict !== "ACTION") {
           const ambiguous = verdict.verdict === "AMBIGUOUS";
@@ -2061,13 +2346,73 @@ export class Orchestrator implements IOrchestrator {
     };
   }
 
+  /**
+   * A bounded turn that cannot finish is a failure, but it is also a message the
+   * person must see and the chat route must keep. Only counts and a fixed reason
+   * travel with it: no prompt, parameters, tool output or guessed completion.
+   */
+  private async finishIncompleteTurn(
+    reason: "NO_PROGRESS" | "DEPTH_LIMIT",
+    traceId: string,
+    context: SessionContext,
+    startedAt: Date,
+    toolResults: ToolExecutionResult[],
+    details: Record<string, unknown>
+  ): Promise<JarvisResponse> {
+    const summary = this.buildToolExecutionSummary(toolResults);
+    const executionReport: ExecutionReport = buildExecutionReport(summary);
+    const toolCounts = {
+      ...executionReport.counts,
+    };
+
+    this.logStructuredToolExecution(context, summary, startedAt);
+    await this.auditRequest(context, "failure", startedAt, `Incomplete turn: ${reason}`);
+
+    const message =
+      reason === "NO_PROGRESS"
+        ? "I stopped before final verification because the last tool round repeated an earlier call without progress. I have not verified that every requested action completed."
+        : "I stopped before final verification because this turn reached its five-round limit. I have not verified that every requested action completed.";
+
+    return this.buildErrorResponse(
+      new JarvisError("INTERNAL_ERROR", "Turn stopped before final verification", {
+        reason,
+        toolCounts,
+        executionReport,
+        ...details,
+      }),
+      traceId,
+      context,
+      {
+        message,
+        metadata: {
+          incompleteTurn: true,
+          reason,
+          toolCounts,
+          executionReport,
+          ...details,
+        },
+      }
+    );
+  }
+
   private buildErrorResponse(
     error: JarvisError,
     traceId: string,
-    _context: SessionContext
+    context: SessionContext,
+    partial?: { message: string; metadata: Record<string, unknown> }
   ): JarvisResponse {
     return {
       success: false,
+      ...(partial
+        ? {
+            data: {
+              message: partial.message,
+              conversationId: context.conversationId ?? "",
+              agentId: context.agentId,
+              metadata: partial.metadata,
+            },
+          }
+        : {}),
       error: {
         code: error.code,
         message: error.message,

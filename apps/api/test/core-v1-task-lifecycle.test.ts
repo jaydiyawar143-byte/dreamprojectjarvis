@@ -69,10 +69,20 @@ function makeStore() {
       rows.set(row.id, row);
       return row;
     },
-    async list(userId: string, options: { includeCompleted?: boolean; limit?: number } = {}) {
+    async list(
+      userId: string,
+      options: {
+        includeCompleted?: boolean;
+        excludeStatus?: TaskStatus;
+        limit?: number;
+      } = {}
+    ) {
       return [...rows.values()]
         .filter((r) => r.userId === userId)
         .filter((r) => (options.includeCompleted ? true : r.completedAt === null))
+        .filter((r) =>
+          options.excludeStatus === undefined ? true : r.status !== options.excludeStatus
+        )
         .slice(0, options.limit ?? 50);
     },
     async listByStatus(userId: string, status: TaskStatus, limit = 50) {
@@ -332,6 +342,7 @@ function makeTaskPort(service: TaskService): TaskPort {
       return r.ok ? { ok: true as const, task: view(r.task) } : { ok: false as const, message: r.message };
     },
     list: async (userId, options) => (await service.listTasks(userId, options)).map(view),
+    countByStatus: async (userId) => service.countTasks(userId),
     get: async (userId, id) => {
       const r = await service.getTask(userId, id);
       return r.ok ? { ok: true as const, task: view(r.task) } : { ok: false as const, message: r.message };

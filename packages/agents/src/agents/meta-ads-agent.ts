@@ -238,6 +238,19 @@ export class MetaAdsAgent extends BaseAgent {
             ].join("\n");
           }
         }
+      } else {
+        // Integration Reliability Stage 2 — the lookup is absent because the
+        // user's Meta switch is off (or could not be verified), not because no
+        // account is authorized. Saying "not authorized" would be false and would
+        // send the user to the wrong settings. The reason is the server's fixed
+        // sentence; no tool is called here, so no provider is reached.
+        const unavailable = currentContext?.unavailableTools?.["meta.accounts"];
+        if (unavailable) {
+          accountContextStr = [
+            unavailable,
+            "Tell the user this plainly. Do NOT call any Meta tool and do NOT report any Meta data until it is resolved.",
+          ].join("\n");
+        }
       }
 
       // Prepend account context to the system prompt or instructions

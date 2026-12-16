@@ -35,14 +35,39 @@ const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
   ],
 };
 
+const ROLE_KEYS = Object.keys(ROLE_PERMISSIONS) as Role[];
+
+/**
+ * The role reaching this service is not guaranteed to be one of the `Role`
+ * literals, even though the type says so. An access token is signed elsewhere
+ * and verified without narrowing, so `"MEMBER"` — the database enum's casing —
+ * arrives as a plain string. Permission is the one authority every gate asks
+ * (agent selection, pending-action gating, tool approval, the executor), so
+ * the casing is settled here, once, instead of at each caller.
+ *
+ * An unrecognised role has no entry and is refused. It is never widened into
+ * `owner`'s wildcard.
+ */
+function canonicalRole(role: unknown): Role | undefined {
+  if (typeof role !== "string") return undefined;
+  const normalised = role.toLowerCase();
+  return (ROLE_KEYS as string[]).includes(normalised)
+    ? (normalised as Role)
+    : undefined;
+}
+
+function permissionsFor(role: unknown): Permission[] {
+  const canonical = canonicalRole(role);
+  return canonical ? ROLE_PERMISSIONS[canonical] : [];
+}
+
 export class PermissionService {
   hasPermission(
     role: Role,
     resource: string,
     action: Permission["action"]
   ): boolean {
-    const permissions = ROLE_PERMISSIONS[role] || [];
-    return permissions.some(
+    return permissionsFor(role).some(
       (p) =>
         (p.resource === "*" || p.resource === resource) &&
         (p.action === "admin" || p.action === action)
@@ -50,7 +75,7 @@ export class PermissionService {
   }
 
   getPermissions(role: Role): Permission[] {
-    return ROLE_PERMISSIONS[role] || [];
+    return permissionsFor(role);
   }
 
   checkToolPermissions(

@@ -451,7 +451,10 @@ describe("a stored credential that cannot be read is not the same as none", () =
       ctx()
     );
     expect((saved as any).ok).toBe(true);
-    expect((await viewsOf(p)).meta!.connection).toBe("CONNECTED");
+    // Readable again, and stored: set up, not connected — nothing runs on it.
+    const replaced = (await viewsOf(p)).meta!;
+    expect(replaced.connection).toBe("PARTIAL");
+    expect(replaced.detail).not.toBe(UNREADABLE_CREDENTIAL);
   });
 });
 
@@ -493,7 +496,8 @@ describe("/credentials delegates to the command service", () => {
     expect(res.status).toBe(200);
     expect(order[0]).toBe("slot");
     expect(order).toContain("provider");
-    expect(res.body.data).toMatchObject({ status: "CONNECTED", verifiedBy: "provider" });
+    // The provider accepted the caller's own token, which the Meta tools do not use.
+    expect(res.body.data).toMatchObject({ status: "VERIFIED_NOT_USED" });
     expect(typeof res.body.data.checkedAt).toBe("string");
     expect(JSON.stringify(res.body)).not.toContain(SECRET_TOKEN);
   });

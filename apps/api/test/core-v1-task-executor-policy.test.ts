@@ -17,7 +17,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { ToolExecutor, ToolRegistry, createTaskTools, TASK_TOOL_IDS } from "@jarvis/tools";
 import type { TaskPort, TaskView } from "@jarvis/tools";
-import type { AuditLogger, IApprovalManager, IPermissionChecker, Role } from "@jarvis/core";
+import type { AuditLogger, IApprovalManager, IPermissionChecker, Role, TaskStatus } from "@jarvis/core";
 import {
   AGENT_IDS,
   AGENT_POLICIES,
@@ -56,6 +56,17 @@ function makePort(): TaskPort & { tasks: Map<string, TaskView> } {
     },
     async list() {
       return [...tasks.values()];
+    },
+    async countByStatus() {
+      const counts = {
+        PENDING: 0,
+        RUNNING: 0,
+        COMPLETED: 0,
+        FAILED: 0,
+        UNRESOLVED: 0,
+      } as Record<TaskStatus, number>;
+      for (const task of tasks.values()) counts[task.status] += 1;
+      return counts;
     },
     async get(_userId, taskId) {
       const task = tasks.get(taskId);

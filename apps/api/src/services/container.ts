@@ -68,6 +68,7 @@ import {
   createDesktopTools,
   createMapsTools,
   createAmbientTools,
+  WebResearchTool,
   createTradingTools,
 } from "@jarvis/tools";
 import {
@@ -81,6 +82,9 @@ import {
   PublicPageFetcher,
   isPageResearchEnabled,
   pageResearchPolicy,
+  // Reliability Fix 01 — public search over a results page, through the same
+  // fetcher and the same navigation policy. No second page reader.
+  createWebSearchProvider,
 } from "@jarvis/browser";
 import {
   BrowserServiceClient,
@@ -201,7 +205,7 @@ import {
   type ProviderChainEvent,
 } from "@jarvis/core";
 // S8.4 — MCP: the reviewed manifest, the runtime and the tool adapter.
-import { MARKETING_PUBLISH_TOOL_IDS, MARKETING_RESEARCH_TOOL_IDS, MCP_MANIFEST, MEMORY_PURGE_TOOL_ID, validateMcpManifest, type McpManifest } from "@jarvis/core";
+import { MARKETING_PUBLISH_TOOL_IDS, MARKETING_RESEARCH_TOOL_IDS, MCP_MANIFEST, MEMORY_PURGE_TOOL_ID, WEB_RESEARCH_TOOL_IDS, WEB_RESEARCH_UNAVAILABLE, validateMcpManifest, type McpManifest } from "@jarvis/core";
 // Phase 18, Stage 18.5 — the trusted n8n node schemas: one verified snapshot,
 // read once at start-up, shared by every surface that checks a draft.
 import { loadNodeSchemaRegistry, type NodeSchemaRegistry } from "@jarvis/core";
@@ -247,8 +251,14 @@ import {
   createSharedConnectionToolGate,
   type SharedConnectionAccessPort,
 } from "./tenancy/shared-connection-access.js";
+import {
+  composeToolAccessGates,
+  createIntegrationStateToolGate,
+  createStrictEnabledReader,
+  integrationStateVerdict,
+} from "./integrations/integration-state-gate.js";
 import { createOrganizationMetaAuthorizer, metaAccountFor } from "./tenancy/meta-ads-access.js";
-import { errorMonitor, operationalLog } from "./observability/index.js";
+import { errorMonitor, operationalLog, createOrchestrationDiagnostics } from "./observability/index.js";
 import { createApprovalParamsSealer } from "./approval-sealer.js";
 import { loadDesktopAgentConfig } from "./desktop/config.js";
 import { DesktopControlService } from "./desktop/desktop-control-service.js";
@@ -1344,6 +1354,9 @@ function createMetaToolRegistry(
     },
     list: async (userId, options) =>
       (await tasks.listTasks(userId, options)).map(toTaskView),
+    // The same uncapped GROUP BY the tasks route and Virtual Office read. The
+    // tool's row list is capped at 50; its answer to "how many" must not be.
+    countByStatus: async (userId) => tasks.countTasks(userId),
     get: async (userId, taskId) => {
       const result = await tasks.getTask(userId, taskId);
       return result.ok
@@ -1516,6 +1529,18 @@ export function getContainer(options?: {
   const n8nGrantOptions = { grants: n8nGrants, instanceKey: n8nInstanceKey };
   const n8nAccess = n8nConnectionAccess(sharedAccess, n8nGrantOptions);
   const sharedToolGate = createSharedConnectionToolGate(sharedAccess, n8nAccess);
+  // Integration Reliability Stage 2 — the Enabled / Disabled switch, as a tool
+  // gate. ONE composed gate, asked in this order: the shared connection's
+  // ownership and role first (an outsider gets that one answer and never learns
+  // a state), then the user's own switch. The executor and the orchestrator are
+  // handed the same object. Strict reads: a corrupt value or a failed read
+  // refuses; nothing is cached.
+  const integrationStateReader = new PrismaIntegrationStateRepository(prisma);
+  const integrationStateGate = createIntegrationStateToolGate({
+    reader: integrationStateReader,
+    log: operationalLog.child("integration-state"),
+  });
+  const toolAccessGate = composeToolAccessGates([sharedToolGate, integrationStateGate]);
 
   // Built BEFORE the tool registry, because the JARVIS integration tools are
   // registered into it and must be present when the agents' function
@@ -1583,11 +1608,8 @@ export function getContainer(options?: {
               // Counted in the same audit-backed window every other limiter
               // uses, so the ceiling holds across processes.
               rateLimiter: new DbBackedRateLimiter(auditLogger, "google"),
-              integrationState: {
-                isEnabled: async (userId, integration) =>
-                  (await new PrismaIntegrationStateRepository(prisma).get(userId, integration))
-                    .enabled,
-              },
+              // Stage 2 — strict: a corrupt value or a failed read refuses.
+              integrationState: createStrictEnabledReader(new PrismaIntegrationStateRepository(prisma)),
             });
           } catch (err) {
             // Misconfiguration must not take the API down; Workspace tools
@@ -1861,6 +1883,16 @@ export function getContainer(options?: {
   for (const tool of createMarketingWorkspaceTools(marketingPort)) toolRegistry.register(tool);
   if (pageReader) {
     for (const tool of createMarketingResearchTools(marketingPort)) toolRegistry.register(tool);
+    // Reliability Fix 01 — real public web research. The search provider reads
+    // a results page through the SAME `PublicPageFetcher` the marketing tools
+    // use, and the tool then reads the result pages through it too. Registered
+    // only where `BROWSER_ENABLED=true`, like every other page read: a search
+    // that cannot open its sources is not research, and a deployment that has
+    // not asked to reach the public web must not be handed a way to.
+    const webSearchProvider = createWebSearchProvider(pageReader);
+    toolRegistry.register(
+      new WebResearchTool(webSearchProvider, undefined, { pageReader, maxPages: 3 })
+    );
   }
   if (marketingPublishers.length > 0) {
     // The same journal and the same approval store the Meta and memory write
@@ -1965,6 +1997,12 @@ export function getContainer(options?: {
     audit: auditLogger,
     shouldStop: () => options?.lifecycle?.isShuttingDown() ?? false,
     log: operationalLog.child("automation-library"),
+    // Stage 2 — the requester's n8n switch, read strictly before a sync or a
+    // chain starts, before every run of a chain and before every page: the
+    // Automations page's sync button and the sync tool reach n8n through this
+    // service, not through the executor's gate alone.
+    integrationSwitch: (userId) =>
+      integrationStateVerdict(integrationStateReader, userId, "n8n", operationalLog.child("integration-state")),
     // Stage 18.3B — a proposal is an approval row in the one approval store
     // (which binds it to the Organization that owns n8n); the allow-list is
     // the existing per-account `N8nWorkflow` table.
@@ -2072,6 +2110,13 @@ export function getContainer(options?: {
   if (!pageReader) {
     for (const id of MARKETING_RESEARCH_TOOL_IDS) {
       if (toolRegistry.get(id) === undefined) marketingSwitchedOffTools[id] = PAGE_RESEARCH_OFF;
+    }
+    // Reliability Fix 01 — the general assistant and the marketing agent hold
+    // `web.research` in their policies on every server. Where page research is
+    // not switched on it is not registered, so a model that names it gets the
+    // same honest sentence instead of "Tool not found" and a failed turn.
+    for (const id of WEB_RESEARCH_TOOL_IDS) {
+      if (toolRegistry.get(id) === undefined) marketingSwitchedOffTools[id] = WEB_RESEARCH_UNAVAILABLE;
     }
   }
   // A start-up event an operator checks after a deploy (docs/DEPLOYMENT.md), so
@@ -2402,7 +2447,8 @@ export function getContainer(options?: {
       // Phase 17 — a tool that acts through a shared connection is refused,
       // before any approval exists, to anyone its Organization role does not
       // allow. The tool itself checks again as it runs.
-      { lifecycle: options?.lifecycle, accessGate: sharedToolGate }
+      // Stage 2 — and, after it, a switched-off integration's tools.
+      { lifecycle: options?.lifecycle, accessGate: toolAccessGate }
     )
   );
 
@@ -2698,7 +2744,14 @@ export function getContainer(options?: {
     ...(desktopControl ? { desktopChat: desktopControl } : {}),
     // Phase 17: the same gate the executor asks, asked before a pending action
     // is created — a write nobody could let this caller make is refused now.
-    accessGate: sharedToolGate,
+    accessGate: toolAccessGate,
+    // Stage 2: the state gate alone, asked once per integration per turn so the
+    // two agents that look tools up past the executor are not handed a tool
+    // whose integration the user switched off.
+    integrationStateGate,
+    // P0 — a failed turn writes one diagnostic line, correlated by the trace id
+    // the chat route minted. The orchestrator holds a port, not this log.
+    diagnostics: createOrchestrationDiagnostics(operationalLog),
   });
 
   const recommendationRepo = new PrismaRecommendationRepository(prisma);

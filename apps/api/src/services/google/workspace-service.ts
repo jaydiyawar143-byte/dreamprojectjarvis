@@ -52,6 +52,8 @@ import {
 } from "@jarvis/google-workspace";
 import type { GoogleConfig } from "@jarvis/google-ads";
 import type { AuditLogger } from "@jarvis/security";
+import { integrationStateUnavailableReason } from "@jarvis/core";
+import { settleEnabled } from "../integrations/integration-state-gate.js";
 
 /**
  * Per-user ceilings.
@@ -200,8 +202,21 @@ export class GoogleWorkspaceTaskService {
 
     // 3. Switched off by the user. Distinct from disconnected: the credential
     //    is still there, and the remedy is to enable rather than reconnect.
-    const enabled = await this.deps.integrationState.isEnabled(context.userId, "google");
-    if (!enabled) {
+    //    Stage 2: a value that cannot be read, or a failed read, refuses too —
+    //    `settleEnabled` never turns either into "enabled".
+    const switchState = await settleEnabled(this.deps.integrationState, context.userId, "google");
+    if (switchState === "unavailable") {
+      const result = fail<T>(
+        service,
+        "provider_error",
+        integrationStateUnavailableReason("google"),
+        requestId,
+        "Try again shortly. If it persists, switch Google off and on again in the Integration Center."
+      );
+      await this.audit(action, service, context, result);
+      return result;
+    }
+    if (switchState === "disabled") {
       const result = fail<T>(
         service,
         "not_connected",

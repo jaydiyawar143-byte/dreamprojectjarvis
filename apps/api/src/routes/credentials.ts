@@ -26,10 +26,11 @@
 //      credentials), OAuth (a redirect flow), or server-managed (environment).
 //      Only a form provider accepts credentials here.
 //
-// Meta's stored credentials are verified against the Graph API but the running
-// agent keeps using the server-configured account until restart; that is
-// reported in `effectiveSource` rather than glossed over (see
-// createMetaToolRegistry in services/container.ts).
+// Meta's stored credentials are verified against the Graph API, but nothing
+// reads them — not after a restart either: the Meta tools run only on the
+// server-configured account (see createMetaToolRegistry in
+// services/container.ts). That is reported in `effectiveSource` and in the test
+// result (VERIFIED_NOT_USED, never CONNECTED) rather than glossed over.
 // ---------------------------------------------------------------------------
 
 import { Router } from "express";
@@ -46,6 +47,7 @@ import { createAuthMiddleware, type AuthenticatedRequest } from "../middleware/a
 import type { Container } from "../services/container.js";
 import { STATUS_FOR } from "./integrations.js";
 import { UNAVAILABLE_DETAIL } from "../services/integrations/command-service.js";
+import { META_STORED_NOT_USED } from "../services/integration-registry.js";
 
 /** What the UI renders in place of a stored secret. Never a real prefix. */
 const MASK = "••••••••••••";
@@ -83,7 +85,7 @@ const PROVIDERS: ProviderSpec[] = [
     label: "Meta Ads",
     kind: "form",
     description:
-      "Marketing API access for campaign reads and approval-gated budget and status writes.",
+      "Marketing API access for campaign reads and approval-gated budget and status writes. JARVIS's Meta tools run on the connection the server is configured with; credentials saved here can be tested but are not used by them.",
     testable: true,
     fields: [
       {
@@ -91,7 +93,7 @@ const PROVIDERS: ProviderSpec[] = [
         label: "Access Token",
         kind: "secret",
         required: true,
-        help: "A Marketing API user or system-user token with ads_read.",
+        help: "A Marketing API user or system-user token with ads_read. Stored and testable; not used by JARVIS's Meta tools.",
       },
       {
         name: "adAccountId",
@@ -349,7 +351,12 @@ export function createCredentialsRouter(
       if (result.ok) {
         const data = result.data as { detail?: string; checkedAt?: string } | null;
         return ok(res, {
-          status: result.view ? legacyCredentialStatus(result.view) : "CONNECTED",
+          // A passing test of the caller's own token proves the token only.
+          status: data?.detail?.includes(META_STORED_NOT_USED)
+            ? "VERIFIED_NOT_USED"
+            : result.view
+              ? legacyCredentialStatus(result.view)
+              : "CONNECTED",
           detail: data?.detail ?? result.message,
           checkedAt: data?.checkedAt ?? checkedAt,
           verifiedBy: result.view?.verification?.basis ?? null,

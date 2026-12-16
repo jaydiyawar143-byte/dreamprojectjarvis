@@ -46,6 +46,7 @@ const STATUS_LABEL: Record<CredentialStatus, string> = {
   CONFIGURED: "Saved — not yet verified",
   NOT_CONNECTED: "Not connected",
   CONFIGURATION_REQUIRED: "Configuration required",
+  VERIFIED_NOT_USED: "Valid — not used by JARVIS",
   INVALID: "Invalid",
   PERMISSION_MISSING: "Permission missing",
   NEEDS_REAUTH: "Reauthorization required",
@@ -57,6 +58,7 @@ const STATUS_TONE: Record<CredentialStatus, "success" | "warn" | "danger" | "mut
   CONFIGURED: "warn",
   NOT_CONNECTED: "muted",
   CONFIGURATION_REQUIRED: "warn",
+  VERIFIED_NOT_USED: "warn",
   INVALID: "danger",
   PERMISSION_MISSING: "warn",
   NEEDS_REAUTH: "danger",
@@ -99,7 +101,7 @@ function CredentialForm({
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [removing, setRemoving] = useState(false);
-  const [message, setMessage] = useState<{ tone: "ok" | "bad"; text: string } | null>(null);
+  const [message, setMessage] = useState<{ tone: "ok" | "warn" | "bad"; text: string } | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
   const busy = saving || testing || removing;
@@ -154,8 +156,10 @@ function CredentialForm({
       return;
     }
 
-    const passed = res.data.status === "CONNECTED";
-    setMessage({ tone: passed ? "ok" : "bad", text: res.data.detail });
+    // Valid but unused is a warning, not a success and not a failure: the
+    // provider accepted the token, and JARVIS still does not run on it.
+    const tone = res.data.status === "CONNECTED" ? "ok" : res.data.status === "VERIFIED_NOT_USED" ? "warn" : "bad";
+    setMessage({ tone, text: res.data.detail });
     // The card takes the tested status, which is the only place CONNECTED can
     // come from.
     onChanged({ ...provider, status: res.data.status, detail: res.data.detail });
@@ -246,7 +250,7 @@ function CredentialForm({
         <p
           data-testid="credential-message"
           role="status"
-          className={`text-sm ${message.tone === "ok" ? "text-emerald-300/90" : "text-red-300/90"}`}
+          className={`text-sm ${message.tone === "ok" ? "text-emerald-300/90" : message.tone === "warn" ? "text-amber-300/90" : "text-red-300/90"}`}
         >
           {message.text}
         </p>

@@ -354,8 +354,9 @@ export class TasksListTool extends AmbientTool {
       "Your dated todos and reminders — use for questions like what is due, what's pending today, " +
         "or what todos do I have. Returns title, due date, priority and whether each is done. " +
         "This is the user's OWN to-do list. It is NOT the work JARVIS was asked to carry out: " +
-        "for 'what are you working on' or 'what did you finish', use task.list instead. " +
-        "Never answer from memory or from earlier in the conversation.",
+        "for 'what are you working on', 'what did you finish', tasks JARVIS just created, " +
+          "or any pending JARVIS work, use task.list instead. This tool never returns " +
+          "JARVIS-created work. Never answer from memory or from earlier in the conversation.",
       [
         {
           name: "includeCompleted",

@@ -271,13 +271,17 @@ describe("coverage census — every real tool is accounted for", () => {
   });
 
   it("holds members that exist but no agent may call — and they stay unreachable", () => {
-    // `web.research`, `document.analyze` and `pdf.generate` are real research
-    // tools that no policy grants. They are skill members because membership
-    // describes what a tool is FOR; they are absent from every capability
-    // report because CapabilityService skips any tool outside the allowlist.
-    // Two axes, kept apart — the same rule connection/health follows.
+    // `document.analyze` and `pdf.generate` are real research tools that no
+    // policy grants. They are skill members because membership describes what a
+    // tool is FOR; they are absent from every capability report because
+    // CapabilityService skips any tool outside the allowlist. Two axes, kept
+    // apart — the same rule connection/health follows.
+    //
+    // `web.research` was in this list until Reliability Fix 01 gave it a real
+    // search provider and a page reader; it is now granted (see the next test)
+    // and is no longer an example of an unreachable member.
     const allowed = new Set(ALLOWLISTED);
-    for (const id of ["web.research", "document.analyze", "pdf.generate"]) {
+    for (const id of ["document.analyze", "pdf.generate"]) {
       expect(isDeclared(id), id).toBe(true);
       expect(skillOf(id), id).toBe("research");
       expect(allowed.has(id), id).toBe(false);
@@ -285,5 +289,19 @@ describe("coverage census — every real tool is accounted for", () => {
         expect(isToolAllowed(id, policy.allowedTools), `${agentId}/${id}`).toBe(false);
       }
     }
+  });
+
+  it("grants web.research to the two research agents, and to no one else", () => {
+    // Reliability Fix 01 — the conversational assistant is the routing
+    // fallback, so an unrouted "look it up" lands there; the marketing agent
+    // does page research by design. A grant is still not a registration: the
+    // container registers the tool only where BROWSER_ENABLED=true, and the
+    // other agents may neither call it nor be offered it.
+    const granted = Object.entries(AGENT_POLICIES)
+      .filter(([, p]) => p.allowedTools.includes("web.research"))
+      .map(([agentId]) => agentId)
+      .sort();
+    expect(granted).toEqual(["conversational-assistant", "marketing-agent"]);
+    expect(skillOf("web.research")).toBe("research");
   });
 });

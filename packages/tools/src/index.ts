@@ -4,7 +4,16 @@ export { ToolExecutor, DEFAULT_TOOL_EXECUTION_TIMEOUT_MS } from "./executor.js";
 export { exposeToolExecutionId, withToolExecutionId } from "./execution-context.js";
 export { MemoryExecutionJournal, isAmbiguousWriteError, classifyWriteOutcome } from "./execution-journal.js";
 export { SystemEchoTool } from "./tools/system-echo.js";
-export { WebResearchTool, type SearchProvider, type WebSearchResult } from "./tools/web-research.js";
+export {
+  WebResearchTool,
+  type PageReadPort,
+  type ResearchPage,
+  type SearchProvider,
+  type WebResearchPage,
+  type WebResearchRetrieval,
+  type WebResearchUnreadPage,
+  type WebSearchResult,
+} from "./tools/web-research.js";
 export { PdfGeneratorTool, type PdfGeneratorBackend, type PdfContent, type PdfSection } from "./tools/pdf-generator.js";
 export { CsvAnalyzerTool } from "./tools/csv-analyzer.js";
 export { DocumentAnalyzerTool, type DocumentExtractor } from "./tools/document-analyzer.js";
@@ -253,7 +262,7 @@ export {
   createTaskTools,
   TASK_TOOL_IDS,
 } from "./tools/task-tools.js";
-export type { TaskPort, TaskView } from "./tools/task-tools.js";
+export type { TaskPort, TaskView, TaskWorkStatusCounts } from "./tools/task-tools.js";
 // S7.2 L5 — memory tools. `memory.list` is read-only; the two deleting tools
 // are approval-gated and granted to no agent.
 export { MemoryListTool, MemoryForgetTool, MemoryForgetAllTool, createMemoryTools } from "./tools/memory-tools.js";

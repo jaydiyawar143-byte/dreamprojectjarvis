@@ -1,6 +1,7 @@
 "use client";
 
 import { AnimatePresence, motion } from "framer-motion";
+import { AlertTriangle } from "lucide-react";
 import { LoginForm } from "./login-form";
 import { SignupForm } from "./signup-form";
 import { SocialAuth } from "./social-auth";
@@ -21,6 +22,7 @@ export function AuthConsole({
   stages,
   error,
   errorCode,
+  notice,
   onLogin,
   onSignup,
   onSwitch,
@@ -36,6 +38,13 @@ export function AuthConsole({
   error?: string;
   /** API error code, so the status overlay can tell an outage from a rejection. */
   errorCode?: string;
+  /**
+   * P0 — a notice that belongs to arriving at this screen rather than to a
+   * failed submission: the session expired while the person was using the app.
+   * Rendered above the form, because the status overlay only exists during an
+   * attempt and this has to be readable before one starts.
+   */
+  notice?: string;
   onLogin: (email: string, password: string) => void;
   onSignup: (email: string, name: string, password: string) => void;
   onSwitch: (mode: AuthMode) => void;
@@ -81,6 +90,20 @@ export function AuthConsole({
           {isLogin ? "AUTH/01" : "AUTH/02"}
         </span>
       </motion.div>
+
+      {/* ---- Session-expiry notice (P0) ---- */}
+      {notice && (
+        <motion.div
+          role="status"
+          data-testid="auth-notice"
+          initial={{ opacity: 0, y: -4 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="mb-5 flex items-start gap-2 rounded border border-amber-400/30 bg-amber-400/[0.07] px-3 py-2.5 text-[0.78rem] leading-relaxed text-amber-200"
+        >
+          <AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
+          <span>{notice}</span>
+        </motion.div>
+      )}
 
       {/* ---- Swapping form panel ----
           `mode="wait"` so the outgoing panel finishes before the incoming one

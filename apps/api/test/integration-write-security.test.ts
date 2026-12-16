@@ -17,7 +17,7 @@
 //      write scope, and the test below proves that by trying.
 // ---------------------------------------------------------------------------
 
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import {
   GOOGLE_SERVICES,
   scopesForConnect,
@@ -43,6 +43,7 @@ import {
 import { __resetIntegrationChecks } from "../src/services/integration-registry.js";
 import type { ErrorMonitor } from "../src/services/observability/error-monitor.js";
 import { memoryConfirmationStore } from "./helpers/memory-confirmation-store.js";
+import { accessOver, organizationOwningEverything } from "./helpers/shared-access.js";
 
 // ---------------------------------------------------------------------------
 
@@ -131,9 +132,13 @@ function serviceWith(
   const confirmations =
     options.confirmations === undefined ? freshConfirmations() : options.confirmations;
   const service = new IntegrationCommandService({
-    // Meta connected, so executeAction gets past the connection check and the
-    // test is actually exercising the write gate rather than a missing setup.
-    credentials: credentialStore({ meta: { accessToken: "t", adAccountId: "act_1" } }),
+    // Meta connected the way the runtime really connects it: the deployment's
+    // credential is set (see beforeEach) and u1 owns the Organization that owns
+    // it. Credentials a user STORED would not do — the Meta tools never read
+    // them, so the view reports them as not connected — and the test would stop
+    // at the connection check instead of exercising the write gate.
+    credentials: credentialStore(),
+    sharedAccess: accessOver(organizationOwningEverything({ u1: "owner" })),
     state: options.state ?? stateStore(),
     audit: audit as never,
     rateLimiter: options.rateLimiter ?? allowAll,
@@ -159,8 +164,21 @@ function recordingMonitor() {
   return { monitor, captured };
 }
 
+const META_ENV = ["META_ACCESS_TOKEN", "META_AD_ACCOUNT_ID"] as const;
+const savedMetaEnv: Partial<Record<(typeof META_ENV)[number], string | undefined>> = {};
+
 beforeEach(() => {
   __resetIntegrationChecks();
+  for (const name of META_ENV) savedMetaEnv[name] = process.env[name];
+  process.env.META_ACCESS_TOKEN = "test-deployment-token";
+  process.env.META_AD_ACCOUNT_ID = "act_1";
+});
+
+afterEach(() => {
+  for (const name of META_ENV) {
+    if (savedMetaEnv[name] === undefined) delete process.env[name];
+    else process.env[name] = savedMetaEnv[name];
+  }
 });
 
 // ---------------------------------------------------------------------------

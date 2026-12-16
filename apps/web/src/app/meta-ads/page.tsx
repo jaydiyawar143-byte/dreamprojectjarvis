@@ -42,7 +42,9 @@ import {
 } from "@/components/dashboard/charts/chart-tokens";
 import { OpportunityPanel } from "@/components/dashboard/meta/opportunity-panel";
 
-type Gate = "loading" | "ok" | "not-configured" | "not-authorized" | "error";
+// "switched-off" / "unverified": the user's Meta switch (Integration Reliability
+// Stage 2). Neither is a permission problem, so neither says "not authorized".
+type Gate = "loading" | "ok" | "not-configured" | "not-authorized" | "switched-off" | "unverified" | "error";
 
 export default function MetaAdsPage() {
   const [gate, setGate] = useState<Gate>("loading");
@@ -72,6 +74,8 @@ export default function MetaAdsPage() {
       return true;
     }
     if (res.error?.code === "ACCOUNT_NOT_CONFIGURED") setGate("not-configured");
+    else if (res.error?.code === "INTEGRATION_DISABLED") setGate("switched-off");
+    else if (res.error?.code === "INTEGRATION_STATE_UNAVAILABLE") setGate("unverified");
     else if (res.error?.code === "ACCOUNT_NOT_AUTHORIZED" || res.error?.code === "FORBIDDEN")
       setGate("not-authorized");
     else {
@@ -131,7 +135,7 @@ export default function MetaAdsPage() {
 
   // ---- Gates ------------------------------------------------------------
 
-  if (gate === "not-configured" || gate === "not-authorized" || gate === "error") {
+  if (gate === "not-configured" || gate === "not-authorized" || gate === "switched-off" || gate === "unverified" || gate === "error") {
     return (
       <PageContainer>
         <PageHeader title="Meta Ads" description="Performance and proposed changes for your ad account." />
@@ -140,6 +144,16 @@ export default function MetaAdsPage() {
             <EmptyState
               title="No ad account connected"
               message="This deployment has no Meta ad account configured, so there is nothing to report."
+            />
+          ) : gate === "switched-off" ? (
+            <EmptyState
+              title="Meta Ads is switched off"
+              message="You switched Meta Ads off in Integrations. Switch it back on there to see performance again — your connection was kept."
+            />
+          ) : gate === "unverified" ? (
+            <EmptyState
+              title="Meta Ads status unavailable"
+              message="JARVIS could not verify whether Meta Ads is switched on, so nothing was loaded. Open Integrations to check it, or try again shortly."
             />
           ) : gate === "not-authorized" ? (
             <EmptyState

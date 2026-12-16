@@ -247,6 +247,87 @@ describe("write-intent gate in the orchestrator", () => {
     expect(pending.calls).toHaveLength(0);
   });
 
+  // -------------------------------------------------------------------------
+  // Mixed intent (the live failure: seven refused task.create calls because the
+  // prompt also said "show me"). The orchestrator names the tool it is asking
+  // about, so the order is honored for the tools it orders and ONLY those.
+  // -------------------------------------------------------------------------
+
+  const MIXED =
+    "Create a task to follow up with the client tomorrow. Then create another task to prepare the marketing proposal. " +
+    "Show me all pending tasks. Finally, mark the first newly created task as COMPLETED and show me the remaining pending tasks.";
+
+  /** An orchestrator with no pending-action flow and no approval service, so an allowed write EXECUTES. */
+  function bareOrchestrator() {
+    const bare = new AgentRegistry();
+    bare.register(new ConversationalAssistant({ provider }));
+    return new Orchestrator(bare, executor, audit, {
+      toolRegistry: tools,
+      permissionChecker: new FakePermissionChecker(),
+    });
+  }
+
+  it("a mixed 'create … show me …' prompt reaches task.create and task.updateStatus", async () => {
+    provider
+      .pushToolCall("task.create", { title: "Follow up with the client tomorrow" }, "c1")
+      .pushToolCall("task.updateStatus", { taskId: "t_1", status: "COMPLETED" }, "c2");
+
+    const first = await bareOrchestrator().process(
+      { message: MIXED, conversationId: "conv-wig", agentId: AGENT_IDS.general },
+      sessionFor("user-1")
+    );
+    expect(first.success).toBe(true);
+    expect(executor.toolIds()).toContain("task.create");
+    expect(audit.byAction("agent.tool_not_requested")).toHaveLength(0);
+  });
+
+  it("the same prompt does NOT authorize an unrelated write the model also proposes", async () => {
+    provider.pushToolCall("meta.campaign.pause", { campaignId: "c_1" }, "c1");
+
+    const res = await bareOrchestrator().process(
+      { message: MIXED, conversationId: "conv-wig", agentId: AGENT_IDS.general },
+      sessionFor("user-1")
+    );
+
+    expect(res.success).toBe(true);
+    expect(executor.toolIds()).not.toContain("meta.campaign.pause");
+    expect(audit.byAction("agent.tool_not_requested")).toHaveLength(1);
+  });
+
+  it("a purely informational prompt still refuses task.create", async () => {
+    provider.pushToolCall("task.create", { title: "x" }, "c1");
+
+    await bareOrchestrator().process(
+      { message: "Show me all pending tasks.", conversationId: "conv-wig", agentId: AGENT_IDS.general },
+      sessionFor("user-1")
+    );
+
+    expect(executor.toolIds()).not.toContain("task.create");
+    expect(audit.byAction("agent.tool_not_requested")).toHaveLength(1);
+  });
+
+  it("'show me how to …' still refuses the write it names", async () => {
+    provider.pushToolCall("task.create", { title: "x" }, "c1");
+
+    await bareOrchestrator().process(
+      { message: "Show me how to create a task.", conversationId: "conv-wig", agentId: AGENT_IDS.general },
+      sessionFor("user-1")
+    );
+
+    expect(executor.toolIds()).not.toContain("task.create");
+  });
+
+  it("an approval-gated write ordered in a mixed prompt still goes through the approval boundary, never straight to execution", async () => {
+    scriptWriteAttempt();
+
+    const res = await send("Set the Meta campaign daily budget to ₹10,000 and show me the campaigns.");
+
+    expect(res.success).toBe(true);
+    expect(executor.requests).toHaveLength(0);
+    expect(pending.calls).toHaveLength(1);
+    expect(pending.calls[0]!.toolId).toBe(WRITE_TOOL);
+  });
+
   it("READ_ONLY tools are never gated, even on an informational turn", async () => {
     provider
       .pushToolCall("meta.campaigns", { accountId: "act_1" }, "c1")

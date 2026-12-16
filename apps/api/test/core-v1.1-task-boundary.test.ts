@@ -74,6 +74,7 @@ function makeStore() {
       userId: string,
       options: {
         includeCompleted?: boolean;
+        excludeStatus?: TaskStatus;
         limit?: number;
         createdBy?: string;
         excludeCreatedBy?: string;
@@ -82,6 +83,9 @@ function makeStore() {
       return [...rows.values()]
         .filter((r) => r.userId === userId)
         .filter((r) => (options.includeCompleted ? true : r.completedAt === null))
+        .filter((r) =>
+          options.excludeStatus === undefined ? true : r.status !== options.excludeStatus
+        )
         .filter((r) => (options.createdBy === undefined ? true : r.createdBy === options.createdBy))
         .filter((r) =>
           options.excludeCreatedBy === undefined ? true : r.createdBy !== options.excludeCreatedBy
@@ -174,6 +178,7 @@ function harness() {
       return r.ok ? { ok: true as const, task: view(r.task) } : { ok: false as const, message: r.message };
     },
     list: async (userId, options) => (await service.listTasks(userId, options)).map(view),
+    countByStatus: async (userId) => service.countTasks(userId),
     get: async (userId, id) => {
       const r = await service.getTask(userId, id);
       return r.ok ? { ok: true as const, task: view(r.task) } : { ok: false as const, message: r.message };
@@ -214,6 +219,15 @@ function harness() {
 // ---------------------------------------------------------------------------
 
 describe("Core V1.1 — todos and JARVIS work are separate surfaces", () => {
+  it("0. both tool descriptions state the boundary a model must follow", () => {
+    const h = harness();
+    expect(h.todoList.description).toContain("task.list");
+    expect(h.todoList.description).toContain("JARVIS-created work");
+    expect(h.taskList.description).toContain("tasks.list");
+    expect(h.taskList.description).toContain("JARVIS-created work is only visible here");
+    expect(h.taskList.description).toContain("'show all pending tasks' means this work queue");
+  });
+
   it("A. tasks.list excludes JARVIS work, showing only the user's todos", async () => {
     const h = harness();
     h.store.seed(ALICE, { title: "Buy milk", createdBy: null });
@@ -259,19 +273,28 @@ describe("Core V1.1 — todos and JARVIS work are separate surfaces", () => {
     expect(filtered).toHaveLength(1);
   });
 
-  it("H. a COMPLETED JARVIS task remains retrievable through task.list", async () => {
+  it("H. COMPLETED work leaves the active list but remains retrievable as history", async () => {
     const h = harness();
     const created = await h.service.createTask(ALICE, {
       title: "Finished work",
       createdBy: JARVIS_TASK_CREATOR,
     });
     if (!created.ok) throw new Error("setup failed");
+
+    // PENDING is active, and so is RUNNING: neither is hidden by the change.
+    expect((await h.service.listTasks(ALICE)).map((t) => t.status)).toEqual(["PENDING"]);
     await h.service.startTask(ALICE, created.task.id);
+    expect((await h.service.listTasks(ALICE)).map((t) => t.status)).toEqual(["RUNNING"]);
+
     await h.service.completeTask(ALICE, created.task.id);
 
-    // "What did you finish?" has to be answerable.
-    const all = await h.service.listTasks(ALICE);
-    expect(all.map((t) => t.status)).toEqual(["COMPLETED"]);
+    // The active list is the queue, not the archive.
+    expect(await h.service.listTasks(ALICE)).toEqual([]);
+    // Re-reading does not put it back.
+    expect(await h.service.listTasks(ALICE)).toEqual([]);
+    // The row itself is untouched and still answerable as history.
+    expect(h.store.rows.get(created.task.id)!.status).toBe("COMPLETED");
+    expect(h.store.rows.get(created.task.id)!.completedAt).not.toBeNull();
     expect(await h.service.listTasks(ALICE, { status: "COMPLETED" })).toHaveLength(1);
   });
 

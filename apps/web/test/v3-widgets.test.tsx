@@ -59,7 +59,14 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocked.getCrypto.mockResolvedValue({ success: true, data: { value: [], meta: liveMeta() }, timestamp: ts() } as never);
   mocked.getIndices.mockResolvedValue({ success: true, data: { value: null, meta: liveMeta({ freshness: "UNAVAILABLE", reason: "No provider" }) }, timestamp: ts() } as never);
-  mocked.listTasks.mockResolvedValue({ success: true, data: { tasks: [] }, timestamp: ts() } as never);
+  mocked.listTasks.mockResolvedValue({
+    success: true,
+    data: {
+      tasks: [],
+      statusCounts: { RUNNING: 0, PENDING: 0, UNRESOLVED: 0, FAILED: 0, COMPLETED: 0 },
+    },
+    timestamp: ts(),
+  } as never);
   mocked.getWeather.mockResolvedValue({ success: true, data: { value: null, meta: liveMeta({ freshness: "UNAVAILABLE", reason: "No location set." }) }, timestamp: ts() } as never);
 });
 
@@ -395,8 +402,15 @@ describe("tasks — JARVIS work", () => {
     priority: "NORMAL", completedAt: null, createdAt: ts(), createdBy: null, ...over,
   });
 
-  const listing = (tasks: api.TaskRecord[]) =>
-    mocked.listTasks.mockResolvedValue({ success: true, data: { tasks }, timestamp: ts() } as never);
+  const listing = (tasks: api.TaskRecord[]) => {
+    const statusCounts = { RUNNING: 0, PENDING: 0, UNRESOLVED: 0, FAILED: 0, COMPLETED: 0 };
+    for (const task of tasks.filter(api.isJarvisTask)) statusCounts[workStatusOf(task)] += 1;
+    mocked.listTasks.mockResolvedValue({
+      success: true,
+      data: { tasks, statusCounts },
+      timestamp: ts(),
+    } as never);
+  };
 
   it("shows a JARVIS work task, in its own section, with a badge", async () => {
     listing([work()]);
@@ -407,12 +421,17 @@ describe("tasks — JARVIS work", () => {
     expect(screen.getByText("Check my system status")).toBeInTheDocument();
   });
 
-  it("asks the server for completed rows, so a finished run is visible", async () => {
+  it("asks only for the active queue: a completed run is history, not an active row", async () => {
     listing([work({ status: "COMPLETED", completedAt: ts() })]);
     render(<TasksWidget />);
 
-    await waitFor(() => expect(mocked.listTasks).toHaveBeenCalledWith(true));
+    await waitFor(() => expect(mocked.listTasks).toHaveBeenCalledWith(false));
+    // Its uncapped total still arrives, so the group heading can say how much
+    // history exists…
     await waitFor(() => expect(screen.getByTestId("task-work-COMPLETED")).toBeInTheDocument());
+    expect(screen.getByTestId("task-work-COMPLETED").textContent).toMatch(/Done · 1/);
+    // …but the finished task itself is not listed as active work.
+    expect(screen.queryByText("Check my system status")).toBeNull();
   });
 
   it("groups by lifecycle state, not by due date", async () => {
@@ -457,11 +476,12 @@ describe("tasks — JARVIS work", () => {
     expect(screen.getByTestId("task-work-PENDING")).toBeInTheDocument();
   });
 
-  it("shows no detail line for a completed run with no schedule", async () => {
+  it("shows no detail line for completed history, which is not listed", async () => {
     listing([work({ status: "COMPLETED", completedAt: ts(), scheduledAt: null })]);
     render(<TasksWidget />);
 
     await waitFor(() => expect(screen.getByTestId("task-work-COMPLETED")).toBeInTheDocument());
+    expect(screen.queryByTestId("task-work-row")).toBeNull();
     expect(screen.queryByTestId("task-work-detail")).toBeNull();
   });
 
@@ -524,6 +544,34 @@ describe("tasks — JARVIS work", () => {
     await waitFor(() => expect(screen.getByTestId("task-work-PENDING")).toBeInTheDocument());
     expect(screen.getByTestId("task-work-PENDING").textContent).toMatch(/Pending · 2/);
     expect(screen.getByTestId("task-work-COMPLETED").textContent).toMatch(/Done · 1/);
+  });
+
+  it("uses the server's work totals, so a capped row list cannot undercount", async () => {
+    // The live case: the assistant said 7 while listing 8 ids and the dashboard
+    // showed 8. Both now read the same uncapped GROUP BY; this row list is
+    // deliberately shorter than the totals to prove the badge is not its length.
+    const rows = [
+      work({ id: "a", status: "PENDING" }),
+      work({ id: "b", status: "UNRESOLVED", error: "outcome unknown" }),
+      work({ id: "c", status: "COMPLETED", completedAt: ts() }),
+    ];
+    mocked.listTasks.mockResolvedValue({
+      success: true,
+      data: {
+        tasks: rows,
+        statusCounts: { RUNNING: 0, PENDING: 8, UNRESOLVED: 1, FAILED: 0, COMPLETED: 4 },
+      },
+      timestamp: ts(),
+    } as never);
+    render(<TasksWidget />);
+
+    await waitFor(() => expect(screen.getByTestId("task-work-PENDING")).toBeInTheDocument());
+    expect(screen.getByTestId("task-work-PENDING").textContent).toMatch(/Pending · 8/);
+    expect(screen.getByTestId("task-work-UNRESOLVED").textContent).toMatch(/Needs checking · 1/);
+    expect(screen.getByTestId("task-work-COMPLETED").textContent).toMatch(/Done · 4/);
+    // COMPLETED and UNRESOLVED stay their own states; neither is folded into
+    // the pending total.
+    expect(screen.getByTestId("task-work-PENDING").textContent).not.toMatch(/Pending · (9|10|13)/);
   });
 
   it("renders NO group for a state with nothing in it", async () => {

@@ -35,6 +35,10 @@ export const ErrorCodeSchema = z.enum([
   "ARTIFACT_STORE_UNAVAILABLE",
   "KNOWLEDGE_RETRIEVAL_FAILED",
   "RATE_LIMITED",
+  // P0 — the chat turn passed its deadline and was stopped. Distinct from
+  // TOOL_TIMEOUT (one tool) and from an aborted request (the caller's own
+  // decision, which is not an error at all).
+  "CHAT_TIMEOUT",
   "INTERNAL_ERROR",
 ]);
 
@@ -81,6 +85,9 @@ const ERROR_STATUS_MAP: Record<ErrorCode, number> = {
   ARTIFACT_STORE_UNAVAILABLE: 503,
   KNOWLEDGE_RETRIEVAL_FAILED: 500,
   RATE_LIMITED: 429,
+  // P0 — the turn ran past its deadline. 504 is what the status means: this
+  // server did not finish in time, and trying again is the right advice.
+  CHAT_TIMEOUT: 504,
   INTERNAL_ERROR: 500,
 };
 

@@ -33,6 +33,12 @@ export interface ChatTurnResult {
   /** True when a newer request started before this one came back. */
   superseded: boolean;
   error: string | null;
+  /**
+   * P0 — the turn was stopped by the caller's own signal (the composer's Stop,
+   * a replaced voice turn). Distinct from a timeout, which is a failure the
+   * caller can retry and which arrives as `error`.
+   */
+  cancelled: boolean;
 }
 
 interface SendOptions {
@@ -240,6 +246,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
         reply: res.data.message,
         superseded: superseded || orphaned,
         error: null,
+        cancelled: false,
       };
     }
 
@@ -253,6 +260,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
         reply: "",
         superseded: true,
         error: null,
+        cancelled: true,
       };
     }
 
@@ -278,14 +286,18 @@ export const useChatStore = create<ChatState>((set, get) => ({
       reply: "",
       superseded: superseded || orphaned,
       error: message,
+      cancelled: false,
     };
   },
 
   retryMessage: async () => {
-    const { lastFailedMessage } = get();
-    if (lastFailedMessage) {
-      await get().sendMessage(lastFailedMessage);
-    }
+    const { lastFailedMessage, sending } = get();
+    if (!lastFailedMessage || sending) return;
+    // Consumed SYNCHRONOUSLY, before the await: a second click on the banner
+    // in the same tick would otherwise read the same text and start a second
+    // request. `sendMessage` clears it again, which is idempotent.
+    set({ lastFailedMessage: null });
+    await get().sendMessage(lastFailedMessage);
   },
 
   clearError: () => set({ error: null, lastFailedMessage: null }),

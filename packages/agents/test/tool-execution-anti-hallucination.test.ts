@@ -960,8 +960,11 @@ describe("Tool Execution & Anti-Hallucination Enforcement", () => {
 
       const callCounts = new Map<string, number>();
       mockAI.setResponse((req) => {
-        const toolMsg = req.messages.find((m) => m.role === "tool");
-        const convId = toolMsg ? "conv-b" : "conv-a";
+        // Each conversation arrives with its own trace id. Keying on the
+        // presence of a tool message made both first calls look like the same
+        // conversation, so the second call returned a final answer while the
+        // first was still looping.
+        const convId = req.traceId === "conv-b" ? "conv-b" : "conv-a";
         const count = (callCounts.get(convId) ?? 0) + 1;
         callCounts.set(convId, count);
 
@@ -996,8 +999,8 @@ describe("Tool Execution & Anti-Hallucination Enforcement", () => {
       });
 
       const [resA, resB] = await Promise.all([
-        orch.process(req("Get insights"), ctx("user-1", "conv-a")),
-        orch.process(req("Get insights"), ctx("user-2", "conv-b")),
+        orch.process({ ...req("Get insights"), metadata: { traceId: "conv-a" } }, ctx("user-1", "conv-a")),
+        orch.process({ ...req("Get insights"), metadata: { traceId: "conv-b" } }, ctx("user-2", "conv-b")),
       ]);
 
       expect(resA.success).toBe(true);

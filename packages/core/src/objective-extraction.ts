@@ -136,6 +136,10 @@ export const OBJECTIVE_MARKERS = Object.freeze({
     "increase", "decrease", "raise", "lower", "reduce", "cut", "boost", "delete", "remove", "add",
     "rename", "archive", "restore", "move", "upload", "publish", "share", "submit", "schedule",
     "book", "invite", "cancel", "trigger", "notify", "inform",
+    // "Mark the first task as COMPLETED" changes a status: it is an order of its
+    // own, not words to merge into the read before it. (As a noun — "the mark",
+    // "a mark" — the noun guard already ignores it.)
+    "mark",
   ]),
   externalWriteHinglish: Object.freeze([
     "bhejo", "bhej do", "bhej de", "band karo", "chalu karo", "shuru karo", "roko",
@@ -235,6 +239,27 @@ const NEGATION = wordsPattern(OBJECTIVE_MARKERS.negation, false);
 const INFORMATION_FRAMING = wordsPattern(OBJECTIVE_MARKERS.informationFraming, false);
 const REQUEST_OPENER = new RegExp(`^\\s*(?:${alternation(OBJECTIVE_MARKERS.requestOpeners)})\\b`, "i");
 
+/**
+ * A contingency for reporting a failure, not an order to change something.
+ * "If any operation fails, stop and report the exact error." is an instruction
+ * ABOUT the QA steps, so `stop` there is not an objective to execute. The two
+ * verbs must both follow the failure condition: "Pause the campaign and report
+ * its status" stays a write.
+ */
+const FAILURE_META_STOP_REPORT =
+  /\bif\b[^.!?;]*\b(?:fails?|failed|failing|errors?|goes\s+wrong)\b[^.!?;]*(?:\bstop\b[^.!?;]*\breport\b|\breport\b[^.!?;]*\bstop\b)/i;
+
+/** The start of the sentence containing `position`, for a clause-local guard. */
+function sentenceStart(text: string, position: number): number {
+  let start = 0;
+  const boundary = /[.!?;](?=\s)/g;
+  for (const match of text.slice(0, position).matchAll(boundary)) {
+    start = match.index! + match[0].length;
+  }
+  while (start < position && /\s/.test(text[start]!)) start += 1;
+  return start;
+}
+
 const SKILL_PATTERNS: ReadonlyArray<readonly [skill: string, pattern: RegExp]> = Object.entries(
   OBJECTIVE_SKILL_VOCABULARY
 ).map(([skill, words]) => [skill, wordsPattern(words, false)] as const);
@@ -298,6 +323,27 @@ function hasMarker(clause: string): boolean {
   );
 }
 
+/** Where the object of a creation verb ends and its purpose, name or subject begins. */
+const PURPOSE_BOUNDARY = /\s+(?:to|for|so\s+that|called|named|titled|about|regarding)\b/i;
+
+/**
+ * What a creation verb creates — its direct object — so an artifact noun in the
+ * PURPOSE of the thing created does not make the clause a composition:
+ * "Create a task to prepare the marketing proposal" creates a task, whereas
+ * "Create a proposal" and "Create a report for the client" create documents.
+ *
+ * English creation verbs come before their object, so the object is what
+ * follows the verb up to the first purpose word. A Hinglish verb ("report
+ * banao") follows its object, so the whole clause is read as before.
+ */
+function createdObject(clause: string): string {
+  const match = CREATION.exec(clause);
+  if (!match) return clause;
+  if (/^bana/i.test(match[0])) return clause; // banao / bana do / bana de
+  const afterVerb = clause.slice(match.index + match[0].length);
+  return afterVerb.split(PURPOSE_BOUNDARY)[0] ?? afterVerb;
+}
+
 /**
  * The class of one (merged) clause.
  *
@@ -312,7 +358,7 @@ function classify(clause: string, openedWithRequest: boolean): EvidenceClass {
   const writeAllowed = !framed && (!question || openedWithRequest);
 
   const creation = CREATION.test(clause);
-  const artifact = creation && ARTIFACT.test(clause);
+  const artifact = creation && ARTIFACT.test(createdObject(clause));
 
   if (
     writeAllowed &&
@@ -385,6 +431,16 @@ export function extractObjectives(traceId: string, request: string): Objective[]
   // merged into that clause, which belong to it.
   const openedWithRequest = REQUEST_OPENER.test(text);
   const kept = clauses
+    // The "if … fails" may have merged into the PREVIOUS objective, while the
+    // marked "stop" begins its own clause. Judge the sentence containing the
+    // marked words so the contingency is seen without suppressing a later,
+    // unrelated order in another sentence.
+    .filter(
+      (c) =>
+        !FAILURE_META_STOP_REPORT.test(
+          text.slice(sentenceStart(text, c.marked.start), c.span.end)
+        )
+    )
     .filter((c) => !NEGATION.test(text.slice(c.marked.start, c.marked.end)))
     .map((c) => {
       const clauseText = text.slice(c.span.start, c.span.end);

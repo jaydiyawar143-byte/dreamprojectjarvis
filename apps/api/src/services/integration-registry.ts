@@ -595,50 +595,112 @@ function describeN8n(userId: string, deps?: IntegrationDeps): IntegrationView {
   };
 }
 
+/**
+ * Stage 1 (integration reliability) — what JARVIS's Meta TOOLS run on.
+ *
+ * The tool registry binds Meta credentials from the deployment's environment,
+ * once, when the container is built (`createMetaToolRegistry`). Nothing reads
+ * the credentials a user stored: not at startup, not after a restart, not per
+ * request. So whether the Meta tools can do anything for a caller depends on
+ * exactly one fact — the deployment's connection is set up AND this caller may
+ * use it (`allowShared`, decided by the shared-connection check, never here).
+ *
+ * Every surface that says "Meta is connected" asks this one predicate, so the
+ * view, the connection state, the permissions and the test cannot disagree
+ * about what the tools will actually use.
+ */
+export function metaToolsUseDeployment(allowShared: boolean): boolean {
+  return allowShared && Boolean(process.env.META_ACCESS_TOKEN && process.env.META_AD_ACCOUNT_ID);
+}
+
+/** The sentence every surface uses for a Meta credential a user stored. */
+export const META_STORED_NOT_USED =
+  "JARVIS's Meta tools do not use stored credentials; they run only on the connection the server is configured with.";
+
 async function describeMeta(userId: string, deps: IntegrationDeps): Promise<IntegrationView> {
   const stored = await deps.readMetaCredentials(userId);
-  const envConfigured =
-    deps.allowSharedMeta !== false && Boolean(process.env.META_ACCESS_TOKEN && process.env.META_AD_ACCOUNT_ID);
-  const hasCredentials = Boolean(stored?.accessToken && stored?.adAccountId) || envConfigured;
+  const own = Boolean(stored?.accessToken && stored?.adAccountId);
+  // What the tools actually run on — not what is stored.
+  const toolsUseDeployment = metaToolsUseDeployment(deps.allowSharedMeta !== false);
+  // A caller can still TEST credentials of their own; that verifies a token,
+  // and says nothing about what the tools run on.
+  const testable = own || toolsUseDeployment;
 
   const capabilities: IntegrationCapability[] = [
-    { id: "meta.accounts", label: "Ad accounts", available: hasCredentials },
-    { id: "meta.campaigns", label: "Campaigns", available: hasCredentials },
-    { id: "meta.adsets", label: "Ad sets", available: hasCredentials },
-    { id: "meta.ads", label: "Ads", available: hasCredentials },
-    { id: "meta.insights", label: "Insights", available: hasCredentials },
+    { id: "meta.accounts", label: "Ad accounts", available: toolsUseDeployment },
+    { id: "meta.campaigns", label: "Campaigns", available: toolsUseDeployment },
+    { id: "meta.adsets", label: "Ad sets", available: toolsUseDeployment },
+    { id: "meta.ads", label: "Ads", available: toolsUseDeployment },
+    { id: "meta.insights", label: "Insights", available: toolsUseDeployment },
     // Every Meta write is EXTERNAL_SIDE_EFFECT or FINANCIAL and approval-gated.
     // The dashboard proposes nothing and executes nothing.
-    { id: "meta.writes", label: "Budget & status changes", available: hasCredentials, requiresApproval: true },
+    { id: "meta.writes", label: "Budget & status changes", available: toolsUseDeployment, requiresApproval: true },
   ];
 
-  const base = hasCredentials
-    ? { health: "UNVERIFIED" as const, detail: "Credentials present. Test to verify them against the Graph API." }
-    : { health: "NOT_CONNECTED" as const, detail: "No credentials stored." };
+  const base = toolsUseDeployment
+    ? {
+        health: "UNVERIFIED" as const,
+        detail: own
+          ? `Credentials present. Test to verify them against the Graph API. ${META_STORED_NOT_USED}`
+          : "Credentials present. Test to verify them against the Graph API.",
+      }
+    : own
+      ? {
+          // Set up is not the same as usable: nothing the tools can run on is
+          // configured for this caller.
+          health: "CONFIG_REQUIRED" as const,
+          detail: `Your stored credentials can be tested, but nothing is connected for JARVIS to use. ${META_STORED_NOT_USED}`,
+        }
+      : { health: "NOT_CONNECTED" as const, detail: "No credentials stored." };
+
+  const remembered = testable ? recallCheck(userId, "meta") : null;
+  let verdict = withCheck(base, remembered);
+  if (own && remembered && !toolsUseDeployment) {
+    // Nothing the tools can run on is configured for this caller, so the base
+    // above would hide what their last test of their own token found — a
+    // rejected token must still read as one. The result is capped: a passing
+    // test proves the token, never a connection.
+    const capped = remembered.health === "CONNECTED" ? "DEGRADED" : remembered.health;
+    verdict = {
+      health: capped,
+      detail: remembered.detail.includes(META_STORED_NOT_USED) ? remembered.detail : `${remembered.detail} ${META_STORED_NOT_USED}`,
+      lastCheckedAt: new Date(remembered.checkedAt).toISOString(),
+      lastError: capped === "ERROR" || capped === "DEGRADED" ? remembered.detail : null,
+    };
+  } else if (own && verdict.health === "CONNECTED") {
+    // A remembered check on the caller's OWN token proved the token, not the
+    // connection the tools use. It can never be reported as CONNECTED.
+    verdict = { ...verdict, health: "DEGRADED", detail: `${verdict.detail} ${META_STORED_NOT_USED}` };
+  }
 
   return {
     id: "meta",
     name: "Meta Ads",
     subtitle: "Marketing API — reads open, writes approval-gated",
     category: "advertising",
-    ...withCheck(base, hasCredentials ? recallCheck(userId, "meta") : null),
+    ...verdict,
     capabilities,
-    account:
-      stored?.adAccountId
-        ? { label: stored.adAccountId }
-        : envConfigured
-          ? { label: process.env.META_AD_ACCOUNT_ID ?? "" }
+    // The caller's own stored account is the only identifier shown. The
+    // deployment's ad account is an operator identifier, told only where the
+    // shared-connection rules allow it, and never added to a personal view.
+    account: own
+      ? { label: stored?.adAccountId ?? "", detail: "Stored only — not used by JARVIS's Meta tools" }
+      : toolsUseDeployment
+        ? { label: process.env.META_AD_ACCOUNT_ID ?? "" }
+        : stored?.adAccountId
+          ? { label: stored.adAccountId, detail: "Stored only — not used by JARVIS's Meta tools" }
           : null,
     usage: null,
-    // Honest about the gap between what is stored and what the running agent
-    // uses: the tool registry binds Meta credentials once, at container build.
-    effectiveSource: stored?.accessToken
-      ? "stored (applies at next service restart)"
-      : envConfigured
-        ? "server environment"
+    // What the running agent really uses. The tool registry binds the
+    // deployment's credentials once, at container build, and never reads
+    // stored ones — so a stored credential is never the source.
+    effectiveSource: toolsUseDeployment
+      ? "server environment"
+      : stored?.accessToken || stored?.adAccountId
+        ? "none (stored credentials are not used by Meta tools)"
         : "none",
     actions: {
-      testable: hasCredentials,
+      testable,
       configureUrl: "/credentials/meta",
       disconnectUrl: stored?.accessToken ? "/credentials/meta" : undefined,
     },
@@ -1049,6 +1111,18 @@ async function testMeta(userId: string, deps: IntegrationDeps): Promise<CheckRes
     });
     const result = await provider.getAdAccounts({ limit: 1 });
     const accounts = Array.isArray(result) ? result : ((result as { data?: unknown[] })?.data ?? []);
+
+    // The caller's OWN token proved the token — not the connection the tools
+    // run on, which is the deployment's. Reporting CONNECTED for it would say
+    // the tools work; they do not use it. DEGRADED is "reachable, not fully
+    // working", and the detail says why.
+    if (own) {
+      return {
+        health: "DEGRADED",
+        detail: `Your stored token is valid for the Meta Graph API (${accounts.length} account(s) visible). ${META_STORED_NOT_USED}`,
+        checkedAt: now,
+      };
+    }
 
     return {
       health: "CONNECTED",

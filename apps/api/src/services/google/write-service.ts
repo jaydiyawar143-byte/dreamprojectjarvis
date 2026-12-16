@@ -33,7 +33,8 @@
 // ---------------------------------------------------------------------------
 
 import { randomUUID } from "node:crypto";
-import { hashForLog } from "@jarvis/core";
+import { hashForLog, integrationStateUnavailableReason } from "@jarvis/core";
+import { settleEnabled } from "../integrations/integration-state-gate.js";
 import {
   WRITE_ACTION_SERVICE,
   WRITE_RISK,
@@ -270,7 +271,17 @@ export class GoogleWriteService {
       );
     }
 
-    if (!(await this.deps.integrationState.isEnabled(context.userId, "google"))) {
+    // Stage 2: strict. A value that cannot be read, or a failed read, refuses.
+    const switchState = await settleEnabled(this.deps.integrationState, context.userId, "google");
+    if (switchState === "unavailable") {
+      return this.planFailure(
+        requestId,
+        "not_connected",
+        integrationStateUnavailableReason("google"),
+        "Try again shortly. If it persists, switch Google off and on again in the Integration Center."
+      );
+    }
+    if (switchState === "disabled") {
       return this.planFailure(
         requestId,
         "not_connected",
@@ -735,6 +746,32 @@ export class GoogleWriteService {
     const action = approval.toolId;
     const plan = approval.params as unknown as GoogleWritePlan;
     const service = WRITE_ACTION_SERVICE[action];
+
+    // Stage 2 — the switch is read AGAIN at the moment of execution. A write
+    // approved while Google was on must not run once Google is off: planning
+    // checked it, and the user may have switched it off since. Placed before the
+    // rate limit, the access resolution, the journal claim and the approval's
+    // consumption, so a refusal here spends and claims nothing — the approval
+    // stays as it was, and switching Google back on lets it run (within its own
+    // expiry). A value that cannot be read, or a failed read, refuses.
+    const switchState = await settleEnabled(this.deps.integrationState, context.userId, "google");
+    if (switchState !== "enabled") {
+      await this.audit(action, context, "execute", "failure", {
+        requestId,
+        approvalId,
+        reason: switchState === "disabled" ? "integration_disabled" : "integration_state_unavailable",
+      });
+      return this.executeFailure(
+        action,
+        requestId,
+        switchState === "disabled" ? "not_connected" : "provider_error",
+        switchState === "disabled" ? "The Google integration is switched off." : integrationStateUnavailableReason("google"),
+        false,
+        switchState === "disabled"
+          ? "Enable Google in the Integration Center, then try again."
+          : "Try again shortly. If it persists, switch Google off and on again in the Integration Center."
+      );
+    }
 
     const throttled = await this.deps.rateLimiter.check(
       context.userId,

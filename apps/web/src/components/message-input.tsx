@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect } from "react";
 import { useChatStore } from "@/lib/chat-store";
-import { Send } from "lucide-react";
+import { Send, Square } from "lucide-react";
 import { MicButton, useVoiceLocksComposer } from "./voice/mic-button";
 import { VoiceStatus } from "./voice/voice-status";
 
@@ -23,6 +23,13 @@ export function MessageInput({ disabled }: Props) {
   const sending = useChatStore((s) => s.sending);
   /** Blocks a second send before React has re-rendered. See `handleSend`. */
   const sendingRef = useRef(false);
+  /**
+   * P0 — the controller for the typed turn in flight, and whether the composer
+   * is the one that started it. A voice turn also sets the store's `sending`;
+   * only a turn this composer started may be stopped here.
+   */
+  const abortRef = useRef<AbortController | null>(null);
+  const [canStop, setCanStop] = useState(false);
 
   useEffect(() => {
     if (lastFailedMessage && !sending) {
@@ -55,15 +62,31 @@ export function MessageInput({ disabled }: Props) {
     if (sendingRef.current) return;
     sendingRef.current = true;
 
+    // P0 — this turn is stoppable. The signal travels with the request and the
+    // store classifies its outcome as `cancelled`, which is not an error and
+    // leaves nothing on screen to retry.
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setCanStop(true);
+
     setValue("");
     try {
-      await sendMessage(text);
+      await sendMessage(text, { signal: controller.signal });
     } finally {
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+        setCanStop(false);
+      }
       sendingRef.current = false;
     }
     if (textareaRef.current) {
       textareaRef.current.style.height = "auto";
     }
+  }
+
+  /** Stop the typed turn in flight. Cancellation, never a failure. */
+  function handleStop() {
+    abortRef.current?.abort();
   }
 
   function handleKeyDown(e: React.KeyboardEvent) {
@@ -96,15 +119,26 @@ export function MessageInput({ disabled }: Props) {
             className="flex-1 bg-transparent text-white placeholder-gray-500 resize-none focus:outline-none text-sm leading-relaxed max-h-[200px]"
           />
           <MicButton disabled={disabled} />
-          <button
-            onClick={handleSend}
-            aria-label="Send message"
-            title="Send message"
-            disabled={disabled || voiceBusy || !value.trim()}
-            className="p-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-gray-700 disabled:text-gray-500 text-white rounded-lg transition-colors shrink-0"
-          >
-            <Send size={16} />
-          </button>
+          {canStop ? (
+            <button
+              onClick={handleStop}
+              aria-label="Stop response"
+              title="Stop response"
+              className="p-2 bg-red-600 hover:bg-red-700 text-white rounded-lg transition-colors shrink-0"
+            >
+              <Square size={16} />
+            </button>
+          ) : (
+            <button
+              onClick={handleSend}
+              aria-label="Send message"
+              title="Send message"
+              disabled={disabled || voiceBusy || !value.trim()}
+              className="p-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-gray-700 disabled:text-gray-500 text-white rounded-lg transition-colors shrink-0"
+            >
+              <Send size={16} />
+            </button>
+          )}
         </div>
         <p className="text-xs text-gray-600 mt-2 text-center">
           Enter to send, Shift+Enter for newline

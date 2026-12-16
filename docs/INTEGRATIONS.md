@@ -36,9 +36,9 @@ single service instance and asserting both arms arrive there.
 
 | ID | Name | Configured by | Connection test |
 |---|---|---|---|
-| `google` | Google (Ads, Gmail, Drive, Calendar, YouTube, Sheets, Docs) | OAuth consent + stored Ads config | Reads the stored connection and its expiry |
+| `google` | Google (Ads, Gmail, Drive, Calendar, YouTube, Sheets, Docs) | OAuth consent (stored Ads fields are reference only — see below) | Reads the stored connection and its expiry |
 | `google-maps` | Google Maps Platform | Server environment | Real geocode through the usage guard |
-| `meta` | Meta Ads | Encrypted form credentials | `GET /me/adaccounts` via Graph API |
+| `meta` | Meta Ads | The server's environment. Credentials saved through the form are stored and testable, but **not used by the tools** | `GET /me/adaccounts` via Graph API |
 | `whatsapp` | WhatsApp Business Cloud API | Server environment | Reads the phone number's own metadata |
 | `n8n` | n8n Automations | Server environment | `GET /api/v1/workflows?limit=1` |
 | `omniroute` | OmniRoute AI gateway | Server environment | `GET /v1/models` with the key, then once without it |
@@ -124,6 +124,73 @@ APIs on page load; it reports configuration plus the last verified result.
 
 ---
 
+## The Enabled / Disabled switch (Integration Reliability, Stage 2)
+
+A user can switch an integration off (`integration.disable`, the **Disable**
+button) without discarding its credentials. The switch is stored per user and
+per integration (`UserSetting`, key `integration_state:<id>`). **It is enforced
+where tools run, not only on the settings page.**
+
+### What reads it
+
+| Where | How |
+|---|---|
+| Every tool, in chat, voice, tasks, the dashboard and background work | The composed `ToolAccessGate`, asked by `ToolExecutor` and by the orchestrator before any approval exists. Shared-connection ownership and role are asked **first**; the switch second. |
+| The Meta Ads and Google Ads agents' account preload | They look a few tools up directly, past the executor. The orchestrator withholds a switched-off integration's tools from the agent's view for that turn, and the agent says the integration is switched off. Re-read every turn. |
+| Google Workspace reads, Google write planning and **Google write execution** | The services read the switch themselves, strictly. A write approved while Google was on is refused if Google is off when it runs, and its approval is left unspent. |
+| The n8n library sync (button and tool) | Asked before a sync or chain starts, before every run of a chain, and before every page. A request already sent to n8n cannot be recalled. |
+
+### How a stored value is read
+
+| Stored value | Meaning |
+|---|---|
+| no row, or empty | **enabled** — an integration is on until switched off |
+| `{"enabled": true, …}` | enabled |
+| `{"enabled": false, …}` | disabled |
+| malformed JSON, an array, a primitive, no `enabled`, a non-boolean `enabled` | **corrupt — refused, never treated as enabled** |
+| the database cannot be read | **refused** |
+
+Corrupt and unreadable are both answered with "…status could not be verified,
+so nothing was done" and never say why. Nothing is cached: switching an
+integration on or off takes effect on the next call. The Integration Center
+shows a corrupt switch as **Status unavailable** with a **Repair** button
+(`enable`, which rewrites the stored switch as valid and on). `disable` also
+rewrites it.
+
+### Which tools
+
+The authoritative table is `packages/core/src/tool-integration-state.ts`. Every
+tool is in exactly one of three categories, and
+`apps/api/test/integration-state-coverage-s2.test.ts` fails the build for a tool
+in none.
+
+- **Gated** — refused while the integration is off: the `meta.*` tools and the
+  marketing publish tools (Meta); `google.*`, `gmail.*`, `drive.*`,
+  `calendar.*` and `google.plan.*` (Google — Ads reads share its switch);
+  `maps.*` (Google Maps); `whatsapp.send`; `mcp.<server>.<tool>` (MCP);
+  and, for n8n, **only the tools that contact n8n**:
+  `n8n.trigger`, `automation.library.sync` and `automation.library.allowlist.add`.
+- **Management-exempt** — never gated, so a switched-off integration can be
+  switched back on: every `integration.*` tool, the `capabilities.*` tools and
+  `self.describe`.
+- **Not integration-backed** — no switchable integration: memory, tasks,
+  knowledge, ambient tools, the browser, the desktop, the other marketing
+  tools, and the n8n tools that stay inside JARVIS — `automation.library.search`,
+  `.status`, `.inspect`, `.allowlist.propose`, `automation.workflow.match` and
+  `automation.draft.create/revise/get/list`. They keep working while n8n is off.
+
+OmniRoute has no tool (it is the model gateway), so a per-user switch for it is
+not enforceable at the tool boundary.
+
+### Known gaps
+
+- A request already on the wire to n8n or Google when the switch is flipped can
+  still complete. Nothing already sent is cancelled.
+- A new integration-backed tool must be added to the table; the coverage test
+  makes forgetting it a failing build, not a silent hole.
+
+---
+
 ## Google
 
 ### Progressive permissions
@@ -160,19 +227,18 @@ mail.
 
 ### Google Ads needs more than OAuth
 
-**Gmail OAuth alone is not sufficient for Google Ads.** It additionally requires:
+**Gmail OAuth alone is not sufficient for Google Ads.** The Ads tools run only
+when the **server** has the Ads developer token (`GOOGLE_ADS_DEVELOPER_TOKEN`).
 
-| Field | What it is |
+The drawer also offers three fields. They are **stored for reference only and
+no code reads them** — saving one changes nothing about how Google Ads runs, and
+the view marks each as "not applied" (`notApplied`):
+
+| Field | What actually happens |
 |---|---|
-| `adsDeveloperToken` | Issued to your Google Ads **manager** account |
-| `adsCustomerId` | The account to query — ten digits, dashes stripped automatically |
-| `adsLoginCustomerId` | The manager (MCC) account, only when reaching a client account through one |
-
-Configure these in the drawer, or:
-
-```
-JARVIS, Google ka developer token aur customer ID configure karo.
-```
+| `adsDeveloperToken` | Not used. The server's `GOOGLE_ADS_DEVELOPER_TOKEN` is |
+| `adsCustomerId` | Not used. The Ads tools take the customer ID on each call |
+| `adsLoginCustomerId` | Not used. The server's `GOOGLE_ADS_LOGIN_CUSTOMER_ID` is |
 
 ### Google Maps
 
@@ -214,7 +280,7 @@ Document the names; never the values.
 | `GOOGLE_CLIENT_ID` | OAuth client id |
 | `GOOGLE_CLIENT_SECRET` | OAuth client secret |
 | `GOOGLE_REDIRECT_URI` | Absolute callback URL; read from server config, never from a request |
-| `GOOGLE_ADS_DEVELOPER_TOKEN` | Ads developer token (may also be stored per user) |
+| `GOOGLE_ADS_DEVELOPER_TOKEN` | Ads developer token. Server-side only: a per-user value saved in the drawer is not read |
 | `GOOGLE_ADS_LOGIN_CUSTOMER_ID` | Optional manager account, ten digits |
 
 ### Google Maps
@@ -550,7 +616,7 @@ rules are in `AGENTS.md`, "Shared connections".
 | "Integration management is unavailable" (503) | `JARVIS_ENCRYPTION_KEY` not set | Set it and restart |
 | Card stuck on "Not checked" | Nobody has run a test | Click **Test Connection**, or say "test karo" |
 | `NEEDS_REAUTH` | Provider refused the refresh — grant revoked or expired | **Reauthorize** (the card offers only this; a Test would fail again) |
-| Google Ads 401 with valid OAuth | Missing developer token or customer ID | Configure them in the drawer |
+| Google Ads 401 with valid OAuth | The server has no `GOOGLE_ADS_DEVELOPER_TOKEN`, or the customer ID was not named in the request | Set the variable and restart (the drawer's Ads fields are not read); name the customer ID in the request |
 | Distances look wrong / attributed to OpenStreetMap | `GOOGLE_MAPS_SERVER_KEY` not set | Set it, or accept the OSM fallback |
 | Map does not render but routing works | `GOOGLE_MAPS_BROWSER_KEY` not set | Set it |
 | Maps requests blocked | Monthly ceiling reached | Raise `GOOGLE_MAPS_MONTHLY_LIMIT` or wait for the reset |
@@ -567,7 +633,8 @@ rules are in `AGENTS.md`, "Shared connections".
 
 - **Disable** switches the integration off and **keeps the credentials**.
   Re-enabling needs no second consent round trip. This is what most people mean
-  by "turn it off".
+  by "turn it off". Since Stage 2 it stops the integration's tools everywhere,
+  not only on the settings page (see "The Enabled / Disabled switch").
 - **Disconnect** removes the credentials and revokes the token at the provider.
   It is irreversible from JARVIS — reconnecting requires granting consent again.
   Both the UI and the JARVIS tool confirm before doing it.
@@ -581,10 +648,14 @@ forget.
 
 ## Known limitations
 
-- **Meta credentials bind at container build.** Credentials saved through the UI
-  are stored and can be verified, but the running agent keeps using the
-  server-configured account until the service restarts. Reported honestly in
-  `effectiveSource` rather than glossed over.
+- **Meta tools run only on the server's credentials.** The tool registry binds
+  `META_ACCESS_TOKEN` and `META_AD_ACCOUNT_ID` once, at container build, and
+  nothing reads credentials saved through the UI — before or after a restart.
+  A stored credential can be tested (the result is "valid, not used", never
+  CONNECTED), but a caller whose only credentials are their own sees Meta as
+  not connected, with `effectiveSource` "none (stored credentials are not used
+  by Meta tools)". Using per-user credentials would change the write-authorization
+  path and is a separate, owner-decided stage.
 - **Gmail, Drive, Calendar, YouTube, Sheets and Docs have no tools yet.** The
   OAuth foundation, scope model and permission reporting are in place; the
   provider clients are not. Marked `implemented: false` in the catalogue.

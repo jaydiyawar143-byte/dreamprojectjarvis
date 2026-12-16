@@ -95,7 +95,7 @@ describe("bounded rejection recovery", () => {
     const res = await send(NOT_AN_ORDER);
 
     expect(res.success).toBe(true);
-    expect(res.error?.message ?? "").not.toContain("Orchestration depth limit exceeded");
+    expect(res.error?.message ?? "").not.toContain("Turn stopped before final verification");
     expect(messageOf(res)).toBe(REFUSAL_RECOVERY_MESSAGE);
     // The refusal round, plus the one extra turn the model is allowed.
     expect(provider.requests).toHaveLength(2);
@@ -286,7 +286,7 @@ describe("bounded rejection recovery", () => {
     const res = await send(AN_ORDER);
 
     expect(res.success).toBe(false);
-    expect(res.error?.message).toContain("Orchestration depth limit exceeded");
+    expect(res.error?.message).toContain("Turn stopped before final verification");
     expect(provider.requests).toHaveLength(5);
     expect(executor.requests).toHaveLength(5);
   });

@@ -58,13 +58,16 @@ describe("the MCP grant", () => {
     //     publishing: 8 reads + 5 own-store writes + 2 page reads = 15;
     //   - the marketing agent is new: those 15, the 2 publish tools, the 6 Meta
     //     reads, the 7 integration reads, the 4 capability tools and
-    //     self.describe = 35.
+    //     self.describe = 35 (36 since Reliability Fix 01 added `web.research`).
     // Every other allowlist is the size it was.
+    // Reliability Fix 01 added one to each of these two: `web.research`, the
+    // public search-and-read tool the research agents now hold.
     // `trading.analyze` (read-only) added one more to the general assistant.
     expect(sizes).toEqual({
       // Phase 1F/1G — plus `tasks.create` and `tasks.update`, the to-do writes, general assistant only.
       // Proposals — plus proposal.list, proposal.get and proposal.create.
-      "conversational-assistant": 74 + 15 + 2 + 1 + 3 + 1 + MCP_READ_TOOLS.length,
+      // Plus `trading.analyze` and Reliability Fix 01's `web.research`.
+      "conversational-assistant": 74 + 15 + 2 + 1 + 3 + 1 + 1 + MCP_READ_TOOLS.length,
       "meta-ads-agent": 27,
       "google-ads-agent": 40,
       "knowledge-agent": 5,
@@ -76,7 +79,7 @@ describe("the MCP grant", () => {
       "communication-agent": 13,
       "browser-agent": 15,
       "location-agent": 20,
-      "marketing-agent": 35 + 3,
+      "marketing-agent": 36 + 3,
       // Phase 19.7 — new: the two desktop tools, the 4 capability tools and
       // self.describe. It holds nothing that reads the outside world.
       "desktop-agent": 7,

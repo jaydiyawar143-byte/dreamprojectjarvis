@@ -597,7 +597,7 @@ describe("Sprint 6 — allowlists match the tools the container can register", (
     // S8.6 — plus the reviewed MCP tools, which the container registers from
     // the same manifest whenever JARVIS_MCP_ENABLED is true.
     const registered = new Set(
-      ALL_REGISTERED_TOOLS.concat(["data.csv.analyze"], MCP_READ_TOOLS).map((id) => id)
+      ALL_REGISTERED_TOOLS.concat(["data.csv.analyze", "web.research"], MCP_READ_TOOLS).map((id) => id)
     );
 
     for (const policy of Object.values(AGENT_POLICIES)) {

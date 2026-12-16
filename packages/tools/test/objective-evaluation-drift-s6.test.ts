@@ -16,13 +16,17 @@ import {
   GOOGLE_TASK_ACTIONS,
   GOOGLE_WRITE_ACTIONS,
   INTEGRATION_TOOL_COMMAND,
+  OBJECTIVE_ATTRIBUTION_SKILL_FOR_UNLISTED_TOOLS,
+  OBJECTIVE_TASK_TOOL_INTENT,
+  SKILL_UNLISTED_TOOLS,
   TASK_STORE_WRITE_TOOLS,
+  skillForToolId,
   type IntegrationCommandResult,
 } from "@jarvis/core";
 import { createIntegrationTools, INTEGRATION_TOOL_IDS } from "../src/tools/integration-tools.js";
 import { createGoogleWorkspaceTools } from "../src/tools/google-workspace-tools.js";
 import { createGoogleWriteTools } from "../src/tools/google-write-tools.js";
-import { createTaskTools } from "../src/tools/task-tools.js";
+import { TASK_TOOL_IDS, createTaskTools } from "../src/tools/task-tools.js";
 
 describe("T37 — the S6 corroboration maps match the real tools", () => {
   it("every integration tool sends exactly the command the evaluator expects", async () => {
@@ -71,5 +75,52 @@ describe("T37 — the S6 corroboration maps match the real tools", () => {
       .map((t) => t.id)
       .sort();
     expect([...TASK_STORE_WRITE_TOOLS].sort()).toEqual(writes);
+  });
+
+  // The evaluator attributes the Task Engine's tools (which belong to no skill
+  // on purpose) under one skill, by exact id. That map is core's; the tools are
+  // here. A task tool added, renamed or removed fails this instead of silently
+  // turning a multi-objective request back to ATTRIBUTION_AMBIGUOUS.
+  it("the attribution map covers exactly the task tools that are registered and exported", () => {
+    const registered = createTaskTools({} as never)
+      .map((t) => t.id)
+      .sort();
+    expect(Object.keys(OBJECTIVE_ATTRIBUTION_SKILL_FOR_UNLISTED_TOOLS).sort()).toEqual(registered);
+    expect([...TASK_TOOL_IDS].sort()).toEqual(registered);
+  });
+
+  // Each task tool proves ONE kind of objective (`OBJECTIVE_TASK_TOOL_INTENT`). A
+  // tool added, renamed or re-classified fails here, rather than silently proving
+  // the wrong kind of objective or none.
+  it("the intent map covers exactly the registered task tools, each with its own distinct intent", () => {
+    const registered = createTaskTools({} as never)
+      .map((t) => t.id)
+      .sort();
+    expect(Object.keys(OBJECTIVE_TASK_TOOL_INTENT).sort()).toEqual(registered);
+    expect([...TASK_TOOL_IDS].sort()).toEqual(registered);
+    expect(Object.values(OBJECTIVE_TASK_TOOL_INTENT).sort()).toEqual(["create", "detail", "list", "status"]);
+  });
+
+  it("a tool proves a write objective exactly when it is a write, and a retrieval exactly when it is read-only", () => {
+    for (const tool of createTaskTools({} as never)) {
+      const intent = OBJECTIVE_TASK_TOOL_INTENT[tool.id]!;
+      const proves = intent === "create" || intent === "status" ? "write" : "read";
+      expect(tool.risk === "READ_ONLY" ? "read" : "write", `${tool.id} (${intent})`).toBe(proves);
+    }
+  });
+
+  it("the tools the evaluator trusts as task-store writes are exactly those with a write intent", () => {
+    const writeIntents = Object.entries(OBJECTIVE_TASK_TOOL_INTENT)
+      .filter(([, intent]) => intent === "create" || intent === "status")
+      .map(([id]) => id)
+      .sort();
+    expect([...TASK_STORE_WRITE_TOOLS].sort()).toEqual(writeIntents);
+  });
+
+  it("every task tool is still outside every skill, so the map is what attributes it", () => {
+    for (const tool of createTaskTools({} as never)) {
+      expect(skillForToolId(tool.id), tool.id).toBeUndefined();
+      expect(SKILL_UNLISTED_TOOLS.map((u) => u.id), tool.id).toContain(tool.id);
+    }
   });
 });

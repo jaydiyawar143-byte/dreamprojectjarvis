@@ -98,6 +98,8 @@ const LEGACY_TOKEN_KEYS = ["jarvis_access", "jarvis_refresh"];
 
 export function setAccessToken(token: string | null): void {
   _accessToken = token;
+  // A new token is a new session: the next expiry deserves its own notice.
+  if (token) _sessionExpiredNotified = false;
 }
 
 export function getAccessToken(): string | null {
@@ -160,6 +162,116 @@ export function clearTokens(): void {
   purgeLegacyTokenStorage();
 }
 
+// ---------------------------------------------------------------------------
+// P0 — the session-expiry notice.
+//
+// A refresh that the server REFUSES is the one moment this client knows the
+// session is gone. Until now the knowledge stopped here: the failing request
+// got an error envelope, every other screen kept its stale idea of the user,
+// and the next action failed the same way. The owner of the session state
+// (the auth provider) is told once, so it can move the person to the existing
+// login experience with a sentence that explains why.
+//
+// ONCE is the point. Ten protected requests can 401 together; ten redirects or
+// ten notices would be a loop, not a fix. A new access token clears the latch.
+// A transport failure while refreshing NOTIFIES NOBODY: the session may be
+// perfectly valid and the network merely absent. That distinction is why
+// `refreshTokens` reports why it failed rather than only that it did.
+// ---------------------------------------------------------------------------
+
+type SessionExpiredListener = () => void;
+
+let _sessionExpiredListener: SessionExpiredListener | null = null;
+let _sessionExpiredNotified = false;
+
+/**
+ * Register the one owner of session state. Passing null unregisters it; the
+ * auth provider does that on unmount so a listener cannot outlive its tree.
+ */
+export function setSessionExpiredListener(listener: SessionExpiredListener | null): void {
+  _sessionExpiredListener = listener;
+  if (listener) _sessionExpiredNotified = false;
+}
+
+/** Clear the latch so a later expiry is reported again (after a dismissal). */
+export function acknowledgeSessionExpired(): void {
+  _sessionExpiredNotified = false;
+}
+
+function notifySessionExpired(): void {
+  if (_sessionExpiredNotified) return;
+  _sessionExpiredNotified = true;
+  try {
+    _sessionExpiredListener?.();
+  } catch {
+    // The listener belongs to the UI; its failure cannot fail a request.
+  }
+}
+
+/**
+ * The response as an API envelope, or null when it is not one.
+ *
+ * `res.json()` can succeed on anything — a proxy's HTML error page is a
+ * `SyntaxError`, but a JSON array or a bare `true` parse fine and then read
+ * like a successful envelope with no data. Both are classified, never
+ * swallowed into `NETWORK_ERROR`.
+ */
+function asApiResponse<T>(value: unknown): ApiResponse<T> | null {
+  if (typeof value !== "object" || value === null) return null;
+  const candidate = value as { success?: unknown; error?: unknown };
+  if (typeof candidate.success !== "boolean") return null;
+  if (candidate.success) return value as ApiResponse<T>;
+
+  const error = candidate.error as { code?: unknown; message?: unknown } | undefined;
+  if (typeof error?.code !== "string" || typeof error?.message !== "string") return null;
+  return value as ApiResponse<T>;
+}
+
+/**
+ * The classified failure for a response whose body was not a usable envelope.
+ *
+ * A 5xx is the server failing to answer; anything else is a response this
+ * client cannot read. 401 is kept as an authentication failure so a caller
+ * still sees the same code it saw before for an unreadable unauthorized reply.
+ */
+function classifiedFailure(status: number): ApiResponse<never> {
+  const timestamp = new Date().toISOString();
+  if (status === 401) {
+    return {
+      success: false,
+      error: { code: "AUTHENTICATION_REQUIRED", message: "Authentication required" },
+      timestamp,
+    };
+  }
+  if (status >= 500) {
+    return {
+      success: false,
+      error: {
+        code: "SERVER_ERROR",
+        message: "The server could not complete the request. Please try again.",
+      },
+      timestamp,
+    };
+  }
+  return {
+    success: false,
+    error: {
+      code: "INVALID_RESPONSE",
+      message: "The server returned a response this app could not read.",
+    },
+    timestamp,
+  };
+}
+
+async function readBody<T>(res: { json: () => Promise<unknown> }): Promise<ApiResponse<T> | null> {
+  try {
+    return asApiResponse<T>(await res.json());
+  } catch {
+    // Not JSON at all.
+    return null;
+  }
+}
+
 async function request<T>(
   path: string,
   options: RequestInit = {}
@@ -186,7 +298,7 @@ async function request<T>(
       credentials: "include",
     });
 
-    const body = await res.json();
+    const body = await readBody<T>(res);
 
     // A 401 here means the ACCESS token expired, which is routine every 15
     // minutes. The refresh cookie may still be perfectly valid, so this is
@@ -201,18 +313,26 @@ async function request<T>(
           headers,
           credentials: "include",
         });
-        return await retryRes.json();
+        const retryBody = await readBody<T>(retryRes);
+        // A second 401 is returned as it arrived; it is never refreshed again
+        // and never recursed into.
+        return retryBody ?? classifiedFailure(retryRes.status);
       }
-      // The session is genuinely gone, not merely stale.
-      clearTokens();
+      // The session is genuinely gone (that was decided in `refreshTokens`,
+      // which also told the auth provider and dropped the stale token). Fall
+      // through to the original answer.
     }
 
-    return body;
+    // A body this client cannot read is classified by the status it came with,
+    // not flattened into a transport failure it never was.
+    return body ?? classifiedFailure(res.status);
   } catch (err) {
     // An abort is a decision this app made — a voice turn the user replaced,
-    // a panel that unmounted — not a failure of the network. Reporting it as
-    // one puts "Network request failed" in front of a user who did nothing
-    // wrong, and hides the fact that the request was deliberately dropped.
+    // a panel that unmounted, a turn the person stopped — not a failure of the
+    // network. Reporting it as one puts "Network request failed" in front of a
+    // user who did nothing wrong, and hides the fact that the request was
+    // deliberately dropped. `sendChatMessage` turns its own deadline into
+    // CHAT_TIMEOUT; a caller's signal stays ABORTED.
     if ((err as { name?: string })?.name === "AbortError") {
       return {
         success: false,
@@ -246,6 +366,12 @@ async function refreshTokens(): Promise<boolean> {
   if (_refreshInFlight) return _refreshInFlight;
 
   _refreshInFlight = (async () => {
+    // Whether there was a session to lose. A cold page load has no in-memory
+    // token: a refused refresh there means "you were not signed in", not "your
+    // session expired", and must not show an expiry notice.
+    const hadSession = _accessToken !== null;
+    let refused = false;
+
     try {
       const res = await fetch(`${API_BASE}/auth/refresh`, {
         method: "POST",
@@ -253,14 +379,30 @@ async function refreshTokens(): Promise<boolean> {
         credentials: "include",
         body: JSON.stringify({ rememberMe: getRemember() }),
       });
-      const body: ApiResponse<Omit<TokenPair, "refreshToken">> = await res.json();
-      if (body.success && body.data?.accessToken) {
-        setAccessToken(body.data.accessToken);
+      const status = (res as { status?: number }).status;
+      const envelope = asApiResponse<Omit<TokenPair, "refreshToken">>(await res.json());
+      if (envelope?.success && envelope.data?.accessToken) {
+        setAccessToken(envelope.data.accessToken);
         return true;
       }
+      // A 401/403 is the server refusing the cookie. A missing mock status (or
+      // a 200 carrying a failure envelope) is treated the same way, because a
+      // server that answers at all has judged the session. A 5xx during the
+      // refresh says the server broke, not that the session ended.
+      refused =
+        status === 401 ||
+        status === 403 ||
+        (status === undefined && envelope !== null);
     } catch {
-      // Network failure is indistinguishable here from an expired session;
-      // both mean "no usable access token", and the caller handles that.
+      // Network failure is indistinguishable here from an expired session in
+      // the old code; it is NOT here. A transport failure says nothing about
+      // whether the cookie is still valid, so nothing is cleared and nobody is
+      // told the session ended.
+    }
+
+    if (hadSession && refused) {
+      clearTokens();
+      notifySessionExpired();
     }
     return false;
   })();
@@ -326,6 +468,33 @@ export async function getMe(): Promise<ApiResponse<SafeUser>> {
   return request("/auth/me");
 }
 
+// ---------------------------------------------------------------------------
+// P0 — the browser's own bound on a chat turn.
+//
+// It sits ABOVE the server's (120s, `DEFAULT_CHAT_TURN_TIMEOUT_MS` in
+// `@jarvis/core`) on purpose: the server's typed `CHAT_TIMEOUT` should arrive
+// first, so the user reads "took too long" rather than a client abort that
+// looks like a cancellation. This is the last resort for a server or proxy
+// that never answers at all.
+//
+// The duration and the sentence are duplicated here rather than imported from
+// the core barrel: the web build may not import that barrel (it reaches
+// `node:crypto`), and a new subpath export would be a package change for one
+// constant. If either changes, change both.
+// ---------------------------------------------------------------------------
+export const DEFAULT_CHAT_REQUEST_TIMEOUT_MS = 150_000;
+const CHAT_TIMEOUT_MESSAGE =
+  "JARVIS took too long to respond. The request was stopped — you can try again.";
+
+/** What one answered chat turn carries. */
+export interface ChatTurnPayload {
+  message: string;
+  conversationId: string;
+  agentId?: string;
+  metadata?: Record<string, unknown>;
+  pendingAction?: Record<string, unknown>;
+}
+
 export async function sendChatMessage(
   message: string,
   conversationId?: string,
@@ -343,36 +512,75 @@ export async function sendChatMessage(
    * will run (speech cannot start a workflow library sync); the server also
    * recognises its own recent transcripts, so leaving it out widens nothing.
    */
-  inputMode?: "voice"
-): Promise<
-  ApiResponse<{
-    message: string;
-    conversationId: string;
-    agentId?: string;
-    metadata?: Record<string, unknown>;
-    pendingAction?: Record<string, unknown>;
-  }>
-> {
-  return request("/chat", {
-    method: "POST",
-    ...(signal ? { signal } : {}),
-    body: JSON.stringify({
-      message,
-      conversationId,
-      agentId,
-      ...(projectId && !conversationId ? { projectId } : {}),
-      // Which contextual surfaces are on screen RIGHT NOW.
-      //
-      // Only the browser knows: a surface may have closed itself on an idle
-      // timer since the last turn. The server uses it to decide whether to
-      // update the panel already open or open a new one — without it, "Bitcoin
-      // ka bhi" stacks a second market card beside the first.
-      ...(activeSurfaceKeys && activeSurfaceKeys.length > 0
-        ? { metadata: { activeSurfaceKeys } }
-        : {}),
-      ...(inputMode ? { inputMode } : {}),
-    }),
-  });
+  inputMode?: "voice",
+  /**
+   * P0 — this request's own bound. Defaults to
+   * `DEFAULT_CHAT_REQUEST_TIMEOUT_MS`; a caller may shorten it for a bound it
+   * owns (tests do), but the value is floored at zero so a negative cannot
+   * abort before the request starts.
+   */
+  timeoutMs: number = DEFAULT_CHAT_REQUEST_TIMEOUT_MS
+): Promise<ApiResponse<ChatTurnPayload>> {
+  // The deadline and the caller's signal are COMBINED, never replaced: either
+  // one must stop the request, and the two outcomes are kept apart below.
+  // A turn the caller already cancelled never starts: no request, no refresh.
+  if (signal?.aborted) {
+    return {
+      success: false,
+      error: { code: "ABORTED", message: "Request was cancelled" },
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  const turnAbort = new AbortController();
+  const propagateAbort = () => turnAbort.abort(signal?.reason);
+  if (signal) {
+    if (signal.aborted) turnAbort.abort(signal.reason);
+    else signal.addEventListener("abort", propagateAbort, { once: true });
+  }
+
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    turnAbort.abort();
+  }, Math.max(0, timeoutMs));
+
+  try {
+    const res = await request<ChatTurnPayload>("/chat", {
+      method: "POST",
+      signal: turnAbort.signal,
+      body: JSON.stringify({
+        message,
+        conversationId,
+        agentId,
+        ...(projectId && !conversationId ? { projectId } : {}),
+        // Which contextual surfaces are on screen RIGHT NOW.
+        //
+        // Only the browser knows: a surface may have closed itself on an idle
+        // timer since the last turn. The server uses it to decide whether to
+        // update the panel already open or open a new one — without it, "Bitcoin
+        // ka bhi" stacks a second market card beside the first.
+        ...(activeSurfaceKeys && activeSurfaceKeys.length > 0
+          ? { metadata: { activeSurfaceKeys } }
+          : {}),
+        ...(inputMode ? { inputMode } : {}),
+      }),
+    });
+
+    // The abort came from the deadline, not from the person: that is a
+    // timeout, and it carries its own code so the store can offer a retry.
+    if (timedOut && res.error?.code === "ABORTED") {
+      return {
+        success: false,
+        error: { code: "CHAT_TIMEOUT", message: CHAT_TIMEOUT_MESSAGE },
+        timestamp: new Date().toISOString(),
+      };
+    }
+    return res;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", propagateAbort);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -671,7 +879,17 @@ export async function getPendingAction(
 export async function confirmPendingAction(
   id: string,
   conversationId: string
-): Promise<ApiResponse<{ pendingAction: Record<string, unknown>; executionResult?: Record<string, unknown> }>> {
+): Promise<
+  ApiResponse<{
+    pendingAction: Record<string, unknown>;
+    executionResult?: Record<string, unknown>;
+    // UEE-4.2A.1 — what the SERVER says happened, derived from the executor's result. Read these
+    // through `readExecutionVerdict`, which refuses anything it does not recognise.
+    executionState?: string;
+    executionVerified?: boolean;
+    executionReport?: Record<string, unknown>;
+  }>
+> {
   return request(`/pending-actions/${id}/confirm`, {
     method: "POST",
     body: JSON.stringify({ conversationId }),
@@ -1826,6 +2044,11 @@ export type CredentialStatus =
   | "CONFIGURED"
   | "NOT_CONNECTED"
   | "CONFIGURATION_REQUIRED"
+  /**
+   * A stored credential was tested and the provider accepted it, but nothing
+   * JARVIS runs uses it. Never CONNECTED: the tools do not run on it.
+   */
+  | "VERIFIED_NOT_USED"
   | "INVALID"
   // Phase 2A: states the older vocabulary had to hide. The same classification
   // the Integration Center uses; the server decides, this only names them.
@@ -2159,7 +2382,7 @@ export async function getSystemSnapshot(): Promise<ApiResponse<Live<SystemSnapsh
 
 export async function listTasks(
   includeCompleted = false
-): Promise<ApiResponse<{ tasks: TaskRecord[] }>> {
+): Promise<ApiResponse<{ tasks: TaskRecord[]; statusCounts?: TaskStatusCounts }>> {
   return request(`${CC}/tasks?includeCompleted=${includeCompleted}`);
 }
 
@@ -2459,6 +2682,8 @@ export interface IntegrationFieldState {
   masked: string | null;
   value: string | null;
   serverManaged: boolean;
+  /** Stored but not used by any runtime code path — never present it as active. */
+  notApplied?: boolean;
   help?: string;
 }
 
@@ -2535,6 +2760,8 @@ export interface Integration {
 
   effectiveSource: string;
   supportedCommands: IntegrationCommand[];
+  /** True only while the Enabled / Disabled switch is stored unreadably: show STATUS UNAVAILABLE and offer Repair. */
+  stateUnreadable?: boolean;
 }
 
 export interface IntegrationCheckResult {

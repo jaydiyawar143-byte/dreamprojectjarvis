@@ -17,6 +17,7 @@ import {
   bootstrapSession,
   clearTokens,
   logout as apiLogout,
+  setSessionExpiredListener,
   type SafeUser,
 } from "./api";
 
@@ -24,6 +25,12 @@ interface AuthState {
   user: SafeUser | null;
   loading: boolean;
   authenticated: boolean;
+  /**
+   * P0 — a refresh was refused: the session ended while the person was using
+   * the app. The login screen says so, because "you were signed out" is a
+   * different instruction from "your password is wrong".
+   */
+  sessionExpired: boolean;
 }
 
 /**
@@ -56,6 +63,8 @@ interface AuthContextType extends AuthState {
   /** Picks up a session created by an OAuth redirect. */
   adoptSession: () => Promise<AuthFailure>;
   logout: () => Promise<void>;
+  /** The person has seen the expiry notice; stop showing it. */
+  clearSessionExpired: () => void;
 }
 
 const AuthContext = createContext<AuthContextType | null>(null);
@@ -65,7 +74,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     user: null,
     loading: true,
     authenticated: false,
+    sessionExpired: false,
   });
+
+  // -------------------------------------------------------------------------
+  // P0 — the API's session-expiry notice.
+  //
+  // `lib/api.ts` tells this provider once, when a refresh is refused, and only
+  // when there was a session to lose. Nothing else in the tree needs to know:
+  // this drops the user and the protected-route gate takes them to the existing
+  // login screen, which reads `sessionExpired` to explain why they are there.
+  // -------------------------------------------------------------------------
+  useEffect(() => {
+    setSessionExpiredListener(() => {
+      setState({
+        user: null,
+        loading: false,
+        authenticated: false,
+        sessionExpired: true,
+      });
+    });
+    return () => setSessionExpiredListener(null);
+  }, []);
 
   // -------------------------------------------------------------------------
   // Session restore.
@@ -87,7 +117,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (cancelled) return;
 
       if (!restored) {
-        setState({ user: null, loading: false, authenticated: false });
+        setState({ user: null, loading: false, authenticated: false, sessionExpired: false });
         return;
       }
 
@@ -95,10 +125,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (cancelled) return;
 
       if (res.success && res.data) {
-        setState({ user: res.data, loading: false, authenticated: true });
+        setState({ user: res.data, loading: false, authenticated: true, sessionExpired: false });
       } else {
         clearTokens();
-        setState({ user: null, loading: false, authenticated: false });
+        setState({ user: null, loading: false, authenticated: false, sessionExpired: false });
       }
     })();
 
@@ -119,6 +149,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           user: res.data.user,
           loading: false,
           authenticated: true,
+          sessionExpired: false,
         });
         return {};
       }
@@ -140,6 +171,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           user: res.data.user,
           loading: false,
           authenticated: true,
+          sessionExpired: false,
         });
         return {};
       }
@@ -163,7 +195,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const res = await getMe();
     if (res.success && res.data) {
       setRemember(true);
-      setState({ user: res.data, loading: false, authenticated: true });
+      setState({ user: res.data, loading: false, authenticated: true, sessionExpired: false });
       return {};
     }
     clearTokens();
@@ -177,11 +209,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // cannot outlive the logout.
   const logout = useCallback(async () => {
     await apiLogout();
-    setState({ user: null, loading: false, authenticated: false });
+    setState({ user: null, loading: false, authenticated: false, sessionExpired: false });
+  }, []);
+
+  const clearSessionExpired = useCallback(() => {
+    setState((previous) =>
+      previous.sessionExpired ? { ...previous, sessionExpired: false } : previous
+    );
   }, []);
 
   return (
-    <AuthContext.Provider value={{ ...state, login, register, adoptSession, logout }}>
+    <AuthContext.Provider
+      value={{ ...state, login, register, adoptSession, logout, clearSessionExpired }}
+    >
       {children}
     </AuthContext.Provider>
   );

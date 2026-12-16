@@ -337,7 +337,8 @@ export const INTEGRATION_CATALOG: readonly IntegrationDescriptor[] = [
         label: "Google Ads developer token",
         kind: "secret",
         required: false,
-        help: "Issued to your Google Ads manager account. Required for Ads API calls — OAuth consent alone is not sufficient.",
+        notApplied: true,
+        help: "Saved for reference only — JARVIS does not use this value. Google Ads calls use the developer token the server is configured with (GOOGLE_ADS_DEVELOPER_TOKEN); OAuth consent alone is not sufficient.",
       },
       {
         name: "adsCustomerId",
@@ -347,7 +348,8 @@ export const INTEGRATION_CATALOG: readonly IntegrationDescriptor[] = [
         placeholder: "1234567890",
         pattern: "^\\d{10}$",
         patternHint: "ten digits, no dashes",
-        help: "The account to query. Dashes are stripped automatically.",
+        notApplied: true,
+        help: "Saved for reference only — JARVIS does not use this value. Name the customer ID in your request; the Ads tools take it per call. Dashes are stripped automatically.",
       },
       {
         name: "adsLoginCustomerId",
@@ -357,7 +359,8 @@ export const INTEGRATION_CATALOG: readonly IntegrationDescriptor[] = [
         placeholder: "1234567890",
         pattern: "^\\d{10}$",
         patternHint: "ten digits, no dashes",
-        help: "Only needed when accessing a client account through a manager account.",
+        notApplied: true,
+        help: "Saved for reference only — JARVIS does not use this value. A manager (MCC) account is taken from the server's GOOGLE_ADS_LOGIN_CUSTOMER_ID, not from here.",
       },
     ],
     actions: [
@@ -421,7 +424,7 @@ export const INTEGRATION_CATALOG: readonly IntegrationDescriptor[] = [
         label: "Access token",
         kind: "secret",
         required: true,
-        help: "A Marketing API user or system-user token with ads_read.",
+        help: "A Marketing API user or system-user token with ads_read. It can be verified with Test Connection, but JARVIS's Meta tools do not use stored credentials: they run only on the connection the server is configured with.",
       },
       {
         name: "adAccountId",

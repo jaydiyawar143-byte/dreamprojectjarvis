@@ -19,8 +19,9 @@
 
 import { describe, it, expect } from "vitest";
 import type { Router, Response } from "express";
-import { JARVIS_TASK_CREATOR, type ITokenService, type TaskStatus } from "@jarvis/core";
+import { JARVIS_TASK_CREATOR, type ITokenService, type TaskStatus, type ToolContext } from "@jarvis/core";
 import type { TaskRecord } from "@jarvis/db";
+import { createTaskTools, type TaskPort, type TaskView } from "@jarvis/tools";
 
 import { createTasksRouter } from "../src/routes/tasks.js";
 import type { Container } from "../src/services/container.js";
@@ -81,8 +82,21 @@ function makeStore() {
       throw new Error("not used");
     },
     // The real repository's caps: `list` takes at most `limit` (default 50).
-    async list(userId: string, options: { limit?: number; createdBy?: string } = {}) {
-      return work(userId, options.createdBy).slice(0, options.limit ?? 50);
+    // It also mirrors the two filters the active list depends on: the
+    // `completedAt` default and the explicit lifecycle exclusion.
+    async list(
+      userId: string,
+      options: {
+        includeCompleted?: boolean;
+        excludeStatus?: TaskStatus;
+        limit?: number;
+        createdBy?: string;
+      } = {}
+    ) {
+      return work(userId, options.createdBy)
+        .filter((r) => (options.includeCompleted ? true : r.completedAt === null))
+        .filter((r) => (options.excludeStatus === undefined ? true : r.status !== options.excludeStatus))
+        .slice(0, options.limit ?? 50);
     },
     async listByStatus(
       userId: string,
@@ -115,6 +129,32 @@ function harness() {
   const router = createTasksRouter({ tokenService, taskService } as unknown as Container);
   return { router, seed, countCalls, taskService };
 }
+
+/** The production taskPort shape, with no database or HTTP in the way. */
+function taskPortFor(taskService: TaskService): TaskPort {
+  const view = (t: TaskRecord): TaskView => ({
+    id: t.id,
+    title: t.title,
+    description: t.description,
+    status: t.status,
+    createdAt: t.createdAt.toISOString(),
+    startedAt: t.startedAt ? t.startedAt.toISOString() : null,
+    completedAt: t.completedAt ? t.completedAt.toISOString() : null,
+    error: t.error,
+  });
+  return {
+    create: async () => ({ ok: false as const, message: "not used" }),
+    list: async (userId, options) => (await taskService.listTasks(userId, options)).map(view),
+    countByStatus: async (userId) => taskService.countTasks(userId),
+    get: async () => ({ ok: false as const, message: "not used" }),
+    updateStatus: async () => ({ ok: false as const, message: "not used" }),
+  };
+}
+
+const TOOL_CONTEXT: ToolContext = {
+  userId: ALICE,
+  traceId: "00000000-0000-0000-0000-000000000001",
+};
 
 interface TestResponse {
   status: number;
@@ -232,6 +272,79 @@ describe("VO-2.1 — GET /api/v1/tasks statusCounts", () => {
     });
   });
 
+  it("returns the active queue by default, and COMPLETED only as explicit history", async () => {
+    const h = harness();
+    h.seed(ALICE, "PENDING", 2, JARVIS_TASK_CREATOR);
+    h.seed(ALICE, "RUNNING", 1, JARVIS_TASK_CREATOR);
+    h.seed(ALICE, "FAILED", 1, JARVIS_TASK_CREATOR);
+    h.seed(ALICE, "UNRESOLVED", 1, JARVIS_TASK_CREATOR);
+    h.seed(ALICE, "COMPLETED", 3, JARVIS_TASK_CREATOR);
+    // Another user's work is never part of Alice's queue or history.
+    h.seed(BOB, "PENDING", 4, JARVIS_TASK_CREATOR);
+    h.seed(BOB, "COMPLETED", 2, JARVIS_TASK_CREATOR);
+
+    const active = await getTasks(h.router);
+
+    expect(active.status).toBe(200);
+    // Every non-completed state is visible; the completed rows are not.
+    expect(active.body.data.tasks.map((t: TaskRecord) => t.status).sort()).toEqual([
+      "FAILED",
+      "PENDING",
+      "PENDING",
+      "RUNNING",
+      "UNRESOLVED",
+    ]);
+    expect(active.body.data.tasks.every((t: TaskRecord) => t.userId === ALICE)).toBe(true);
+    // The total is still authoritative history, not a list length.
+    expect(active.body.data.statusCounts.COMPLETED).toBe(3);
+
+    const history = await getTasks(h.router, { status: "COMPLETED" });
+
+    expect(history.status).toBe(200);
+    expect(history.body.data.tasks).toHaveLength(3);
+    expect(history.body.data.tasks.every((t: TaskRecord) => t.status === "COMPLETED")).toBe(true);
+    expect(history.body.data.tasks.every((t: TaskRecord) => t.userId === ALICE)).toBe(true);
+    expect(history.body.data.statusCounts.COMPLETED).toBe(3);
+  });
+
+  it("task.list reports active, pending and completed totals without listing history", async () => {
+    const h = harness();
+    h.seed(ALICE, "PENDING", 2, JARVIS_TASK_CREATOR);
+    h.seed(ALICE, "RUNNING", 1, JARVIS_TASK_CREATOR);
+    h.seed(ALICE, "COMPLETED", 5, JARVIS_TASK_CREATOR);
+
+    const tool = createTaskTools(taskPortFor(h.taskService)).find((t) => t.id === "task.list")!;
+    const result = await tool.execute({}, TOOL_CONTEXT);
+    const data = result.data as {
+      tasks: TaskView[];
+      count: number;
+      statusCounts: Record<string, number>;
+      pendingCount: number;
+      activeCount: number;
+      completedCount: number;
+      matchingCount: number;
+      summary: string;
+    };
+
+    expect(result.success).toBe(true);
+    expect(data.tasks.map((t) => t.status).sort()).toEqual(["PENDING", "PENDING", "RUNNING"]);
+    expect(data.count).toBe(3);
+    expect(data.pendingCount).toBe(2);
+    expect(data.activeCount).toBe(3);
+    expect(data.completedCount).toBe(5);
+    expect(data.matchingCount).toBe(3);
+    expect(data.summary).toBe(
+      "3 active JARVIS work tasks; 2 pending; 5 completed in history."
+    );
+
+    // The explicit history query is still the way to read completed work.
+    const history = await tool.execute({ status: "COMPLETED" }, TOOL_CONTEXT);
+    const historical = history.data as { tasks: TaskView[]; matchingCount: number; summary: string };
+    expect(historical.tasks).toHaveLength(5);
+    expect(historical.matchingCount).toBe(5);
+    expect(historical.summary).toBe("5 completed JARVIS work tasks in history. 2 pending overall.");
+  });
+
   it("refuses an unknown status before anything is counted", async () => {
     const h = harness();
 
@@ -249,5 +362,40 @@ describe("VO-2.1 — GET /api/v1/tasks statusCounts", () => {
 
     expect(res.status).toBe(401);
     expect(h.countCalls).toHaveLength(0);
+  });
+
+  it("task.list and the dashboard read the same pending total, not the listed rows", async () => {
+    const h = harness();
+    // The live shape: two QA tasks, one completed; an UNRESOLVED row that must
+    // stay Needs checking; a personal todo and Bob's work that must not count.
+    h.seed(ALICE, "PENDING", 8, JARVIS_TASK_CREATOR);
+    h.seed(ALICE, "COMPLETED", 4, JARVIS_TASK_CREATOR);
+    h.seed(ALICE, "UNRESOLVED", 1, JARVIS_TASK_CREATOR);
+    h.seed(ALICE, "PENDING", 2, null);
+    h.seed(BOB, "PENDING", 9, JARVIS_TASK_CREATOR);
+
+    const api = await getTasks(h.router);
+    const tool = createTaskTools(taskPortFor(h.taskService)).find((t) => t.id === "task.list")!;
+    const result = await tool.execute({ status: "PENDING" }, TOOL_CONTEXT);
+    const data = result.data as {
+      count: number;
+      statusCounts: Record<string, number>;
+      pendingCount: number;
+      matchingCount: number;
+      summary: string;
+    };
+
+    expect(result.success).toBe(true);
+    expect(api.status).toBe(200);
+    expect(data.statusCounts).toEqual(api.body.data.statusCounts);
+    expect(api.body.data.statusCounts.PENDING).toBe(8);
+    expect(data.pendingCount).toBe(8);
+    expect(data.matchingCount).toBe(8);
+    expect(data.summary).toBe("8 pending JARVIS work tasks. 8 pending overall.");
+    // Eight rows are listed, and the total says eight: no off-by-one is left
+    // for the model to introduce by counting the array itself.
+    expect(data.count).toBe(8);
+    expect(data.statusCounts.COMPLETED).toBe(4);
+    expect(data.statusCounts.UNRESOLVED).toBe(1);
   });
 });

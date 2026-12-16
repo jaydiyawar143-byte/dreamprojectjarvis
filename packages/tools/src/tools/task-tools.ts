@@ -43,6 +43,9 @@ export interface TaskView {
   error: string | null;
 }
 
+/** Complete server-side totals for one caller's JARVIS work, by state. */
+export type TaskWorkStatusCounts = Record<TaskStatus, number>;
+
 /** What the tools may do. Implemented over TaskService at the composition root. */
 export interface TaskPort {
   create(
@@ -54,6 +57,9 @@ export interface TaskPort {
     userId: string,
     options: { status?: TaskStatus; limit?: number }
   ): Promise<TaskView[]>;
+
+  /** The uncapped GROUP BY the dashboard's work counts read too. */
+  countByStatus(userId: string): Promise<TaskWorkStatusCounts>;
 
   get(
     userId: string,
@@ -163,15 +169,26 @@ export class TaskListTool extends TaskTool {
       "List JARVIS Work",
       "Work you asked JARVIS to carry out — use for questions like what are you working on, " +
         "what work is pending, or what did JARVIS finish. Optionally filtered by status. " +
+        "With no status this is the ACTIVE queue (PENDING, RUNNING, FAILED and UNRESOLVED); " +
+        "COMPLETED work is history and is returned only when you ask for status COMPLETED. " +
         "This is NOT the user's to-do list: for 'what is due', 'what's pending today' or " +
-        "'what todos do I have', use tasks.list instead. " +
-        "Never answer from memory or from earlier in the conversation.",
+        "'what todos do I have', use tasks.list instead. In a request that creates or updates " +
+          "tasks here, 'show all pending tasks' means this work queue: use this tool, not " +
+          "tasks.list. JARVIS-created work is only visible here. " +
+        "The result carries `statusCounts`, the complete server-side totals for this work " +
+          "queue, `pendingCount`, the PENDING total always, `activeCount`, the total that is " +
+          "not COMPLETED, `completedCount`, the completed history total, and `matchingCount`, " +
+          "the total for the requested status (or the active total when no status is given). " +
+          "`count` is only the number of rows in this capped response. " +
+          "When saying how many tasks are pending, quote `pendingCount` verbatim; never count " +
+          "the `tasks` array yourself. " +
+          "Never answer from memory or from earlier in the conversation.",
       [
         {
           name: "status",
           type: "string",
           description:
-            "Optional filter: PENDING, RUNNING, COMPLETED, FAILED or UNRESOLVED. Omit for all.",
+            "Optional filter: PENDING, RUNNING, COMPLETED, FAILED or UNRESOLVED. Omit for the active queue; COMPLETED returns completed history.",
           required: false,
         },
       ]
@@ -192,14 +209,52 @@ export class TaskListTool extends TaskTool {
       );
     }
 
-    const tasks = await this.tasks.list(context.userId, {
-      ...(parsed.success ? { status: parsed.data } : {}),
-      limit: 50,
-    });
+    const [tasks, statusCounts] = await Promise.all([
+      this.tasks.list(context.userId, {
+        ...(parsed.success ? { status: parsed.data } : {}),
+        limit: 50,
+      }),
+      this.tasks.countByStatus(context.userId),
+    ]);
+
+    // The row count is a page size, not an answer to "how many". The dashboard
+    // reads the same uncapped GROUP BY, so quote its total rather than counting
+    // rows by hand — a model that lists eight ids and says "seven" is the exact
+    // inconsistency this field exists to prevent.
+    const pendingCount = statusCounts.PENDING;
+    const completedCount = statusCounts.COMPLETED;
+    // An unfiltered list is the ACTIVE queue. Deriving its total from the
+    // status totals, rather than from `tasks.length`, keeps it uncapped and
+    // keeps COMPLETED history out of it.
+    const activeCount = Object.entries(statusCounts).reduce(
+      (sum, [status, count]) => (status === "COMPLETED" ? sum : sum + count),
+      0
+    );
+    const matchingCount = parsed.success
+      ? statusCounts[parsed.data]
+      : activeCount;
+    const plural = (count: number) => (count === 1 ? "" : "s");
+    const summary = !parsed.success
+      ? `${activeCount} active JARVIS work task${plural(activeCount)}; ` +
+        `${pendingCount} pending; ${completedCount} completed in history.`
+      : parsed.data === "COMPLETED"
+        ? `${matchingCount} completed JARVIS work task${plural(matchingCount)} in history. ` +
+          `${pendingCount} pending overall.`
+        : `${matchingCount} ${parsed.data.toLowerCase()} JARVIS work task${plural(matchingCount)}. ` +
+          `${pendingCount} pending overall.`;
 
     // An empty list is a SUCCESS carrying zero rows. "You have nothing
     // outstanding" is a real answer, not a failure.
-    return this.success({ tasks, count: tasks.length });
+    return this.success({
+      tasks,
+      count: tasks.length,
+      statusCounts,
+      pendingCount,
+      activeCount,
+      completedCount,
+      matchingCount,
+      summary,
+    });
   }
 }
 

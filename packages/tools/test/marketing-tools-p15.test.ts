@@ -388,6 +388,16 @@ describe("the workspace tools forward the request and say plainly what happened"
     expect(data.note).toContain("3 more campaigns belong to other projects");
   });
 
+  it("describes the campaign list as a workspace browser that includes COMPLETED, never an active-task list", () => {
+    // The live UAT answered a task-management request with this tool's output
+    // and called it "Active Tasks". The description must not let a model make
+    // that substitution without contradicting what it was told.
+    const { byId } = setup();
+    const description = byId(MARKETING_TOOL_IDS.campaignList).description;
+    expect(description).toContain("COMPLETED");
+    expect(description).toContain("not an active-task list");
+  });
+
   it("recording a post the user made says JARVIS did not publish it and has not checked", async () => {
     const { byId } = setup();
     const result = await byId(MARKETING_TOOL_IDS.contentMarkPublished).execute({ contentId: "c1", url: "https://instagram.com/p/abc" }, ctx());

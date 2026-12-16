@@ -39,6 +39,7 @@
 
 import {
   ATTENTION_HEALTH,
+  INTEGRATION_STATE_UNREADABLE_DETAIL,
   getIntegrationDescriptor,
   INTEGRATION_CATALOG,
   describeScope,
@@ -97,6 +98,8 @@ import type { ErrorMonitor } from "../observability/error-monitor.js";
 import {
   getIntegration as describeIntegration,
   invalidateChecks,
+  META_STORED_NOT_USED,
+  metaToolsUseDeployment,
   runCheck,
   type CheckResult,
   type IntegrationDeps,
@@ -256,6 +259,12 @@ export interface IntegrationStatePort {
     changes: Partial<{ enabled: boolean; enabledServices: string[]; lastSuccessfulSyncAt: string | null }>
   ): Promise<{ enabled: boolean; enabledServices: string[]; lastSuccessfulSyncAt: string | null }>;
   clear(userId: string, integration: string): Promise<void>;
+  /**
+   * Stage 2 — the STRICT reading of the switch, for the one question the lenient
+   * `get` cannot answer: is the stored value readable at all? Optional so a
+   * test double without it behaves as before (every value reads as valid).
+   */
+  readStrict?(userId: string, integration: string): Promise<{ status: "absent" | "enabled" | "disabled" | "corrupt" }>;
 }
 
 export interface IntegrationCommandDeps {
@@ -476,6 +485,18 @@ export class IntegrationCommandService {
       member: true,
       unverified: false,
     };
+  }
+
+  /**
+   * Stage 1 — may this caller use the deployment's Meta connection at all?
+   * True only for a member of the Organization that owns it whose role allows
+   * reading its status. Read now, from the membership tables, with the
+   * caller's stored credentials deliberately out of the question; a lookup
+   * that fails answers no.
+   */
+  private async metaSharedAllowed(userId: string): Promise<boolean> {
+    const standing = await this.standingFor("meta", userId, null);
+    return standing.kind === "shared" && !standing.unverified && standing.grants.includes("shared:status");
   }
 
   /** S8.5 — switched on, with at least one reviewed server registered. */
@@ -731,14 +752,25 @@ export class IntegrationCommandService {
     // Meta has a side of the caller's own. An outsider sees exactly what they
     // would on a deployment with no shared Meta connection: their own
     // credentials, or none.
-    const allowSharedMeta = !outsider;
+    // Stage 1 — for Meta, whether the DEPLOYMENT's connection is this caller's to
+    // use is a question about their membership, never about whether they also
+    // stored credentials of their own: stored credentials make a caller
+    // "personal" for the rules above, but the tools never read them, so they
+    // cannot make the deployment's connection theirs (or hide that it is not).
+    const allowSharedMeta = id === "meta" ? await this.metaSharedAllowed(userId) : !outsider;
     const diagnostics = standing.kind === "personal" || standing.grants.includes("shared:diagnostics");
 
-    const [legacy, state, usage] = await Promise.all([
+    const [legacy, state, strictState, usage] = await Promise.all([
       // A cached verdict is shown only under the owner this caller was just
       // found to stand under (read above, from the database, on this call).
       describeIntegration(userId, id, this.registryDeps({ allowSharedMeta, authority: { [id]: ownerOf(standing) } })),
       this.deps.state.get(userId, id),
+      // Stage 2 — is the switch readable? The tools refuse a switch they cannot
+      // read, so the Integration Center must say so instead of showing it as on.
+      // A failed strict read is reported the same way: unreadable, not enabled.
+      this.deps.state.readStrict
+        ? this.deps.state.readStrict(userId, id).catch(() => ({ status: "corrupt" as const }))
+        : Promise.resolve({ status: "enabled" as const }),
       // The Maps quota is the operator's figure.
       id === "google-maps" && diagnostics ? this.deps.mapsUsage() : Promise.resolve(null),
     ]);
@@ -751,13 +783,16 @@ export class IntegrationCommandService {
       .map((f) => f.name);
 
     const connection = await this.connectionState(id, userId, stored, state.enabled, allowSharedMeta);
-    const permissions = await this.permissionsFor(id, userId, stored, allowSharedMeta, mayWrite(standing));
+    const permissions = await this.permissionsFor(id, userId, allowSharedMeta, mayWrite(standing));
 
     // A disabled integration reports DISABLED regardless of what the health
     // engine says. The credential may be perfectly good; the user asked for it
     // not to be used, and a green "connected" dot on something switched off is
     // a lie about what the system will actually do.
-    const health: IntegrationHealth = !state.enabled
+    const unreadable = strictState.status === "corrupt";
+    const health: IntegrationHealth = unreadable
+      ? "ERROR"
+      : !state.enabled
       ? "DISABLED"
       : connection === "NEEDS_REAUTH"
         ? "NEEDS_REAUTH"
@@ -777,7 +812,7 @@ export class IntegrationCommandService {
     // Phase 2A — a stored credential that will not decrypt is NOT the same as
     // none: it needs re-entering, and saying "not configured" sends the person
     // to look for something they already did.
-    const unreadable =
+    const credentialUnreadable =
       descriptor.configKind === "form" && (await this.deps.credentials.inspect?.(userId, id)) === "unreadable";
 
     const view: IntegrationView = {
@@ -788,7 +823,9 @@ export class IntegrationCommandService {
       configKind: descriptor.configKind,
       connection,
       health,
-      detail: !state.enabled
+      detail: unreadable
+        ? INTEGRATION_STATE_UNREADABLE_DETAIL
+        : !state.enabled
         ? "Switched off. Credentials are kept, so enabling needs no reconnection."
         : (legacy?.detail ?? "No configuration on record."),
       account: legacy?.account ?? null,
@@ -798,7 +835,7 @@ export class IntegrationCommandService {
       permissions,
       actions: descriptor.actions.map((a) => ({
         ...a,
-        available: state.enabled && connection === "CONNECTED",
+        available: !unreadable && state.enabled && connection === "CONNECTED",
       })),
       enabledServices,
       usage: diagnostics ? (usage ?? legacy?.usage ?? null) : null,
@@ -808,9 +845,10 @@ export class IntegrationCommandService {
       verification: legacy?.verification ?? null,
       effectiveSource: legacy?.effectiveSource ?? "none",
       supportedCommands: [...descriptor.commands],
+      ...(unreadable ? { stateUnreadable: true } : {}),
     };
 
-    if (unreadable && state.enabled) {
+    if (credentialUnreadable && state.enabled && !unreadable) {
       // Only the stored credential is unusable. Where something else (the
       // organization's shared Meta connection) still carries the integration,
       // the connection stays and the problem is stated beside it.
@@ -832,7 +870,7 @@ export class IntegrationCommandService {
       const serverManaged = descriptor.configKind === "server-managed";
       return {
         ...view,
-        detail: state.enabled ? statusSentence(view.health) : view.detail,
+        detail: state.enabled && !unreadable ? statusSentence(view.health) : view.detail,
         account: null,
         config: serverManaged ? [] : view.config,
         missingConfig: serverManaged ? [] : view.missingConfig,
@@ -934,9 +972,12 @@ export class IntegrationCommandService {
     }
 
     // meta
-    const hasStored = Boolean(stored?.accessToken && stored?.adAccountId);
-    const hasEnv = allowSharedMeta && Boolean(process.env.META_ACCESS_TOKEN && process.env.META_AD_ACCOUNT_ID);
-    if (hasStored || hasEnv) return "CONNECTED";
+    //
+    // CONNECTED means the Meta tools can run for this caller, and they run only
+    // on the deployment's credentials. A caller's own stored credentials are
+    // saved and testable, but nothing uses them, so they are PARTIAL — set up,
+    // not connected — however complete they are.
+    if (metaToolsUseDeployment(allowSharedMeta)) return "CONNECTED";
     if (stored && Object.keys(stored).length > 0) return "PARTIAL";
     return "NOT_CONNECTED";
   }
@@ -1128,11 +1169,23 @@ export class IntegrationCommandService {
       "configure",
       id,
       { saved: Object.keys(outcome.normalized), missing: outcome.missing },
-      outcome.missing.length === 0
+      (outcome.missing.length === 0
         ? `${descriptor.name} configuration saved. Run a connection test to verify it.`
-        : `${descriptor.name} configuration saved, but still missing: ${outcome.missing.join(", ")}.`,
+        : `${descriptor.name} configuration saved, but still missing: ${outcome.missing.join(", ")}.`) +
+        this.notAppliedNote(descriptor, Object.keys(outcome.normalized)) +
+        (id === "meta" ? ` ${META_STORED_NOT_USED}` : ""),
       view
     );
+  }
+
+  /**
+   * Stage 1 — a saved field that nothing reads is said to be so, in the same
+   * answer that confirms the save. Names of fields only, never a value.
+   */
+  private notAppliedNote(descriptor: IntegrationDescriptor, savedFields: readonly string[]): string {
+    const unused = descriptor.fields.filter((f) => f.notApplied && savedFields.includes(f.name));
+    if (unused.length === 0) return "";
+    return ` Stored for reference only — JARVIS does not use: ${unused.map((f) => f.label).join(", ")}.`;
   }
 
   /** Field names and format rules only — never a submitted value. */
@@ -1345,7 +1398,12 @@ export class IntegrationCommandService {
         `${descriptor.name} has no active permissions — nothing is connected.`
       );
     }
-    const permissions = await this.permissionsFor(id, context.userId, stored, !outsider, mayWrite(standing));
+    const permissions = await this.permissionsFor(
+      id,
+      context.userId,
+      id === "meta" ? await this.metaSharedAllowed(context.userId) : !outsider,
+      mayWrite(standing)
+    );
 
     const granted = permissions.filter((p) => p.granted);
     const writes = granted.filter((p) => p.access === "write");
@@ -1371,7 +1429,6 @@ export class IntegrationCommandService {
   private async permissionsFor(
     id: IntegrationId,
     userId: string,
-    stored: Record<string, string> | null,
     /** Phase 17 — false: the deployment's Meta credential grants this caller nothing. */
     allowSharedMeta = true,
     /** Phase B.1 — whether the caller's role may act through a shared connection. */
@@ -1420,7 +1477,9 @@ export class IntegrationCommandService {
     }
 
     if (id === "meta") {
-      const has = Boolean(stored?.accessToken) || (allowSharedMeta && Boolean(process.env.META_ACCESS_TOKEN));
+      // What the tools can do, which is what runs on the deployment's
+      // credentials — not what a caller stored, which nothing reads.
+      const has = metaToolsUseDeployment(allowSharedMeta);
       return [
         { id: "ads_read", label: "Read ad accounts, campaigns and insights", granted: has, access: "read" },
         { id: "ads_management", label: "Change campaign status and budgets (approval-gated)", granted: has, access: "write" },
