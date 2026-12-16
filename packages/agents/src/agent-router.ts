@@ -200,6 +200,18 @@ const WORK_TASK_SIGNALS: RegExp[] = [
   /\bto[-\s]?do\s+list\b/i,
 ];
 
+/**
+ * Indian market questions. Only the general assistant holds `trading.analyze`,
+ * so another domain claiming one of these leaves it with no tool to answer.
+ */
+const TRADING_SIGNALS: RegExp[] = [
+  /\b(?:nifty|banknifty|sensex)\b/i,
+  /\bstock\s+screen(?:s|er|ers)?\b/i,
+  /\bmarket\s+regime\b/i,
+  /\boption\s+chain\b/i,
+  /\bfii\b[^.!?]{0,8}\bdii\b/i,
+];
+
 const ANALYTICS_SIGNALS: RegExp[] = [
   /\bkpi(s)?\b/i,
   /\banomal(y|ies)\b/i,
@@ -548,6 +560,23 @@ export function rankAgentCandidates(
   // changes place relative to another.
   const marketing = matches(MARKETING_SIGNALS, withoutLinks(text));
   const namesASystem = matches(AUTOMATION_SIGNALS, text) || matches(COMMUNICATION_SIGNALS, text);
+
+  if (
+    matches(TRADING_SIGNALS, withoutLinks(text)) &&
+    !namesASystem &&
+    !marketing &&
+    !matches(BROWSER_URL_SIGNALS, text) &&
+    !looksLikeBrowsingRequest(text)
+  ) {
+    return [
+      {
+        agentId: AGENT_IDS.general,
+        domain: "general",
+        confidence: 0.9,
+        reason: "message asks about the Indian stock market",
+      },
+    ];
+  }
 
   // Managing the user's own to-do list goes to the assistant that holds the
   // to-do tools, AHEAD of marketing. Not when a system is named outright

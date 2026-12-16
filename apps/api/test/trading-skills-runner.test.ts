@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { TRADING_COMMANDS } from "@jarvis/tools";
+import { TradingAnalysisTool, TRADING_COMMANDS } from "@jarvis/tools";
 import { describe, expect, it } from "vitest";
 import { createTradingSkillsRunner } from "../src/services/providers/trading-skills-runner.js";
 
@@ -43,6 +43,19 @@ describe("trading skills runner", () => {
       if (!calculator) continue;
       const got = await runner.run({ ...base, skill: name, args: ["--help"] });
       expect(got, name).toMatchObject({ ok: true });
+    }
+  }, 60000);
+
+  it.runIf(hasPython)("runs the calls the model got wrong in the live chat", async () => {
+    const tool = new TradingAnalysisTool({ daily: async () => ({ data: candles, source: "test" }) }, runner);
+    for (const params of [
+      { action: "fno-options-analysis:expiries", symbol: "NIFTY" },
+      { action: "expiries" },
+      { action: "stock_screens" },
+      { action: "market_regime" },
+    ]) {
+      const got = await tool.execute(params, {} as never);
+      expect(got.success, `${params.action}: ${got.error}`).toBe(true);
     }
   }, 60000);
 
