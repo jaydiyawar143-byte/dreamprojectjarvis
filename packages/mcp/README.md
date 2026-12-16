@@ -58,7 +58,7 @@ client-only; it only ever starts them as reviewed server processes.
   report shows a server whose last start or check failed as unavailable, in
   fixed words (S8.7).
 - **Budget.** `MAX_TOOLS_PER_MODEL_REQUEST` (128) must hold the general
-  assistant's native tools plus `MCP_LIMITS.toolsTotal` (32); a census test
+  assistant's native tools plus `MCP_LIMITS.toolsTotal` (31); a census test
   keeps it so.
 
 Not implemented: per-server capability labels, per-agent MCP grants and
