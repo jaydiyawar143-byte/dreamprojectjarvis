@@ -41,7 +41,9 @@ export class TradingAnalysisTool extends BaseTool {
       "Trading Analysis",
       "Indian cash-equity analysis on NSE/BSE. It never places orders. Actions: " +
         "'technical' (symbol) = daily trend, moving averages, RSI, ATR, MACD, 52-week range; " +
-        "'position_size' (capital, riskPct, entry, stop) = how many shares; " +
+        "'position_size' (capital, riskPct, entry, stop) = how many shares. In the answer, give riskBudget " +
+        "(riskPct of capital) and riskAmount (estimated loss at the stop, costs included) as two different " +
+        "figures, and repeat the explanation; " +
         "'risk_reward' (entry, stop, target); " +
         "'charges' (segment, buy, sell, quantity, broker) = brokerage, taxes and net profit for delivery " +
         "or intraday, not futures or options. Always use this instead of answering from memory or " +

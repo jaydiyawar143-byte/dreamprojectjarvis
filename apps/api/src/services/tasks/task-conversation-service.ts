@@ -29,6 +29,7 @@
 
 import {
   JARVIS_TASK_CREATOR,
+  formatTradingResult,
   N8N_TRIGGER_TOOL_ID,
   maskIdentifiersInText,
   reportApprovedExecution,
@@ -304,7 +305,7 @@ export class TaskConversationService {
       const shown = risk === "READ_ONLY" && report.verified ? shownReadResult(outcome.execution) : null;
       return {
         message: shown
-          ? `Done — I ran ${plan.toolId} for "${task.title}". It returned:\n${shown.text}`
+          ? `Done — I ran ${plan.toolId} for "${task.title}". It returned:\n${formatTradingResult(shown.data) ?? shown.text}`
           : `Done — I ran ${plan.toolId} for "${task.title}".`,
         taskId: task.id,
         plan: planView,
