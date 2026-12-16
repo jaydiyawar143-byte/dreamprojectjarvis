@@ -19,7 +19,7 @@ describe("proposal pricing (same totals as the builder)", () => {
   it("monthly x months + one-time + yearly, with 18% GST", () => {
     const q = priceProposal(
       {
-        items: [{ id: "smm24" }, { id: "infl" }, { id: "vLong", qty: 3, languages: 5 }, { id: "vMlm", languages: 5 }, { id: "cvlm" }],
+        items: [{ id: "smmC" }, { id: "infl" }, { id: "vLong", qty: 3, languages: 5 }, { id: "vMlm", languages: 5 }, { id: "cvlm" }],
         months: 3,
         discountPct: 0,
         gstPct: 18,
@@ -51,8 +51,8 @@ describe("proposal pricing (same totals as the builder)", () => {
       settings()
     );
     const line = q.lines[0]!;
-    expect(line.extraContent).toBe(16 * 600);
-    expect(line.amount).toBe(29600);
+    expect(line.extraContent).toBe(14 * 600);
+    expect(line.amount).toBe(28400);
     expect(line.deliverables.some((d) => d.includes("20 reels"))).toBe(true);
     expect(q.totals[0]!.gst).toBe(0);
   });
@@ -109,5 +109,31 @@ describe("proposal settings validation", () => {
   it("lets a removed service go", () => {
     const r = parseProposalSettings({ rates: { gone: { price: 1 }, smm20: { price: 1 } } });
     expect(r.ok && Object.keys(r.value.rates)).toEqual(["smm20"]);
+  });
+});
+
+describe("proposal packages (owner's rates, 2026-12-16)", () => {
+  it("Basic social media is ₹20,000 a month for 20 posts", () => {
+    const q = priceProposal({ items: [{ id: "smm20" }], months: 1, discountPct: 0, gstPct: -1, markupPct: 0 }, settings());
+    expect(q.lines[0]!.amount).toBe(20000);
+    expect(q.lines[0]!.deliverables).toContain("12 static graphics + 2 carousel posts + 6 reels — 20 content pieces per month");
+  });
+
+  it("Crypto marketing is ₹50,000 a month for 24 posts, and more posts cost more", () => {
+    const base = priceProposal({ items: [{ id: "smmC" }], months: 1, discountPct: 0, gstPct: -1, markupPct: 0 }, settings());
+    expect(base.lines[0]!.amount).toBe(50000);
+    expect(base.lines[0]!.deliverables.some((d) => d.includes("24 content pieces"))).toBe(true);
+    const more = priceProposal({ items: [{ id: "smmC", content: { static: 14 } }], months: 1, discountPct: 0, gstPct: -1, markupPct: 0 }, settings());
+    expect(more.lines[0]!.amount).toBe(50600);
+  });
+
+  it("prices the whitepaper: content ₹20,000, design ₹300 a page", () => {
+    const q = priceProposal({ items: [{ id: "wpC" }, { id: "wpD", qty: 40 }], months: 1, discountPct: 0, gstPct: -1, markupPct: 0 }, settings());
+    expect(q.totals[0]!.oneTime).toBe(32000);
+  });
+
+  it("the retired Premium and Launch packages are gone", () => {
+    expect(PROPOSAL_CATALOG.some((s) => s.id === "smm50" || s.id === "smm24")).toBe(false);
+    for (const p of PROPOSAL_PACKAGES) for (const i of p.items) expect(PROPOSAL_CATALOG.some((s) => s.id === i.id)).toBe(true);
   });
 });

@@ -26,6 +26,8 @@ import {
   PROPOSAL_DEFAULT_TERMS,
   PROPOSAL_INDUSTRIES,
   PROPOSAL_PACKAGES,
+  PROPOSAL_PACKAGE_ALIASES,
+  PROPOSAL_SERVICE_ALIASES,
   PROPOSAL_STATUSES,
   PROPOSAL_TITLES,
   formatProposalMoney,
@@ -163,7 +165,8 @@ export class ProposalService {
 
     // Services: a package, then services named on their own (which win).
     const items = new Map<string, ProposalPricingItem>();
-    const packageName = text(input.package, 60);
+    const packageRaw = text(input.package, 60);
+    const packageName = PROPOSAL_PACKAGE_ALIASES[packageRaw.toLowerCase()] ?? packageRaw;
     if (packageName) {
       const pkg = PROPOSAL_PACKAGES.find((p) => p.name.toLowerCase() === packageName.toLowerCase());
       if (!pkg) return fail("INVALID", `There is no package called "${packageName}". Packages: ${PROPOSAL_PACKAGES.map((p) => p.name).join(", ")}.`);
@@ -175,7 +178,8 @@ export class ProposalService {
       if (!Array.isArray(input.services) || input.services.length > 40) return fail("INVALID", "Services must be a list.");
       for (const raw of input.services) {
         const entry = typeof raw === "string" ? { id: raw } : raw !== null && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
-        const id = entry ? text(entry.id, 40) : "";
+        const rawId = entry ? text(entry.id, 40) : "";
+        const id = PROPOSAL_SERVICE_ALIASES[rawId] ?? rawId;
         if (!id || !known.has(id)) {
           unknown.push(id || String(raw));
           continue;
