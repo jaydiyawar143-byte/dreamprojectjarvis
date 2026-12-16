@@ -66,6 +66,40 @@ export const TRADING_COMMANDS: ReadonlyArray<readonly [string, string, string]> 
 
 const COMMAND_HELP = TRADING_COMMANDS.map(([skill, command, args]) => `${skill}: ${command} ${args}`).join("; ");
 
+/** One-word actions for the requests a model otherwise answers with the skill list. */
+const SHORTCUTS = ["stock_screens", "expiries", "market_regime"] as const;
+
+/**
+ * Turns the shortcuts, and the `skill:command` form a model writes into
+ * `action`, into an ordinary `run`.
+ */
+export function normalizeTradingParams(params: Record<string, unknown>): Record<string, unknown> {
+  const action = String(params.action ?? "").trim().toLowerCase();
+  const symbol = String(params.symbol ?? "").trim().toUpperCase().replace(/\s/g, "");
+  const run = (skill: string, args: string, symbols?: string): Record<string, unknown> => ({
+    ...params,
+    action: "run",
+    skill,
+    args,
+    ...(symbols ? { symbols } : {}),
+  });
+
+  if (action === "stock_screens") return run("stock-screener", "presets");
+  if (action === "expiries") return run("fno-options-analysis", `expiries ${symbol || "NIFTY"}`);
+  if (action === "market_regime") {
+    const index = symbol || "NIFTY";
+    return run("market-regime", `status --csv ${index}.csv`, index);
+  }
+
+  const combined = /^([a-z0-9]+(?:-[a-z0-9]+)+)(?:\s*[:/ ]\s*([a-z-]+))?$/.exec(action);
+  if (!combined) return { ...params, action };
+  const [, skill, command] = combined;
+  const given = String(params.args ?? "").trim();
+  let args = !command || given.startsWith(command) ? given : `${command} ${given}`.trim();
+  if (command === "expiries" && !given) args = `expiries ${symbol || "NIFTY"}`;
+  return run(skill!, args);
+}
+
 const toNumber = (value: unknown): number =>
   typeof value === "number" ? value : typeof value === "string" ? Number(value.replace(/[,₹\s]/g, "")) : NaN;
 
@@ -98,6 +132,8 @@ export class TradingAnalysisTool extends BaseTool {
         "or intraday, not futures or options. Always use this instead of answering from memory or " +
         "calculating yourself, and ask for any missing value. For 'technical', state the as-of date and " +
         "that the latest candle may be incomplete; for 'charges', state the rates date. " +
+        "'stock_screens' = show the built-in stock screens; 'expiries' (symbol) = next F&O expiry dates; " +
+        "'market_regime' (symbol, default NIFTY) = market trend and regime. " +
         "For anything else use 'run' (skill, args, and data or symbols) directly. args starts with the " +
         `command. Common commands, written as skill: command arguments: ${COMMAND_HELP}. ` +
         "When the user asks to see or run something, use 'run', never 'skills'. 'skills' is only for " +
@@ -105,7 +141,7 @@ export class TradingAnalysisTool extends BaseTool {
         "about method. This is analysis, not investment advice.",
       "research",
       [
-        { name: "action", type: "string", description: "technical, position_size, risk_reward, charges, skills, guide or run", required: true },
+        { name: "action", type: "string", description: `technical, position_size, risk_reward, charges, ${SHORTCUTS.join(", ")}, skills, guide or run`, required: true },
         optional("NSE symbol such as RELIANCE, or NIFTY, BANKNIFTY, SENSEX", "symbol", "string"),
         optional("'NSE' (default) or 'BSE'", "exchange", "string"),
         optional("Trading capital in rupees", "capital"),
@@ -136,7 +172,8 @@ export class TradingAnalysisTool extends BaseTool {
     );
   }
 
-  async execute(params: Record<string, unknown>, _context: ToolContext): Promise<ToolResult> {
+  async execute(input: Record<string, unknown>, _context: ToolContext): Promise<ToolResult> {
+    const params = normalizeTradingParams(input);
     const action = String(params.action ?? "").toLowerCase();
     const exchange = String(params.exchange || "NSE").toUpperCase();
     if (exchange !== "NSE" && exchange !== "BSE") return this.failure("exchange must be NSE or BSE.");
@@ -203,7 +240,13 @@ export class TradingAnalysisTool extends BaseTool {
     exchange: "NSE" | "BSE"
   ): Promise<ToolResult> {
     if (!this.skills) return this.failure("The trading skills are not installed.");
-    if (action === "skills") return this.done({ skills: this.skills.list() });
+    if (action === "skills") {
+      return this.done({
+        skills: this.skills.list(),
+        commands: COMMAND_HELP,
+        next: "If the user asked to see or run something, call 'run' now instead of listing skills.",
+      });
+    }
     const skill = String(params.skill ?? "").trim().toLowerCase();
     if (action === "guide") {
       const guide = this.skills.guide(skill);
