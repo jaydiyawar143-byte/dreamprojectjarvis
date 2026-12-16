@@ -236,6 +236,67 @@ describe("what routing left exactly where it was", () => {
 });
 
 // ---------------------------------------------------------------------------
+// Task management is not marketing — the live UAT failure.
+// ---------------------------------------------------------------------------
+
+describe("a request to manage JARVIS's own work tasks", () => {
+  // The exact message from the failed live UAT. Its task TITLES contain "SEO"
+  // and "Competitor", which the marketing signals below scored as marketing
+  // intent, so the marketing agent took the turn. It holds no `task.*` tool
+  // and answered with its campaign workspaces — COMPLETED ones included —
+  // under the heading "Active Tasks".
+  const UAT = [
+    "Execute the following task-management test sequentially.",
+    "",
+    "1. Create three JARVIS work tasks:",
+    '   - "UAT TEST - SEO Audit"',
+    '   - "UAT TEST - LeadVexo Strategy"',
+    '   - "UAT TEST - Competitor Research"',
+    "",
+    "2. List all three tasks and report their IDs and current statuses.",
+    "",
+    '3. Mark "UAT TEST - SEO Audit" as COMPLETED.',
+    "",
+    '4. Mark "UAT TEST - LeadVexo Strategy" as COMPLETED.',
+    "",
+    '5. Keep "UAT TEST - Competitor Research" in PENDING status.',
+    "",
+    "6. List the active JARVIS work tasks again.",
+    "",
+    "7. Retrieve completed task history.",
+  ].join("\n");
+
+  it("routes the exact failed UAT message to the assistant that holds the task tools", () => {
+    expect(top(UAT)).toBe(AGENT_IDS.general);
+    expect(order(UAT)).not.toContain(AGENT_IDS.marketing);
+    expect(general.allowedTools).toEqual(
+      expect.arrayContaining(["task.create", "task.list", "task.updateStatus"])
+    );
+    expect(marketing.allowedTools).not.toContain("task.list");
+  });
+
+  it.each([
+    "create a JARVIS work task to audit SEO",
+    "list my tasks",
+    "show the active tasks",
+    "mark the competitor research task as completed",
+    "remove all done tasks from the task list",
+    "why are completed tasks still in my task list?",
+    "task-management test: create three work tasks",
+    "add a task to review our SEO",
+  ])("keeps managing a task on the general assistant: %s", (message) => {
+    expect(top(message)).toBe(AGENT_IDS.general);
+    expect(order(message)).not.toContain(AGENT_IDS.marketing);
+  });
+
+  it("still sends the WORK a task names to marketing when no task is being managed", () => {
+    expect(top("Do an SEO audit of my homepage")).toBe(AGENT_IDS.marketing);
+    expect(top("Run a competitor analysis")).toBe(AGENT_IDS.marketing);
+    expect(top("Mark the Diwali post as published, I posted it myself")).toBe(AGENT_IDS.marketing);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // The two detectors that run before a tool call
 // ---------------------------------------------------------------------------
 

@@ -34,7 +34,7 @@ export function AuthExperience({ initialMode }: { initialMode: AuthMode }) {
   // markup or inline styles — see the hydration note in motion.ts. Framer's own
   // transitions are handled by <MotionConfig reducedMotion="user"> below.
   const reduced = useReducedMotion();
-  const { login, register, authenticated, loading } = useAuth();
+  const { login, register, authenticated, loading, sessionExpired, clearSessionExpired } = useAuth();
 
   const [mode, setMode] = useState<AuthMode>(initialMode);
   const [direction, setDirection] = useState(1);
@@ -187,11 +187,17 @@ export function AuthExperience({ initialMode }: { initialMode: AuthMode }) {
           stages={stages}
           error={error ?? channelError ?? undefined}
           errorCode={errorCode}
+          notice={
+            sessionExpired
+              ? "Your session expired. Sign in again to continue where you left off."
+              : undefined
+          }
           onLogin={handleLogin}
           onSignup={handleSignup}
           onSwitch={switchMode}
           onDismissError={() => {
             setChannelError(null);
+            clearSessionExpired();
             reset();
           }}
           googleEnabled={googleEnabled}

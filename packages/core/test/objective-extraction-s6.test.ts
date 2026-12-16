@@ -644,3 +644,116 @@ describe("isolation — the extractor is pure core logic", () => {
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// Creating a task is a write; a status change is an order of its own
+//
+// Found in a live trace: "Create another task to prepare the marketing
+// proposal" was COMPOSE because "proposal" sits in the PURPOSE of the task, and
+// "mark the first … task as COMPLETED" was merged into the read before it, so
+// no objective owned the write.
+// ---------------------------------------------------------------------------
+
+describe("what a creation verb creates", () => {
+  it.each<[string, EvidenceClass]>([
+    ["Create a task to prepare the marketing proposal.", W],
+    ["Create a task for the marketing proposal.", W],
+    ["Create a report.", C],
+    ["Create a proposal.", C],
+  ])("%j is %s", (request, expected) => {
+    expect(classes(request)).toEqual([expected]);
+  });
+
+  it("a purpose, a name or a subject after the object does not make it a document", () => {
+    expect(classes("Create a task called Proposal")).toEqual([W]);
+    expect(classes("Create a task named report")).toEqual([W]);
+    expect(classes("Create a task about the quarterly report")).toEqual([W]);
+    expect(classes("Create a new campaign to draft a plan")).toEqual([W]);
+  });
+
+  it("an artifact noun in the object still makes it a composition, whatever follows", () => {
+    expect(classes("Create a report for the client")).toEqual([C]);
+    expect(classes("Create a draft email to the client")).toEqual([C]);
+    expect(classes("Create a summary of my meetings")).toEqual([C]);
+    expect(classes("Create a report on spend")).toEqual([C]);
+    expect(classes("Generate a proposal for Diwali")).toEqual([C]);
+  });
+
+  it("a Hinglish creation verb, which follows its object, is read as before", () => {
+    expect(classes("report banao")).toEqual([C]);
+    expect(classes("naya campaign banao")).toEqual([W]);
+  });
+
+  it("keeps the existing rules for requests with no creation verb", () => {
+    expect(classes("Draft the marketing proposal")).toEqual([C]);
+    expect(classes("Prepare a plan for next quarter")).toEqual([C]);
+  });
+});
+
+describe("a status update is its own WRITE objective", () => {
+  it("separates retrieve, update, retrieve — nothing merged into a read", () => {
+    const objectives = extractObjectives(TRACE, "Show pending tasks, mark the first newly created task as COMPLETED, and show remaining pending tasks.");
+    expect(objectives.map((o) => [o.evidenceClass, o.text])).toEqual([
+      [R, "Show pending tasks"],
+      [W, "mark the first newly created task as COMPLETED"],
+      [R, "show remaining pending tasks."],
+    ]);
+    expect(objectives.map((o) => o.skills)).toEqual([["productivity"], ["productivity"], ["productivity"]]);
+  });
+
+  it("the live request becomes five objectives: two creations, a read, the update, a read", () => {
+    const objectives = extractObjectives(
+      TRACE,
+      "Create a task to follow up with the client tomorrow. Then create another task to prepare the marketing proposal. " +
+        "Show me all pending tasks. Finally, mark the first newly created task as COMPLETED and show me the remaining pending tasks."
+    );
+    expect(objectives.map((o) => o.evidenceClass)).toEqual([W, W, R, W, R]);
+    expect(objectives[3]!.text).toBe("mark the first newly created task as COMPLETED");
+    // The update is not folded into the read that precedes it.
+    expect(objectives[2]!.text).not.toMatch(/mark/i);
+  });
+
+  it("does not invent a task or an id: every objective's text is a substring of the request", () => {
+    const request = "Show pending tasks, mark the first newly created task as COMPLETED, and show remaining pending tasks.";
+    for (const o of extractObjectives(TRACE, request)) {
+      expect(request).toContain(o.text);
+      expect(o.text).not.toMatch(/\b(?:task[-_ ]?id|cm[a-z0-9]{10,})\b/i);
+    }
+  });
+
+  it("'mark' keeps its meaning as a word that is not an order", () => {
+    expect(classes("Check the benchmark numbers")).toEqual([R]);
+    expect(classes("What is the market price")).toEqual([R]);
+    expect(classes("Show me the latest mark")).toEqual([R]);
+    expect(classes("Show me the mark on this")).toEqual([R]);
+  });
+
+  it("negation, a question and an information framing still keep 'mark' from being a write", () => {
+    expect(classes("Check my campaigns, don't mark anything")).toEqual([R]);
+    expect(classes("How do I mark a task as done?")).toEqual([R]);
+    expect(classes("Can you mark the task as done?")).toEqual([W]);
+  });
+
+  it("'mark it as ready' is a write wherever it stands in a longer request", () => {
+    expect(classes("Mark the first task completed")).toEqual([W]);
+    expect(classes("List my tasks and mark the first one as done")).toEqual([R, W]);
+  });
+});
+
+describe("failure-contingency wording is not a write objective", () => {
+  it("does not extract 'stop and report the error' as work", () => {
+    const request =
+      "Execute this QA test sequentially. Create a task titled QA, list all pending tasks, " +
+      "update its status, and list the remaining pending tasks. " +
+      "If any operation fails, stop and report the exact error.";
+    const objectives = extractObjectives(TRACE, request);
+    expect(objectives.some((o) => /\bstop\b/i.test(o.text))).toBe(false);
+    expect(objectives.some((o) => /exact error/i.test(o.text))).toBe(false);
+    expect(objectives.some((o) => o.evidenceClass === W)).toBe(true);
+  });
+
+  it("keeps a real stop/report order — the guard needs the failure condition", () => {
+    expect(classes("Pause the campaign and report its status.")).toContain(W);
+    expect(classes("Stop the campaign and report the exact error.")).toContain(W);
+  });
+});

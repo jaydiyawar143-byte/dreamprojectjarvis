@@ -135,8 +135,14 @@ export class GoogleAdsAgent extends DomainAgent {
   ): Promise<{ block: string; customerIds: string[] }> {
     const tool = context?.toolRegistry?.get("google.accounts");
     if (!tool || !context) {
+      // Integration Reliability Stage 2 — absent because the user's Google
+      // switch is off (or could not be verified), which is not the same as "no
+      // account connected". The reason is the server's fixed sentence.
+      const unavailable = context?.unavailableTools?.["google.accounts"];
       return {
-        block: "No Google Ads account is currently connected.",
+        block: unavailable
+          ? `${unavailable}\nTell the user this plainly. Do NOT report any Google Ads data until it is resolved.`
+          : "No Google Ads account is currently connected.",
         customerIds: [],
       };
     }

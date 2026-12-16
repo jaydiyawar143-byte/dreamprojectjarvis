@@ -157,6 +157,41 @@ Plan → Explain → Confirm → Execute → Audit → Verify → Report
   Never let a requester approve their own Organization write, and never
   consume such an approval without its scope.
 
+### The Enabled / Disabled switch
+
+The contract is in [`docs/INTEGRATIONS.md`](docs/INTEGRATIONS.md), "The Enabled /
+Disabled switch"; these are the parts a change must not break.
+
+- **One table says which tools it governs.** `packages/core/src/tool-integration-state.ts`:
+  GATED, MANAGEMENT_EXEMPT and NOT_INTEGRATION_BACKED, disjoint. A tool in none
+  is allowed by the gate and fails `integration-state-coverage-s2`. A new
+  integration-backed tool is added there in the same change. Classify from what
+  the tool DOES, never from its name or prefix (the `automation.*` family is
+  split by whether it contacts n8n).
+- **Strict, never silently enabled.** The gate and the Google services read the
+  switch with `readStrict` / `enabledStrict`: no row is enabled; a corrupt value
+  or a failed read REFUSES. The lenient `get` is for status display only. Never
+  use it to decide whether something may run.
+- **One composed gate.** The shared-connection gate is asked first, the switch
+  second, in `composeToolAccessGates`, and the executor and the orchestrator
+  receive the same object (`apps/api/src/services/container.ts`). `executor.ts`
+  and `registry.ts` stay byte-pinned: never add a second gate parameter to them.
+- **Management tools are exempt.** `integration.*`, `capabilities.*` and
+  `self.describe` are never gated, or a switched-off integration could not be
+  switched back on. An explicit `enable` or `disable` always rewrites a corrupt
+  switch.
+- **Direct lookups are protected by the view, not by a new `.execute(`.** The
+  agents that run a tool past the executor (UEE-0's approved direct calls) get a
+  registry view without a switched-off integration's tools, resolved per turn.
+  Never add an `.execute(` call site to wrap them.
+- **A service that reaches a provider outside the executor asks for itself.**
+  Google write execution and the n8n library sync read the switch strictly, and
+  a chain asks again before every run and every page. They cannot recall a
+  request already sent.
+- **Nothing is cached, nothing secret is said.** A toggle takes effect on the
+  next call; a refusal is one of two fixed sentences; a log line carries ids and
+  a reason kind, never the stored value or the driver's message.
+
 ### Google scopes
 
 Progressive, always. `scopesForConnect()` cannot produce a write scope — there

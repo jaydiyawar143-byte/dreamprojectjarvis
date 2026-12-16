@@ -593,8 +593,24 @@ export function createCommandCenterRouter(
       //
       // `createdBy` rides along on each row; the client uses it to render
       // work tasks read-only rather than to decide what it is allowed to do.
-      const tasks = await deps.tasks.list(req.auth.userId, { includeCompleted });
-      ok(res, { tasks });
+      // The widget shows the SAME work totals the assistant's `task.list`
+      // carries. They come from one uncapped GROUP BY over the caller's JARVIS
+      // work, so a completed run or an UNRESOLVED outcome stays in its own
+      // state and neither becomes a PENDING task. The rows above remain the
+      // read-only visibility list; their length is a page size, not a count.
+      //
+      // Without `includeCompleted` this is the ACTIVE dashboard list. COMPLETED
+      // work is history: it is excluded by STATUS, so a completed row cannot
+      // reappear merely because an older writer left `completedAt` unset.
+      // `includeCompleted=true` remains the explicit history read.
+      const [tasks, statusCounts] = await Promise.all([
+        deps.tasks.list(req.auth.userId, {
+          includeCompleted,
+          ...(includeCompleted ? {} : { excludeStatus: "COMPLETED" as const }),
+        }),
+        deps.tasks.countByStatus(req.auth.userId, { createdBy: JARVIS_TASK_CREATOR }),
+      ]);
+      ok(res, { tasks, statusCounts });
     } catch {
       fail(res, 500, "INTERNAL_ERROR", "Could not load tasks");
     }

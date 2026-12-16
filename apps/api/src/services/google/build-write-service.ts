@@ -48,6 +48,7 @@ import {
   type GoogleConfig,
 } from "@jarvis/google-ads";
 import { DbBackedRateLimiter } from "../rate-limiter.js";
+import { createStrictEnabledReader } from "../integrations/integration-state-gate.js";
 import {
   GoogleWriteService,
   type ApprovalStorePort,
@@ -193,9 +194,7 @@ export function buildGoogleWriteService(
     rateLimiter: new DbBackedRateLimiter(input.auditLogger, "google_write"),
     approvals,
     journal,
-    integrationState: {
-      isEnabled: async (userId, integration) =>
-        (await stateRepo.get(userId, integration)).enabled,
-    },
+    // Stage 2 — strict: a corrupt value or a failed read refuses.
+    integrationState: createStrictEnabledReader(stateRepo),
   });
 }

@@ -169,6 +169,37 @@ export function looksLikeBrowsingRequest(message: string): boolean {
   );
 }
 
+/**
+ * Task management — JARVIS's OWN work-task list.
+ *
+ * A match means the user is talking about tasks JARVIS holds, not about the
+ * work a task happens to name. "Create three JARVIS work tasks: SEO Audit,
+ * Competitor Research, LeadVexo Strategy" is task management even though the
+ * titles contain marketing words. Without this tier the marketing signals
+ * below claimed that turn, the marketing agent answered it, and — holding no
+ * `task.*` tool — it substituted its campaign workspaces, which include
+ * COMPLETED ones, under the heading "Active Tasks". That was a live UAT
+ * failure, not a hypothetical.
+ *
+ * A match returns the general assistant ALONE, because it is the only agent
+ * whose policy holds `task.create`, `task.list` and `task.updateStatus`. The
+ * patterns require the word "task" (or "to-do list") beside an act of
+ * managing one, so a marketing request that only mentions "campaign",
+ * "report" or "published" is left exactly where it was.
+ */
+const TASK_MANAGEMENT_SIGNALS: RegExp[] = [
+  /\bjarvis\s+(work\s+)?tasks?\b/i,
+  /\bwork\s+tasks?\b/i,
+  /\btask[-\s]?management\b/i,
+  /\btask\.(create|list|get|updateStatus|delete)\b/i,
+  /\btasks?\s+(list|lists|queue|history|board|status|statuses)\b/i,
+  /\b(active|pending|completed?|done|failed|open|unresolved)\s+tasks?\b/i,
+  /\b(mark|set|update)\b[^.!?]*\btasks?\b[^.!?]*\b(completed?|done|pending|running|failed)\b/i,
+  /\b(mark|set|update)\b[^.!?]*\b(completed?|done|pending|running|failed)\b[^.!?]*\btasks?\b/i,
+  /\b(create|add|make|remove|delete|list|show|update|assign)\b[^.!?]{0,40}\btasks?\b/i,
+  /\bto[-\s]?do\s+list\b/i,
+];
+
 const ANALYTICS_SIGNALS: RegExp[] = [
   /\bkpi(s)?\b/i,
   /\banomal(y|ies)\b/i,
@@ -449,6 +480,23 @@ export function rankAgentCandidates(
 ): RouteCandidate[] {
   const candidates: RouteCandidate[] = [];
   const text = typeof message === "string" ? message : "";
+
+  // Task management is claimed by the one agent that holds the task tools,
+  // before any domain signal is read. The signals are about managing the task
+  // RECORD (create, list, mark complete, remove), never about the work a record
+  // names — so a title such as "SEO Audit" inside it must not hand the turn to
+  // marketing, which has no `task.*` tool and would answer with campaign
+  // workspaces instead.
+  if (matches(TASK_MANAGEMENT_SIGNALS, withoutLinks(text))) {
+    return [
+      {
+        agentId: AGENT_IDS.general,
+        domain: "general",
+        confidence: 0.9,
+        reason: "message asks to create, list or change JARVIS's own work tasks",
+      },
+    ];
+  }
 
   // Phase 15 — the marketing workspace.
   //

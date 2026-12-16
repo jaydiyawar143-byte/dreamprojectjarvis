@@ -275,7 +275,7 @@ app.use(
 }
 
 app.use("/api/v1/auth", createAuthRouter(container.authService, container.tokenService));
-app.use("/api/v1/chat", createChatRouter(container));
+app.use("/api/v1/chat", createChatRouter({ ...container, log: operationalLog }));
 app.use("/api/v1/conversations", createConversationsRouter(container));
 // Core V1 — the first persistent work primitive. Records work; runs none.
 app.use("/api/v1/tasks", createTasksRouter(container));

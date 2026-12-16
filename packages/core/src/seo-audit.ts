@@ -288,6 +288,104 @@ function collectStructuredTypes(value: unknown, into: Set<string>, depth = 0): v
 }
 
 /**
+ * The parts of a page a person reads, as plain text.
+ *
+ * This is deliberately the same tokenizer the audit uses. `web.research` hands
+ * the text to a model as untrusted evidence, so the extraction must not turn a
+ * `<script>` body into prose, and must not execute anything. It is bounded: a
+ * page that answers with megabytes contributes at most `maxChars`.
+ */
+export interface ReadablePageContent {
+  /** The document's `<title>`, when it has one. */
+  title: string | null;
+  /** Visible text with markup removed and whitespace collapsed. */
+  text: string;
+  /** True when the text was cut off at `maxChars`. */
+  truncated: boolean;
+}
+
+const READABLE_DEFAULT_MAX_CHARS = 12_000;
+const READABLE_MIN_MAX_CHARS = 200;
+const READABLE_MAX_MAX_CHARS = 200_000;
+
+/** Elements that start a new line of prose when they open or close. */
+const BLOCK_ELEMENTS: ReadonlySet<string> = new Set([
+  "address", "article", "aside", "blockquote", "br", "dd", "div", "dl", "dt",
+  "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4",
+  "h5", "h6", "header", "hr", "li", "main", "nav", "ol", "p", "pre", "section",
+  "table", "tbody", "td", "tfoot", "th", "thead", "tr", "ul",
+]);
+
+export function extractReadableContent(
+  html: string,
+  maxChars: number = READABLE_DEFAULT_MAX_CHARS
+): ReadablePageContent {
+  const limit = Number.isFinite(maxChars)
+    ? Math.max(READABLE_MIN_MAX_CHARS, Math.min(Math.floor(maxChars), READABLE_MAX_MAX_CHARS))
+    : READABLE_DEFAULT_MAX_CHARS;
+
+  let title: string | null = null;
+  let invisibleDepth = 0;
+  let out = "";
+  let truncated = false;
+
+  const append = (value: string): void => {
+    if (truncated) return;
+    // Text tokens carry their entities: `&amp;` is not evidence until it is
+    // read as `&`. Decode first, then collapse — `&nbsp;` is whitespace.
+    const text = collapse(decodeEntities(value));
+    if (text.length === 0) return;
+    const separator = out.length > 0 && !out.endsWith("\n") && !out.endsWith(" ") ? " " : "";
+    const piece = separator + text;
+    const room = limit - out.length;
+    if (piece.length >= room) {
+      out += piece.slice(0, Math.max(0, room));
+      truncated = true;
+      return;
+    }
+    out += piece;
+  };
+
+  const breakLine = (): void => {
+    if (truncated || out.length === 0 || out.endsWith("\n")) return;
+    if (out.length >= limit) {
+      truncated = true;
+      return;
+    }
+    out += "\n";
+  };
+
+  for (const token of tokenize(typeof html === "string" ? html : "")) {
+    if (token.kind === "text") {
+      if (invisibleDepth === 0) append(token.text);
+      continue;
+    }
+
+    if (token.kind === "raw") {
+      // `<title>` is the one raw element whose text is visible (in a tab),
+      // and the one piece of metadata worth returning beside the prose.
+      if (token.name === "title" && title === null) {
+        const text = collapse(decodeEntities(token.text));
+        title = text.length > 0 ? clip(text, MAX_FIELD_CHARS) : null;
+      }
+      continue;
+    }
+
+    const { name, closing } = token;
+    if (INVISIBLE_ELEMENTS.has(name)) {
+      if (closing) invisibleDepth = Math.max(0, invisibleDepth - 1);
+      else if (!token.selfClosing) invisibleDepth += 1;
+      continue;
+    }
+    // A <body> ends the head even when </head> was never written.
+    if (name === "body" && !closing) invisibleDepth = 0;
+    if (BLOCK_ELEMENTS.has(name)) breakLine();
+  }
+
+  return { title, text: out.trim(), truncated };
+}
+
+/**
  * Read what a page says about itself.
  *
  * `pageUrl` is the address the HTML came from, used only to resolve relative

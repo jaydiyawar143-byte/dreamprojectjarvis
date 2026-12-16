@@ -166,12 +166,25 @@ export class PrismaTaskRepository {
        */
       createdBy?: string;
       excludeCreatedBy?: string;
+      /**
+       * Active work only: exclude exactly one lifecycle state.
+       *
+       * `includeCompleted` is the todo surface's historical filter and keys on
+       * `completedAt`; a WORK list needs the lifecycle STATUS to be the
+       * authority. A COMPLETED row is completed whether or not an older writer
+       * stamped `completedAt`, so an active work list passes `"COMPLETED"`
+       * here and leaves PENDING, RUNNING, FAILED and UNRESOLVED untouched.
+       *
+       * Like every other option, this only NARROWS: `userId` is unconditional.
+       */
+      excludeStatus?: TaskStatus;
     } = {}
   ): Promise<TaskRecord[]> {
     return this.prisma.task.findMany({
       where: {
         userId,
         ...(options.includeCompleted ? {} : { completedAt: null }),
+        ...(options.excludeStatus !== undefined ? { status: { not: options.excludeStatus } } : {}),
         ...(options.createdBy !== undefined ? { createdBy: options.createdBy } : {}),
         ...(options.excludeCreatedBy !== undefined
           ? createdByIsNot(options.excludeCreatedBy)

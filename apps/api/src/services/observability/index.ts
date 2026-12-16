@@ -33,6 +33,15 @@ export {
   type OperationalLog,
   type LogLevel,
 } from "./operational-log.js";
+// P0 — the chat turn's one diagnostic vocabulary: classification and lines.
+export {
+  classifyChatError,
+  createOrchestrationDiagnostics,
+  writeChatDiagnostic,
+  type ChatDiagnosticEvent,
+  type ChatDiagnosticInput,
+  type ChatErrorClassification,
+} from "./chat-diagnostics.js";
 export {
   createErrorMonitor,
   logMonitorSink,

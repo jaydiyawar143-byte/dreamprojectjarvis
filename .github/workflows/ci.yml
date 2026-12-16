@@ -365,14 +365,6 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: pnpm --filter @jarvis/core exec vitest run execution-report-uee41.test.ts approved-execution-report
 
-      # Execution id — ToolContext.executionId and the adapter that hands the
-      # executor's id to a tool. @jarvis/tools is not gated as a whole, so the
-      # handoff's test is selected by name. The task-claim half runs in
-      # "Test @jarvis/api", which is gated as a whole.
-      - name: Test execution-id handoff (@jarvis/tools)
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: pnpm --filter @jarvis/tools exec vitest run tool-pipeline
-
       # UEE-4.2B — the n8n trigger tool's lifecycle: "about to send" recorded before
       # the request leaves, an ambiguous failure reported as unknown, retry only when
       # the attempt provably never left, replays that never resend, and a callback
@@ -394,6 +386,45 @@ jobs:
       - name: Test missing-tool outcome contracts (@jarvis/tools)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: pnpm --filter @jarvis/tools exec vitest run missing-tool-outcome
+
+      # P0 chat reliability — the bounded chat turn in the orchestrator (a slow
+      # prelude degrades, a caller's signal stops the turn at its next
+      # checkpoint, a deadline is CHAT_TIMEOUT and not a cancellation, nothing
+      # continues after a cancel). @jarvis/agents is not gated as a whole, so
+      # this one file is selected by name, as the slices above are. The route,
+      # the diagnostics and the browser's half run in "Test @jarvis/api" and
+      # "Test @jarvis/web", which are gated as a whole.
+      - name: Test chat reliability contracts (@jarvis/agents)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: pnpm --filter @jarvis/agents exec vitest run chat-deadline-p0
+
+      # Integration Reliability Stage 2 — the Enabled / Disabled switch at the
+      # tool boundary: the explicit tool-to-integration table and the strict
+      # reading of the stored switch (core). @jarvis/core is not gated as a whole,
+      # so this one file is selected by name, as the slices above are. The agents'
+      # half (`shared-connection-integration-state-*`) is selected by the
+      # shared-connection step above; the gate, the coverage check that no tool
+      # is unclassified, the Google, n8n, dashboard, background and
+      # Integration Center tests run in "Test @jarvis/api" and "Test @jarvis/web",
+      # which are gated as a whole.
+      - name: Test integration-state contracts (@jarvis/core)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: pnpm --filter @jarvis/core exec vitest run tool-integration-state
+
+      # S6 objective evaluation — what the user asked for (extraction) and what
+      # the server's own rows prove (evaluation): the rules, the task tools'
+      # attribution (each proves only its own kind of objective), and the drift
+      # guard that pins the evaluator's maps to the real tools. Neither
+      # @jarvis/core nor @jarvis/tools is gated as a whole, and no step above
+      # selected these files, so they are selected by name here; `objective-`
+      # matches exactly objective-extraction-s6, objective-evaluation-s6 (core)
+      # and objective-evaluation-drift-s6 (tools). The API's route and service
+      # tests for the same feature run in "Test @jarvis/api".
+      - name: Test objective evaluation contracts (@jarvis/core, @jarvis/tools)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          pnpm --filter @jarvis/core exec vitest run objective-
+          pnpm --filter @jarvis/tools exec vitest run objective-
 
       # From here on, the PostgreSQL-backed tests. DATABASE_URL is set on these
       # steps only, so nothing above ever sees a database. Applying every

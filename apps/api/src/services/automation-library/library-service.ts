@@ -104,6 +104,8 @@ import {
   LIBRARY_FAILURE_MESSAGES,
   LIBRARY_LEASE_MS,
   SHARED_INTEGRATION_CONNECTORS,
+  integrationDisabledReason,
+  integrationStateUnavailableReason,
   deriveLibraryState,
   isRetryableLibraryFailure,
   type AutomationLibraryPort,
@@ -191,6 +193,17 @@ export interface AutomationLibraryServiceDeps {
   allowlist?: LibraryAllowlistRegistry;
   /** Stage 18.3B — the one live read an approved change makes. Null or absent where n8n is not configured. */
   triggerTargets?: LibraryTriggerTargetSource | null;
+  /**
+   * Integration Reliability Stage 2 — the requester's n8n Enabled / Disabled
+   * switch, read strictly and never remembered. Asked before a sync or chain
+   * starts, before every run of a chain, and before every page a run reads, so
+   * switching n8n off stops the next external operation. It cannot recall a
+   * request already on the wire. A verdict of "unavailable" (a corrupt value or
+   * a failed read) refuses like "disabled". Absent: not asked — only for tests
+   * and callers that predate it; the composition root always supplies it.
+   * Local reads (search, status, inspect, proposals) never ask.
+   */
+  integrationSwitch?: (userId: string) => Promise<"enabled" | "disabled" | "unavailable">;
 }
 
 export interface LibrarySyncAccepted {
@@ -511,6 +524,49 @@ export class AutomationLibraryService implements AutomationLibraryPort {
     };
   }
 
+  /**
+   * Stage 2 — the requester's n8n switch, answered as a refusal or null. Asked
+   * AFTER authorization (an outsider gets the one access answer, never a state)
+   * and before anything is reserved, started or read.
+   */
+  private async switchRefusal(userId: string): Promise<{ ok: false; status: number; code: string; message: string; verdict: "disabled" | "unavailable" } | null> {
+    if (!this.deps.integrationSwitch) return null;
+    let verdict: "enabled" | "disabled" | "unavailable";
+    try {
+      verdict = await this.deps.integrationSwitch(userId);
+    } catch {
+      verdict = "unavailable";
+    }
+    if (verdict === "enabled") return null;
+    return verdict === "disabled"
+      ? { ...refuse(409, "INTEGRATION_DISABLED", integrationDisabledReason("n8n")), verdict }
+      : { ...refuse(503, "INTEGRATION_STATE_UNAVAILABLE", integrationStateUnavailableReason("n8n")), verdict };
+  }
+
+  /**
+   * The page source a run reads through, asking the switch before EVERY page —
+   * so a run, and every run of a chain, stops starting new requests to n8n once
+   * n8n is switched off. The refusal is a failure code of the run, with the
+   * pages already stored kept. A request already sent cannot be recalled.
+   */
+  private guardedPages(userId: string): LibraryPageSource {
+    const pages = this.deps.source!.pages;
+    const guard = this.deps.integrationSwitch;
+    if (!guard) return pages;
+    return {
+      fetchPage: async (input) => {
+        let verdict: "enabled" | "disabled" | "unavailable";
+        try {
+          verdict = await guard(userId);
+        } catch {
+          verdict = "unavailable";
+        }
+        if (verdict === "enabled") return pages.fetchPage(input);
+        return { ok: false, error: { code: verdict === "disabled" ? "INTEGRATION_DISABLED" : "INTEGRATION_STATE_UNAVAILABLE" } };
+      },
+    };
+  }
+
   async requestSync(
     userId: string,
     options: { restart?: boolean; via?: LibraryCaller } = {}
@@ -525,6 +581,11 @@ export class AutomationLibraryService implements AutomationLibraryPort {
     if (!this.deps.source) {
       await this.audit(userId, "sync", "failure", { reason: "not_configured", tenantId, via });
       return refuse(NOT_CONFIGURED.status, NOT_CONFIGURED.code, NOT_CONFIGURED.message);
+    }
+    const switched = await this.switchRefusal(userId);
+    if (switched) {
+      await this.audit(userId, "sync", "rejected", { reason: switched.verdict === "disabled" ? "integration_disabled" : "integration_state_unavailable", tenantId, via });
+      return refuse(switched.status, switched.code, switched.message);
     }
     const scope = this.scopeFor(tenantId);
 
@@ -573,7 +634,7 @@ export class AutomationLibraryService implements AutomationLibraryPort {
     // The run continues after the answer: a bounded run can outlast a request.
     const completion = continueLibraryRun({
       store: this.deps.store,
-      source: this.deps.source.pages,
+      source: this.guardedPages(userId),
       scope,
       runId,
       checkpoint: begun.checkpoint,
@@ -929,6 +990,11 @@ export class AutomationLibraryService implements AutomationLibraryPort {
       await this.audit(userId, "sync", "failure", { reason: "not_configured", mode: "continue", tenantId, via });
       return refuse(NOT_CONFIGURED.status, NOT_CONFIGURED.code, NOT_CONFIGURED.message);
     }
+    const switched = await this.switchRefusal(userId);
+    if (switched) {
+      await this.audit(userId, "sync", "rejected", { reason: switched.verdict === "disabled" ? "integration_disabled" : "integration_state_unavailable", mode: "continue", tenantId, via });
+      return refuse(switched.status, switched.code, switched.message);
+    }
     const scope = this.scopeFor(tenantId);
     const key = options.idempotencyKey ? { idempotencyKey: options.idempotencyKey } : {};
 
@@ -1059,6 +1125,12 @@ export class AutomationLibraryService implements AutomationLibraryPort {
         const current = this.scopeFor(access.tenantId);
         if (current.tenantId !== scope.tenantId || current.instanceKey !== scope.instanceKey) return await stop("SCOPE_CHANGED");
 
+        //    Stage 2 — and the requester has not switched n8n off since: read now,
+        //    before a run, a budget slot or a request is spent on it. A request
+        //    already sent by the run before this one cannot be recalled.
+        const switched = await this.switchRefusal(userId);
+        if (switched) return await stop(switched.verdict === "disabled" ? "INTEGRATION_DISABLED" : "INTEGRATION_STATE_UNAVAILABLE");
+
         // 3. The Organization's budget for this catalog, for every run.
         if (!slotReserved) {
           const unavailable = { allowed: false, reason: "UNAVAILABLE" as const };
@@ -1094,7 +1166,7 @@ export class AutomationLibraryService implements AutomationLibraryPort {
 
         const outcome = await continueLibraryRun({
           store,
-          source: this.deps.source.pages,
+          source: this.guardedPages(userId),
           scope,
           runId,
           checkpoint: begun.checkpoint,

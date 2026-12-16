@@ -293,6 +293,10 @@ export function productionLikeTools(): ITool[] {
     read("marketing.recommendations"),
     read("marketing.seo.audit"),
     read("marketing.competitor.analyze"),
+    // Reliability Fix 01 — public web search and page reading. READ_ONLY: it
+    // reaches the public web through the same page fetcher the marketing reads
+    // use, and it changes nothing.
+    read("web.research"),
     read("marketing.publish.prepare"),
     ownStoreWrite("marketing.campaign.create"),
     ownStoreWrite("marketing.campaign.update"),

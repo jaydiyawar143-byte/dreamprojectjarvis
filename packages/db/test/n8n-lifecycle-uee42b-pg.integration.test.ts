@@ -1,11 +1,9 @@
-import { config } from "dotenv";
-import { resolve } from "node:path";
-import { readFileSync } from "node:fs";
-config({ path: resolve(process.cwd(), "../../.env") });
-
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
 import { PrismaClient } from "@prisma/client";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { PrismaN8nRepository } from "../src/repositories/n8n-repository.js";
+import { evaluatePgTestTarget } from "./helpers/pg-test-guard.js";
 
 // ---------------------------------------------------------------------------
 // UEE-4.2B — the n8n execution lifecycle against REAL PostgreSQL.
@@ -14,18 +12,31 @@ import { PrismaN8nRepository } from "../src/repositories/n8n-repository.js";
 // only be proven by the database deciding between writers that arrive together:
 // a fake would assert its own implementation. Nothing calls n8n.
 //
-// Run against a throwaway database only (DATABASE_URL set explicitly), as the
-// other *-pg.integration suites are.
+// SAFETY: this suite runs only against an explicitly validated separate test
+// database. No .env file is loaded. Without JARVIS_REQUIRE_POSTGRES=1 it skips
+// before creating a PrismaClient or attempting any connection. With opt-in,
+// missing/unsafe targets fail before client creation; a safe but unreachable
+// target fails loudly.
 // ---------------------------------------------------------------------------
 
-const prisma = new PrismaClient();
+const target = evaluatePgTestTarget();
+let prisma: PrismaClient | undefined;
+let run = false;
 
-let dbUp = false;
-try {
-  await prisma.$queryRaw`SELECT 1`;
-  dbUp = true;
-} catch {
-  dbUp = false;
+if (target.kind === "fail") {
+  throw new Error(target.reason);
+}
+if (target.kind === "run") {
+  prisma = new PrismaClient({ datasources: { db: { url: target.databaseUrl } } });
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+    run = true;
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(
+      `JARVIS_REQUIRE_POSTGRES=1 but the validated PostgreSQL test target is unreachable: ${detail}`,
+    );
+  }
 }
 
 let userA: string | null = null;
@@ -34,7 +45,8 @@ let workflowA: string | null = null;
 let workflowB: string | null = null;
 
 async function makeUser(label: string): Promise<string> {
-  const user = await prisma.user.create({
+  const client = prisma!;
+  const user = await client.user.create({
     data: {
       email: `uee42b-${label}-${Date.now()}-${Math.random().toString(36).slice(2)}@jarvis-test.local`,
       name: `UEE-4.2B ${label}`,
@@ -46,28 +58,45 @@ async function makeUser(label: string): Promise<string> {
 }
 
 beforeAll(async () => {
-  if (!dbUp) return;
+  if (!run) return;
+  const client = prisma!;
   userA = await makeUser("a");
   userB = await makeUser("b");
-  workflowA = (await prisma.n8nWorkflow.create({ data: { userId: userA, name: "A", webhookPath: `uee42b-a-${Date.now()}` } })).id;
-  workflowB = (await prisma.n8nWorkflow.create({ data: { userId: userB, name: "B", webhookPath: `uee42b-b-${Date.now()}` } })).id;
+  workflowA = (
+    await client.n8nWorkflow.create({
+      data: { userId: userA, name: "A", webhookPath: `uee42b-a-${Date.now()}` },
+    })
+  ).id;
+  workflowB = (
+    await client.n8nWorkflow.create({
+      data: { userId: userB, name: "B", webhookPath: `uee42b-b-${Date.now()}` },
+    })
+  ).id;
 });
 
 afterAll(async () => {
-  for (const id of [userA, userB]) {
-    if (id) await prisma.user.delete({ where: { id } }).catch(() => {});
+  const client = prisma;
+  if (client) {
+    for (const id of [userA, userB]) {
+      if (id) await client.user.delete({ where: { id } }).catch(() => {});
+    }
+    await client.$disconnect();
   }
-  await prisma.$disconnect();
 });
 
 const MIN = 60_000;
 
-describe.skipIf(!dbUp)("UEE-4.2B — PrismaN8nRepository lifecycle", () => {
-  const repo = () => new PrismaN8nRepository(prisma);
+describe.skipIf(!run)("UEE-4.2B — PrismaN8nRepository lifecycle", () => {
+  const client = () => prisma!;
+  const repo = () => new PrismaN8nRepository(client());
   let counter = 0;
   const key = () => `uee42b-${Date.now()}-${++counter}`;
   let evt = 0;
-  const callback = (executionId: string, status: "success" | "error", eventId = `evt-${Date.now()}-${++evt}`) => ({
+  const callback = (
+    executionId: string,
+    status: "success" | "error",
+    eventId = `evt-${Date.now()}-${++evt}`,
+  ) => ({
     eventId,
     executionId,
     status,
@@ -78,10 +107,15 @@ describe.skipIf(!dbUp)("UEE-4.2B — PrismaN8nRepository lifecycle", () => {
   });
 
   beforeEach(async () => {
-    await prisma.n8nExecution.deleteMany({ where: { userId: { in: [userA!, userB!] } } });
+    await client().n8nExecution.deleteMany({ where: { userId: { in: [userA!, userB!] } } });
   });
 
-  const begin = (idempotencyKey = key(), userId = userA!, workflowId = workflowA!, toolExecutionId?: string) =>
+  const begin = (
+    idempotencyKey = key(),
+    userId = userA!,
+    workflowId = workflowA!,
+    toolExecutionId?: string,
+  ) =>
     repo().beginExecution({
       userId,
       workflowId,
@@ -90,15 +124,23 @@ describe.skipIf(!dbUp)("UEE-4.2B — PrismaN8nRepository lifecycle", () => {
       traceId: "trace-x",
       ...(toolExecutionId ? { toolExecutionId } : {}),
     });
-  const row = (id: string) => prisma.n8nExecution.findUniqueOrThrow({ where: { id } });
+  const row = (id: string) => client().n8nExecution.findUniqueOrThrow({ where: { id } });
   /** Pretend the run was triggered `minutes` ago. */
   const age = (id: string, minutes: number) =>
-    prisma.n8nExecution.update({ where: { id }, data: { triggeredAt: new Date(Date.now() - minutes * MIN) } });
+    client().n8nExecution.update({
+      where: { id },
+      data: { triggeredAt: new Date(Date.now() - minutes * MIN) },
+    });
 
   describe("transmitted_at: set once, immediately before dispatch", () => {
     it("a new run starts with transmitted_at NULL and records the executor's id", async () => {
       const { record } = await begin(key(), userA!, workflowA!, "tool-exec-1");
-      expect(record).toMatchObject({ status: "TRIGGERED", transmittedAt: null, timedOutAt: null, toolExecutionId: "tool-exec-1" });
+      expect(record).toMatchObject({
+        status: "TRIGGERED",
+        transmittedAt: null,
+        timedOutAt: null,
+        toolExecutionId: "tool-exec-1",
+      });
     });
 
     it("is written once, by one conditional UPDATE, even under concurrent callers", async () => {
@@ -120,7 +162,10 @@ describe.skipIf(!dbUp)("UEE-4.2B — PrismaN8nRepository lifecycle", () => {
   describe("the webhook's answer can never overwrite a newer result", () => {
     it("markTriggered after a callback leaves SUCCEEDED, the summary and the callback id alone", async () => {
       const { record } = await begin();
-      const applied = await repo().applyCallback({ ...callback(record.id, "success"), summary: "from the callback" });
+      const applied = await repo().applyCallback({
+        ...callback(record.id, "success"),
+        summary: "from the callback",
+      });
       expect(applied.applied).toBe(true);
 
       expect(await repo().markTriggered(record.id, "remote-late", "from the webhook response")).toBe(false);
@@ -136,17 +181,25 @@ describe.skipIf(!dbUp)("UEE-4.2B — PrismaN8nRepository lifecycle", () => {
     it("markTriggered on a waiting run fills the remote id and summary and changes no status", async () => {
       const { record } = await begin();
       expect(await repo().markTriggered(record.id, "remote-1", "accepted")).toBe(true);
-      expect(await row(record.id)).toMatchObject({ status: "TRIGGERED", remoteExecutionId: "remote-1", resultSummary: "accepted", completedAt: null });
+      expect(await row(record.id)).toMatchObject({
+        status: "TRIGGERED",
+        remoteExecutionId: "remote-1",
+        resultSummary: "accepted",
+        completedAt: null,
+      });
     });
 
     it.each([
       ["SUCCEEDED", async (id: string) => void (await repo().applyCallback(callback(id, "success")))],
       ["FAILED", async (id: string) => void (await repo().applyCallback(callback(id, "error")))],
-      ["TIMED_OUT", async (id: string) => {
-        await repo().markTransmitting(id);
-        await age(id, 31);
-        await repo().markTimedOut(new Date(Date.now() - 30 * MIN), 10);
-      }],
+      [
+        "TIMED_OUT",
+        async (id: string) => {
+          await repo().markTransmitting(id);
+          await age(id, 31);
+          await repo().markTimedOut(new Date(Date.now() - 30 * MIN), 10);
+        },
+      ],
     ])("markFailed cannot overwrite %s", async (state, settle) => {
       const { record } = await begin();
       await settle(record.id);
@@ -165,7 +218,10 @@ describe.skipIf(!dbUp)("UEE-4.2B — PrismaN8nRepository lifecycle", () => {
       const { record } = await begin();
       expect(await repo().markFailed(record.id, "AUTHENTICATION_REQUIRED", "rejected")).toBe(true);
       expect(await repo().markFailed(record.id, "OTHER", "again")).toBe(false);
-      expect(await row(record.id)).toMatchObject({ status: "FAILED", errorCode: "AUTHENTICATION_REQUIRED" });
+      expect(await row(record.id)).toMatchObject({
+        status: "FAILED",
+        errorCode: "AUTHENTICATION_REQUIRED",
+      });
     });
   });
 
@@ -181,7 +237,12 @@ describe.skipIf(!dbUp)("UEE-4.2B — PrismaN8nRepository lifecycle", () => {
 
       const result = await repo().applyCallback(callback(record.id, "success"));
 
-      expect(result).toMatchObject({ applied: true, status: "SUCCEEDED", reconciledFrom: "TIMED_OUT", userId: userA });
+      expect(result).toMatchObject({
+        applied: true,
+        status: "SUCCEEDED",
+        reconciledFrom: "TIMED_OUT",
+        userId: userA,
+      });
       const after = await row(record.id);
       expect(after.status).toBe("SUCCEEDED");
       expect(after.completedAt).not.toBeNull();
@@ -222,7 +283,11 @@ describe.skipIf(!dbUp)("UEE-4.2B — PrismaN8nRepository lifecycle", () => {
 
       expect((await row(done.id)).status).toBe("SUCCEEDED");
       const untouched = await row(failedRun.id);
-      expect(untouched).toMatchObject({ status: "FAILED", errorCode: "INVALID_REQUEST", callbackEventId: null });
+      expect(untouched).toMatchObject({
+        status: "FAILED",
+        errorCode: "INVALID_REQUEST",
+        callbackEventId: null,
+      });
     });
 
     it("a duplicate event id is idempotent, including against a different run", async () => {
@@ -230,15 +295,25 @@ describe.skipIf(!dbUp)("UEE-4.2B — PrismaN8nRepository lifecycle", () => {
       const two = (await begin()).record;
       const eventId = `shared-${Date.now()}`;
       expect((await repo().applyCallback(callback(one.id, "success", eventId))).applied).toBe(true);
-      expect(await repo().applyCallback(callback(one.id, "success", eventId))).toMatchObject({ applied: false, duplicate: true });
+      expect(await repo().applyCallback(callback(one.id, "success", eventId))).toMatchObject({
+        applied: false,
+        duplicate: true,
+      });
       // The same id aimed at another run is caught by the unique index, and the run is left untouched.
-      expect(await repo().applyCallback(callback(two.id, "success", eventId))).toMatchObject({ applied: false, duplicate: true });
+      expect(await repo().applyCallback(callback(two.id, "success", eventId))).toMatchObject({
+        applied: false,
+        duplicate: true,
+      });
       expect((await row(two.id)).status).toBe("TRIGGERED");
     });
 
     it("concurrent callbacks: exactly one accepted transition", async () => {
       const { record } = await begin();
-      const results = await Promise.all(Array.from({ length: 8 }, (_, i) => repo().applyCallback({ ...callback(record.id, "success"), summary: `attempt-${i}` })));
+      const results = await Promise.all(
+        Array.from({ length: 8 }, (_, i) =>
+          repo().applyCallback({ ...callback(record.id, "success"), summary: `attempt-${i}` }),
+        ),
+      );
       expect(results.filter((r) => r.applied)).toHaveLength(1);
       expect(results.filter((r) => r.duplicate)).toHaveLength(7);
       expect((await row(record.id)).status).toBe("SUCCEEDED");
@@ -256,7 +331,10 @@ describe.skipIf(!dbUp)("UEE-4.2B — PrismaN8nRepository lifecycle", () => {
     });
 
     it("an unknown run id is not found, and attribution comes from the row", async () => {
-      expect(await repo().applyCallback(callback("no-such-run", "success"))).toMatchObject({ applied: false, notFound: true });
+      expect(await repo().applyCallback(callback("no-such-run", "success"))).toMatchObject({
+        applied: false,
+        notFound: true,
+      });
       const { record } = await begin(key(), userB!, workflowB!);
       expect(await repo().applyCallback(callback(record.id, "success"))).toMatchObject({ userId: userB });
     });
@@ -291,7 +369,11 @@ describe.skipIf(!dbUp)("UEE-4.2B — PrismaN8nRepository lifecycle", () => {
 
       const moved = await repo().failUntransmitted(cutoff(), 10);
       expect(moved.map((m) => m.id)).toEqual([unsent.id]);
-      expect(await row(unsent.id)).toMatchObject({ status: "FAILED", errorCode: "NOT_SENT", transmittedAt: null });
+      expect(await row(unsent.id)).toMatchObject({
+        status: "FAILED",
+        errorCode: "NOT_SENT",
+        transmittedAt: null,
+      });
     });
 
     it("never marks a not-sent failure on a transmitted run, or touches a settled or callback-bearing run", async () => {
@@ -332,7 +414,11 @@ describe.skipIf(!dbUp)("UEE-4.2B — PrismaN8nRepository lifecycle", () => {
         await age(record.id, 60);
         ids.push(record.id);
       }
-      const batches = await Promise.all([repo().markTimedOut(cutoff(), 10), repo().markTimedOut(cutoff(), 10), repo().markTimedOut(cutoff(), 10)]);
+      const batches = await Promise.all([
+        repo().markTimedOut(cutoff(), 10),
+        repo().markTimedOut(cutoff(), 10),
+        repo().markTimedOut(cutoff(), 10),
+      ]);
       const moved = batches.flat().map((m) => m.id);
       expect(moved).toHaveLength(6);
       expect(new Set(moved).size).toBe(6);
@@ -381,7 +467,7 @@ describe.skipIf(!dbUp)("UEE-4.2B — PrismaN8nRepository lifecycle", () => {
       const kept = await row(first.id);
       expect(kept.status).toBe("FAILED");
       expect(kept.idempotencyKey).toBe(`${k}:retired:${first.id}`);
-      expect(await prisma.n8nExecution.count({ where: { userId: userA! } })).toBe(2);
+      expect(await client().n8nExecution.count({ where: { userId: userA! } })).toBe(2);
     });
 
     it("concurrent retries of one not-sent failure create exactly one new attempt", async () => {
@@ -393,21 +479,29 @@ describe.skipIf(!dbUp)("UEE-4.2B — PrismaN8nRepository lifecycle", () => {
 
       expect(results.filter((r) => r.created)).toHaveLength(1);
       expect(new Set(results.map((r) => r.record.id)).size).toBe(1);
-      expect(await prisma.n8nExecution.count({ where: { userId: userA! } })).toBe(2);
+      expect(await client().n8nExecution.count({ where: { userId: userA! } })).toBe(2);
     });
 
     it.each([
       ["TRIGGERED, transmitted", async (id: string) => void (await repo().markTransmitting(id)), "TRIGGERED"],
       ["SUCCEEDED", async (id: string) => void (await repo().applyCallback(callback(id, "success"))), "SUCCEEDED"],
-      ["FAILED after transmission", async (id: string) => {
-        await repo().markTransmitting(id);
-        await repo().markFailed(id, "INVALID_REQUEST", "rejected");
-      }, "FAILED"],
-      ["TIMED_OUT", async (id: string) => {
-        await repo().markTransmitting(id);
-        await age(id, 40);
-        await repo().markTimedOut(new Date(Date.now() - 30 * MIN), 10);
-      }, "TIMED_OUT"],
+      [
+        "FAILED after transmission",
+        async (id: string) => {
+          await repo().markTransmitting(id);
+          await repo().markFailed(id, "INVALID_REQUEST", "rejected");
+        },
+        "FAILED",
+      ],
+      [
+        "TIMED_OUT",
+        async (id: string) => {
+          await repo().markTransmitting(id);
+          await age(id, 40);
+          await repo().markTimedOut(new Date(Date.now() - 30 * MIN), 10);
+        },
+        "TIMED_OUT",
+      ],
     ])("never starts a new attempt for a run that is %s", async (_label, settle, status) => {
       const k = key();
       const first = (await begin(k)).record;
@@ -418,7 +512,7 @@ describe.skipIf(!dbUp)("UEE-4.2B — PrismaN8nRepository lifecycle", () => {
       expect(again.created).toBe(false);
       expect(again.record.id).toBe(first.id);
       expect(again.record.status).toBe(status);
-      expect(await prisma.n8nExecution.count({ where: { userId: userA! } })).toBe(1);
+      expect(await client().n8nExecution.count({ where: { userId: userA! } })).toBe(1);
     });
 
     it("a TRIGGERED run that was never transmitted is not retryable until the sweep fails it", async () => {
@@ -443,16 +537,19 @@ describe.skipIf(!dbUp)("UEE-4.2B — PrismaN8nRepository lifecycle", () => {
 
   describe("migration backfill", () => {
     it("treats every pre-existing run as transmitted, so none becomes retryable or 'provably not sent'", async () => {
-      const sql = readFileSync(resolve(process.cwd(), "prisma/migrations/20261120120000_uee42b_n8n_execution_lifecycle/migration.sql"), "utf8");
+      const sql = readFileSync(
+        resolve(process.cwd(), "prisma/migrations/20261120120000_uee42b_n8n_execution_lifecycle/migration.sql"),
+        "utf8",
+      );
       const update = sql.split("\n").find((line) => line.startsWith('UPDATE "N8nExecution"'));
       expect(update).toBeTruthy();
 
       const legacy = (await begin()).record;
       const failedLegacy = (await begin()).record;
-      await prisma.n8nExecution.update({ where: { id: failedLegacy.id }, data: { status: "FAILED" } });
+      await client().n8nExecution.update({ where: { id: failedLegacy.id }, data: { status: "FAILED" } });
       expect((await row(legacy.id)).transmittedAt).toBeNull();
 
-      await prisma.$executeRawUnsafe(update!);
+      await client().$executeRawUnsafe(update!);
 
       for (const id of [legacy.id, failedLegacy.id]) {
         const after = await row(id);

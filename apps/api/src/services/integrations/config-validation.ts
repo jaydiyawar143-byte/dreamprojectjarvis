@@ -205,6 +205,7 @@ export function maskConfig(
       // the environment on a client's behalf.
       value: !isSecret && !field.serverManaged ? (stored?.[field.name] ?? null) : null,
       serverManaged: Boolean(field.serverManaged),
+      ...(field.notApplied ? { notApplied: true } : {}),
       ...(field.help ? { help: field.help } : {}),
     };
   });

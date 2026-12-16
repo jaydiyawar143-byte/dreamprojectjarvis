@@ -51,7 +51,7 @@ const metaProvider = (over: Partial<api.CredentialProvider> = {}): api.Credentia
   ],
   status: "CONFIGURED",
   detail: "Stored and encrypted.",
-  effectiveSource: "stored (applies at next service restart)",
+  effectiveSource: "none (stored credentials are not used by Meta tools)",
   // The server sends a MASK for the secret and the real value for the id.
   values: { accessToken: MASK, adAccountId: "act_999" },
   ...over,
@@ -172,6 +172,39 @@ describe("credential center", () => {
 
     fireEvent.click(screen.getByTestId("credential-test"));
     await waitFor(() => expect(screen.getByTestId("credential-status-CONNECTED")).toBeInTheDocument());
+  });
+
+  it("a valid stored token is shown as valid but NOT used — never as connected, never as a failure", async () => {
+    mocked.testCredentials.mockResolvedValue({
+      success: true,
+      data: {
+        status: "VERIFIED_NOT_USED",
+        detail: "Your token is valid for the Meta Graph API (1 account(s) visible). JARVIS's Meta tools do not use stored credentials.",
+        checkedAt: ts(),
+      },
+      timestamp: ts(),
+    } as never);
+
+    render(<ConnectionsPage />);
+    await screen.findByTestId("credential-test");
+    fireEvent.click(screen.getByTestId("credential-test"));
+
+    await waitFor(() => expect(screen.getByTestId("credential-status-VERIFIED_NOT_USED")).toBeInTheDocument());
+    expect(screen.getByTestId("credential-status-VERIFIED_NOT_USED").textContent).toContain("not used by JARVIS");
+    expect(screen.queryByTestId("credential-status-CONNECTED")).toBeNull();
+    const message = screen.getByTestId("credential-message");
+    expect(message.textContent).toContain("do not use stored credentials");
+    // A warning, not a success and not a failure.
+    expect(message.className).toContain("amber");
+    expect(message.className).not.toContain("emerald");
+    expect(message.className).not.toContain("red");
+  });
+
+  it("never tells the person a stored credential will apply at a restart", async () => {
+    render(<ConnectionsPage />);
+    await screen.findByTestId("credential-card-meta");
+    expect(screen.getByTestId("credential-card-meta").textContent).not.toMatch(/restart/i);
+    expect(screen.getByTestId("credential-card-meta").textContent).toContain("not used by Meta tools");
   });
 
   it("shows a failing test as invalid, with the provider's own reason", async () => {

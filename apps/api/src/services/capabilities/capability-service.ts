@@ -46,6 +46,7 @@ import {
   type PermissionView,
   type ITool,
 } from "@jarvis/core";
+import { policiesOfRegisteredAgents } from "./capability-registry.js";
 
 /** The subset of ToolRegistry this service needs. Narrow, so tests can fake it. */
 export interface ToolRegistryPort {
@@ -69,11 +70,13 @@ export interface CapabilityDeps {
   toolRegistry: ToolRegistryPort;
   integrations: IntegrationStateReader;
   /**
-   * Tool ids any agent is allowed to call. A registered tool no policy grants
-   * is unreachable, and reporting it as a capability would promise something
-   * no conversation can actually trigger.
+   * Tool ids an agent REGISTERED in this process is allowed to call. A
+   * registered tool no registered agent grants is unreachable, and reporting it
+   * as a capability would promise something no conversation can actually
+   * trigger. A function is read each time a report is built, because agents
+   * register after this service is constructed (`allowedToolIdsOfRegisteredAgents`).
    */
-  allowedToolIds: ReadonlySet<string>;
+  allowedToolIds: ReadonlySet<string> | (() => ReadonlySet<string>);
   /**
    * S8.7 — what a tool's runtime has observed since it was registered, read
    * only: fixed wording for a tool that is unavailable right now, or null. It
@@ -81,6 +84,20 @@ export interface CapabilityDeps {
    * one. Absent: presentation is exactly as before.
    */
   runtimeUnavailable?: (toolId: string) => { reason: string; requiredAction: string } | null;
+}
+
+/**
+ * The tool ids the agents registered in this process may call: the union of
+ * their policies' allowlists. An agent with a compiled-in policy and no
+ * registration holds nothing, and an agent registered with no policy grants
+ * nothing (`policiesOfRegisteredAgents`, the same reading the UEE-2 catalogue
+ * uses). Null — no agent registry yet — is no agents.
+ */
+export function allowedToolIdsOfRegisteredAgents(
+  agents: Parameters<typeof policiesOfRegisteredAgents>[0] | null
+): ReadonlySet<string> {
+  if (!agents) return new Set();
+  return new Set(policiesOfRegisteredAgents(agents).flatMap((policy) => [...policy.allowedTools]));
 }
 
 // ---------------------------------------------------------------------------
@@ -231,12 +248,14 @@ export class CapabilityService {
     const byId = new Map<string, IntegrationView>(integrations.map((i) => [i.id, i]));
 
     const capabilities: CapabilityView[] = [];
+    const allowedToolIds =
+      typeof this.deps.allowedToolIds === "function" ? this.deps.allowedToolIds() : this.deps.allowedToolIds;
 
     // --- registered tools ---------------------------------------------------
     for (const tool of this.deps.toolRegistry.getAll()) {
       // A registered tool no agent may call cannot be triggered by any
       // conversation, so listing it would promise something unreachable.
-      if (!this.deps.allowedToolIds.has(tool.id)) continue;
+      if (!allowedToolIds.has(tool.id)) continue;
 
       // Integration management is how you FIX a disconnected provider. Listing
       // it as a capability is correct and useful, but it is never gated on the

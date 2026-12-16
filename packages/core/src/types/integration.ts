@@ -151,6 +151,13 @@ export interface IntegrationFieldSpec {
    * changed through the API. Rendered read-only; rejected by `configure`.
    */
   serverManaged?: boolean;
+  /**
+   * Stage 1 (integration reliability) — true when a value saved in this field
+   * is stored but NOT read by anything that runs: no tool, provider or health
+   * check consumes it. It is reported to the client so a stored value is never
+   * presented as active runtime configuration.
+   */
+  notApplied?: boolean;
 }
 
 /**
@@ -173,6 +180,8 @@ export interface IntegrationFieldState {
   /** Non-secret values only. Always null when `kind === "secret"`. */
   value: string | null;
   serverManaged: boolean;
+  /** True when the value is stored but not used by any runtime code path. */
+  notApplied?: boolean;
   help?: string;
 }
 
@@ -330,7 +339,21 @@ export interface IntegrationView {
 
   /** Which management verbs are meaningful for this integration right now. */
   supportedCommands: IntegrationCommand[];
+
+  /**
+   * Integration Reliability Stage 2 — present (true) only when the Enabled /
+   * Disabled switch is stored in a form that cannot be read. Tools for this
+   * integration are refused while it is true (never treated as enabled), so a
+   * client must show STATUS UNAVAILABLE rather than a state, and offer the
+   * repair: `enable` rewrites the stored switch as valid and enabled.
+   * Absent otherwise.
+   */
+  stateUnreadable?: boolean;
 }
+
+/** What the Integration Center says while the switch cannot be read. Fixed; nothing stored appears in it. */
+export const INTEGRATION_STATE_UNREADABLE_DETAIL =
+  "Status unavailable: JARVIS cannot read whether this integration is switched on, so it is not being used. Choose Repair to switch it on again — the connection and its credentials are kept.";
 
 // ---------------------------------------------------------------------------
 // Audit

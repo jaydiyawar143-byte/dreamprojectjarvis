@@ -86,6 +86,7 @@ const BEFORE_PUBLISHING = [
   "",
   "=== THE WORKSPACE IS JARVIS'S OWN RECORD ===",
   "A campaign workspace is a place in JARVIS. Creating one does NOT create a campaign in Meta or Google Ads, and spends nothing.",
+  "A campaign workspace is not a JARVIS work task. The task list belongs to the assistant, not to you: never present campaign workspaces, whatever their status, as 'active tasks' or as a queue of work still to do.",
   "A content item on the calendar is a plan. Saving one publishes nothing. A date on the calendar is when it is planned for — nothing runs automatically on that date.",
   "Find a campaign or an item with the list tools before acting on it. Use the ids those tools return; never make one up.",
   "",

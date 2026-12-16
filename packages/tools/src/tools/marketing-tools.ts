@@ -335,7 +335,8 @@ export class MarketingCampaignListTool extends MarketingTool {
       MARKETING_TOOL_IDS.campaignList,
       "List campaign workspaces",
       "List the user's campaign workspaces in JARVIS. Use it to find a campaign before planning content, reporting or anything else that names one. " +
-        "These are JARVIS workspaces, not Meta or Google Ads campaigns — for those, use the ad platform's own tools.",
+        "It returns every workspace that is not archived, whatever its status — PLANNING, ACTIVE, PAUSED and COMPLETED alike — so it is a workspace browser, " +
+        "not an active-task list or a queue of work still to do. These are JARVIS workspaces, not Meta or Google Ads campaigns — for those, use the ad platform's own tools.",
       [{ name: "includeArchived", type: "boolean", description: "Also show archived workspaces. Default false.", required: false }, PROJECT_PARAM],
       marketing
     );

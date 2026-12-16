@@ -28,12 +28,13 @@
 //
 // A NOTE ON META AND WHAT "APPLIES" MEANS. The agent tool registry binds Meta
 // credentials from process.env ONCE, when the container is constructed (see
-// createMetaToolRegistry in services/container.ts). Credentials saved here are
-// stored encrypted and can be genuinely verified against the Graph API, but the
-// running agent keeps using the server-configured account until the service is
-// restarted. That is reported in `effectiveSource` rather than glossed over —
-// re-binding a global, approval-gated tool registry per request is a change to
-// the write-authorization path, which is out of scope for a UI sprint.
+// createMetaToolRegistry in services/container.ts), and nothing ever reads the
+// credentials saved here — not after a restart either. They are stored
+// encrypted and can be genuinely verified against the Graph API, but they are
+// NOT what the tools run on. That is reported in `effectiveSource` and in the
+// test result (VERIFIED_NOT_USED, never CONNECTED) rather than glossed over —
+// wiring per-user credentials into a global, approval-gated tool registry is a
+// change to the write-authorization path, and is a separate, owner-decided stage.
 // ---------------------------------------------------------------------------
 
 import { Router } from "express";
@@ -49,6 +50,7 @@ import { sharedConnectorFor } from "@jarvis/core";
 import { sharedConnectionGrantsFor } from "@jarvis/security";
 import { createAuthMiddleware, type AuthenticatedRequest } from "../middleware/auth.js";
 import type { Container } from "../services/container.js";
+import { META_STORED_NOT_USED } from "../services/integration-registry.js";
 
 /** What the UI renders in place of a stored secret. Never a real prefix. */
 const MASK = "••••••••••••";
@@ -86,7 +88,7 @@ const PROVIDERS: ProviderSpec[] = [
     label: "Meta Ads",
     kind: "form",
     description:
-      "Marketing API access for campaign reads and approval-gated budget and status writes.",
+      "Marketing API access for campaign reads and approval-gated budget and status writes. JARVIS's Meta tools run on the connection the server is configured with; credentials saved here can be tested but are not used by them.",
     testable: true,
     fields: [
       {
@@ -94,7 +96,7 @@ const PROVIDERS: ProviderSpec[] = [
         label: "Access Token",
         kind: "secret",
         required: true,
-        help: "A Marketing API user or system-user token with ads_read.",
+        help: "A Marketing API user or system-user token with ads_read. Stored and testable; not used by JARVIS's Meta tools.",
       },
       {
         name: "adAccountId",
@@ -368,8 +370,11 @@ export function createCredentialsRouter(
     // Phase 17 (L11) — the deployment's Meta credential is mentioned only to
     // the Organization that owns it. To anyone else this deployment has none:
     // they see exactly what they would see on one without it.
+    // Asked whether or not this caller stored credentials of their own: what the
+    // Meta tools run on is the deployment's connection, so the answer to "what
+    // is in use" depends on this standing, never on what was stored.
     const envPresent = Boolean(process.env.META_ACCESS_TOKEN && process.env.META_AD_ACCOUNT_ID);
-    const envStanding = !stored && envPresent ? await standingOn(userId, spec.id) : "none";
+    const envStanding = envPresent ? await standingOn(userId, spec.id) : "none";
     const envConfigured = envPresent && envStanding !== "none";
 
     return {
@@ -385,20 +390,20 @@ export function createCredentialsRouter(
       detail: !stored
         ? envConfigured
           ? envStanding === "full"
-            ? "Running from server environment credentials. Save your own to override at the next restart."
+            ? "Meta tools run on the server's environment credentials. Credentials saved here are not used by JARVIS's Meta tools."
             : "Uses your organization's shared Meta connection. An owner or admin of your organization can test it."
           : "No credentials stored."
         : missing.length > 0
           ? `Missing: ${missing.map((f) => f.label).join(", ")}`
-          : "Stored and encrypted. Use Test Connection to verify.",
-      // Honest about what the RUNNING agent is using, which is not necessarily
-      // what is stored here — see the file header.
-      effectiveSource: stored
-        ? "stored (applies at next service restart)"
-        : envConfigured
-          ? envStanding === "full"
-            ? "server environment"
-            : "your organization"
+          : `Stored and encrypted. Use Test Connection to verify the token. ${META_STORED_NOT_USED}`,
+      // Honest about what the RUNNING agent is using, which is never what is
+      // stored here — see the file header.
+      effectiveSource: envConfigured
+        ? envStanding === "full"
+          ? "server environment"
+          : "your organization"
+        : stored
+          ? "none (stored credentials are not used by Meta tools)"
           : "none",
       values,
     };
@@ -509,7 +514,8 @@ export function createCredentialsRouter(
       });
 
       // The cheapest call that actually proves the token is valid and has the
-      // read scope. A 200 here is the ONLY thing that produces "CONNECTED".
+      // read scope. It proves the STORED token — and nothing runs on a stored
+      // token, so a 200 here is "valid, not used", never "CONNECTED".
       const result = await provider.getAdAccounts({ limit: 1 });
       const accounts = Array.isArray(result) ? result : (result as { data?: unknown[] })?.data ?? [];
 
@@ -521,8 +527,8 @@ export function createCredentialsRouter(
       });
 
       ok(res, {
-        status: "CONNECTED",
-        detail: `Credentials verified against the Meta Graph API. ${accounts.length} account(s) visible.`,
+        status: "VERIFIED_NOT_USED",
+        detail: `Your token is valid for the Meta Graph API (${accounts.length} account(s) visible). ${META_STORED_NOT_USED}`,
         checkedAt: new Date().toISOString(),
       });
     } catch (error) {

@@ -184,6 +184,10 @@ export function createTasksRouter(container: Container): Router {
       // tasks are in each state, counted in the database and independent of
       // both the cap and the `status` filter. A page that says "N running"
       // reads `statusCounts`, never the length of `tasks`.
+      //
+      // With no `status` this is the ACTIVE queue: COMPLETED work is history
+      // and is returned only by `?status=COMPLETED`. Its total still arrives
+      // in `statusCounts`, so history is never hidden, only not listed.
       const [tasks, statusCounts] = await Promise.all([
         container.taskService.listTasks(userId, {
           ...(parsed.success ? { status: parsed.data } : {}),

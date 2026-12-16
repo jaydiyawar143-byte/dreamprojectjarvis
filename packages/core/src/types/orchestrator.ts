@@ -78,7 +78,28 @@ export interface IToolApprovalService {
 export interface OrchestratorConfig {
   maxToolExecutions?: number;
   maxOrchestrationDepth?: number;
+  /**
+   * P0 — how long one turn may take, end to end.
+   *
+   * Declared since the first version and never read: the turn had no bound at
+   * all. It is now the orchestrator's own bound, checked between phases, and it
+   * is what turns a stalled dependency into a `CHAT_TIMEOUT` a person can act
+   * on. Defaults to `DEFAULT_CHAT_TURN_TIMEOUT_MS`.
+   */
   defaultTimeoutMs?: number;
+  /**
+   * P0 — how much of the turn the pre-model prelude may spend.
+   *
+   * Separate from the turn bound because the two failures are different: a slow
+   * prelude should cost retrieved context, not the answer. Defaults to
+   * `DEFAULT_CHAT_PRELUDE_TIMEOUT_MS`.
+   */
+  preludeTimeoutMs?: number;
+  /**
+   * P0 — where a bounded turn reports what happened to it. Absent: nothing is
+   * recorded, which is exactly how this behaved before.
+   */
+  diagnostics?: OrchestrationDiagnostics;
   /**
    * Memory for recall. If undefined, memory is disabled.
    *
@@ -178,6 +199,16 @@ export interface OrchestratorConfig {
    * tool still check. Absent: not asked.
    */
   accessGate?: ToolAccessGate;
+  /**
+   * Integration Reliability Stage 2 — the integration-STATE gate alone (the
+   * same one `accessGate` composes after the shared-connection gate), asked once
+   * per integration per turn to learn which tools an agent's view must leave
+   * out because the user switched their integration off, or its state could not
+   * be verified. Kept separate so a role or ownership refusal is never mistaken
+   * for a switch. Absent: no tool is withheld from an agent's view (the
+   * executor's own check still applies to everything the model proposes).
+   */
+  integrationStateGate?: ToolAccessGate;
 }
 
 /**
@@ -195,9 +226,56 @@ export interface ISkillContextProvider {
 // IOrchestrator
 // ---------------------------------------------------------------------------
 
+/**
+ * P0 — the per-turn options the chat route passes in.
+ *
+ * `signal` lets the caller stop the turn. The orchestrator checks it between
+ * phases rather than mid-call, because the model and provider clients it drives
+ * are not all cancellation-aware: what CAN be stopped is the next model call,
+ * the next tool round and the post-turn memory extraction. Anything already
+ * in flight when the signal fires finishes, and its result is discarded — that
+ * is the documented limit, not an oversight.
+ */
+export interface OrchestrationOptions {
+  signal?: AbortSignal;
+}
+
+/**
+ * P0 — where a bounded turn reports what happened to it.
+ *
+ * A port rather than a logger: `@jarvis/agents` must not know how this
+ * deployment writes a log line. The API implements this over its operational
+ * log, so a turn's failure reaches the same place as every other operational
+ * event, correlated by the `traceId` the chat route already minted.
+ *
+ * Every field here is an identifier or a stable classification. No message, no
+ * prompt, no parameter and no credential is passed, because the caller cannot
+ * be trusted to keep one out of a log line it never sees.
+ */
+export interface OrchestrationDiagnostics {
+  /** The prelude ran past its bound and the turn continued without it. */
+  preludeTimedOut?(input: {
+    traceId: string;
+    conversationId?: string;
+    timeoutMs: number;
+  }): void;
+  /** The turn failed. `errorClass` is a stable classification, never prose. */
+  turnFailed?(input: {
+    traceId: string;
+    conversationId?: string;
+    agentId?: string;
+    stage: "selection" | "prelude" | "agent" | "tools" | "unknown";
+    errorClass: string;
+    errorName?: string;
+    aborted: boolean;
+  }): void;
+}
+
 export interface IOrchestrator {
   process(
     request: JarvisRequest,
-    context: SessionContext
+    context: SessionContext,
+    /** P0 — optional so every existing caller and test double still type-checks. */
+    options?: OrchestrationOptions
   ): Promise<JarvisResponse>;
 }

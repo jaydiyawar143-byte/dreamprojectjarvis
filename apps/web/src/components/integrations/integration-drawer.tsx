@@ -526,6 +526,14 @@ function SecretSafeField({
         </div>
       )}
 
+      {field.notApplied && (
+        <p
+          data-testid={`config-not-applied-${field.name}`}
+          className="text-xs leading-relaxed text-amber-300/90"
+        >
+          Not used by JARVIS — saved for reference only.
+        </p>
+      )}
       {field.help && <p className="text-xs leading-relaxed text-sys-dim">{field.help}</p>}
     </div>
   );

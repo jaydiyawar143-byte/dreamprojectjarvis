@@ -57,6 +57,12 @@ export interface CreateTaskRequest {
 export interface ListTasksOptions {
   status?: TaskStatus;
   limit?: number;
+  /**
+   * Include completed work in an unfiltered list. Defaults to false: the task
+   * list is the ACTIVE queue, and a completed task is history. A caller that
+   * wants the history asks for `status: "COMPLETED"` explicitly.
+   */
+  includeCompleted?: boolean;
 }
 
 export interface TaskServiceDeps {
@@ -130,10 +136,15 @@ export class TaskService {
   /**
    * A user's tasks.
    *
-   * With no status filter this includes completed ones, because the caller
-   * asked for the task list and a finished task is part of it. The existing
-   * todo surfaces keep their own default (outstanding only); that behaviour is
-   * untouched.
+   * With no status filter this is the ACTIVE work queue: PENDING, RUNNING,
+   * FAILED and UNRESOLVED. COMPLETED work is history and is deliberately not
+   * part of an active list, so it is excluded by STATUS rather than by trusting
+   * `completedAt` alone. A caller that wants the history asks for
+   * `status: "COMPLETED"` explicitly — the same filter answers "what did you
+   * finish?" without putting finished work back in the active queue.
+   *
+   * The existing todo surfaces keep their own default (outstanding only); that
+   * behaviour is untouched.
    */
   async listTasks(userId: string, options: ListTasksOptions = {}): Promise<TaskRecord[]> {
     // Core V1.1 — WORK only, selected positively rather than inferred.
@@ -147,10 +158,16 @@ export class TaskService {
         createdBy: JARVIS_TASK_CREATOR,
       });
     }
-    // Completed work stays listed: "what did you finish?" is a question this
-    // surface has to be able to answer.
+    const includeHistory = options.includeCompleted === true;
     return this.deps.tasks.list(userId, {
+      // Work is filtered by STATUS. At the repository, `includeCompleted`
+      // keys on `completedAt`, which is the TODO surface's rule; letting it
+      // also narrow work would hide an active row that an older writer
+      // stamped, so it is always lifted here and COMPLETED is excluded by
+      // status instead. Only COMPLETED history is removed from the active
+      // queue — PENDING, RUNNING, FAILED and UNRESOLVED stay.
       includeCompleted: true,
+      ...(includeHistory ? {} : { excludeStatus: "COMPLETED" as const }),
       limit: options.limit ?? 50,
       createdBy: JARVIS_TASK_CREATOR,
     });

@@ -39,7 +39,7 @@ import { createAuthMiddleware, type AuthenticatedRequest } from "../middleware/a
 import type { Container } from "../services/container.js";
 import { metaAvailability } from "../services/tenancy/meta-ads-access.js";
 import { PrismaRecommendationRepository, prisma } from "@jarvis/db";
-import type { Role, ToolExecutionResult } from "@jarvis/core";
+import { recogniseIntegrationStateRefusal, type Role, type ToolExecutionResult } from "@jarvis/core";
 
 // ---------------------------------------------------------------------------
 // Tool allow-list
@@ -310,6 +310,11 @@ export function createDashboardRouter(
   function statusForToolFailure(code: string): number {
     if (code === "FORBIDDEN") return 403;
     if (code === "APPROVAL_REQUIRED") return 403;
+    // Integration Reliability Stage 2 — a switched-off integration is a state the
+    // user can change (409), and one that could not be verified is the server's
+    // to fix (503). Neither is a permission problem, and neither is an upstream outage.
+    if (code === "INTEGRATION_DISABLED") return 409;
+    if (code === "INTEGRATION_STATE_UNAVAILABLE") return 503;
     return 502;
   }
 
@@ -318,6 +323,18 @@ export function createDashboardRouter(
     // A denial is not an outage, and must not be reported as one. Read-only
     // tools should never reach an approval state at all; if one somehow does,
     // it is surfaced rather than silently rendered as missing data.
+    // Stage 2 first: the integration-state gate also answers `permission_denied`,
+    // with one of two fixed sentences. Reading that as "not authorized" would
+    // send the user to the wrong place. Exact sentences only — any other
+    // denial keeps the ordinary handling below.
+    const stateRefusal = result.status === "permission_denied" ? recogniseIntegrationStateRefusal(result.error) : null;
+    if (stateRefusal) {
+      return {
+        ok: false,
+        code: stateRefusal.kind === "disabled" ? "INTEGRATION_DISABLED" : "INTEGRATION_STATE_UNAVAILABLE",
+        message: result.error as string,
+      };
+    }
     if (result.status === "permission_denied") {
       return { ok: false, code: "FORBIDDEN", message: "Not authorized to access this ad account" };
     }

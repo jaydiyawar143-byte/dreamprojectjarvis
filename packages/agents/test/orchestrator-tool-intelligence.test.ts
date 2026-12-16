@@ -537,7 +537,7 @@ describe("Phase 6.5: Orchestrator Tool Intelligence Integration", () => {
           message: {
             role: "assistant",
             content: "Keep going",
-            toolCalls: [{ id: `call-${callCount}`, name: "loop", arguments: {} }],
+            toolCalls: [{ id: `call-${callCount}`, name: "loop", arguments: { attempt: callCount } }],
           },
           finishReason: "tool_calls",
           model: "mock",

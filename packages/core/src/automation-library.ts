@@ -80,7 +80,11 @@ export type LibraryFailureCode =
   | "SCAN_TOO_LONG"
   | "LEASE_LOST"
   | "INTERRUPTED"
-  | "PERSISTENCE_FAILED";
+  | "PERSISTENCE_FAILED"
+  // Integration Reliability Stage 2 — the requester switched n8n off, or the
+  // switch could not be verified, before a page was read. Not retryable.
+  | "INTEGRATION_DISABLED"
+  | "INTEGRATION_STATE_UNAVAILABLE";
 
 /**
  * Fixed sentences. A provider's own error text never reaches a run, a log or a
@@ -101,6 +105,10 @@ export const LIBRARY_FAILURE_MESSAGES: Readonly<Record<LibraryFailureCode, strin
   LEASE_LOST: "Another run took over this library while this one was working. Its pages are kept.",
   INTERRUPTED: "The run stopped without finishing — the server restarted or lost contact with it. The next run continues from its last stored page.",
   PERSISTENCE_FAILED: "A page could not be stored. Nothing from it was recorded; the next run reads it again.",
+  INTEGRATION_DISABLED:
+    "n8n was switched off, so no further page was read. The pages already read are kept; switch n8n back on and run it again to continue. A request already sent to n8n may still finish.",
+  INTEGRATION_STATE_UNAVAILABLE:
+    "Whether n8n is switched on could not be verified, so no further page was read. The pages already read are kept.",
 };
 
 /** What the library as a whole looks like to a reader. */
@@ -326,6 +334,12 @@ export function classifyLibraryFetchFailure(
   context: { cursorSent: boolean }
 ): LibraryFailureCode {
   switch (error.code) {
+    // Not provider errors: the server's own switch refused the page before any
+    // request was made (library-service `guardedPages`).
+    case "INTEGRATION_DISABLED":
+      return "INTEGRATION_DISABLED";
+    case "INTEGRATION_STATE_UNAVAILABLE":
+      return "INTEGRATION_STATE_UNAVAILABLE";
     case "AUTHENTICATION_REQUIRED":
     case "AUTHORIZATION_FAILED":
       return "PROVIDER_AUTH_FAILED";
@@ -624,6 +638,9 @@ export type LibraryChainStopCode =
   | "BUDGET_UNAVAILABLE"
   | "AUTHORIZATION_CHANGED"
   | "AUTHORIZATION_UNAVAILABLE"
+  // Integration Reliability Stage 2 — checked before every run, like authorization.
+  | "INTEGRATION_DISABLED"
+  | "INTEGRATION_STATE_UNAVAILABLE"
   | "SCOPE_CHANGED"
   | "SYNC_ALREADY_RUNNING"
   | "RUN_FAILED"
@@ -642,6 +659,9 @@ export const LIBRARY_CHAIN_STOP_MESSAGES: Readonly<Record<LibraryChainStopCode, 
   AUTHORIZATION_CHANGED:
     "The person who started the chain may no longer synchronize this library, so it stopped. Its place is kept.",
   AUTHORIZATION_UNAVAILABLE: "Organization access could not be verified, so the chain stopped. Its place is kept.",
+  INTEGRATION_DISABLED:
+    "n8n was switched off, so the chain stopped and started no further run. Its place is kept. A request already sent to n8n may still finish.",
+  INTEGRATION_STATE_UNAVAILABLE: "Whether n8n is switched on could not be verified, so the chain stopped. Its place is kept.",
   SCOPE_CHANGED:
     "The n8n connection now belongs to another organization or another instance, so the chain stopped and read nothing more.",
   SYNC_ALREADY_RUNNING: "Another synchronization of this library started, so the chain stopped.",

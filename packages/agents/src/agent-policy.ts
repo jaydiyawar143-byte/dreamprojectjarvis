@@ -26,6 +26,7 @@ import {
   MARKETING_WORKSPACE_TOOL_IDS,
   MCP_MANIFEST,
   mcpReadToolIds,
+  WEB_RESEARCH_TOOL_IDS,
 } from "@jarvis/core";
 
 // ---------------------------------------------------------------------------
@@ -331,6 +332,20 @@ export const MCP_READ_TOOLS: readonly string[] = mcpReadToolIds(MCP_MANIFEST);
 export const MARKETING_READ_TOOLS: readonly string[] = MARKETING_READ_TOOL_IDS;
 export const MARKETING_WORKSPACE_TOOLS: readonly string[] = MARKETING_WORKSPACE_TOOL_IDS;
 export const MARKETING_RESEARCH_TOOLS: readonly string[] = MARKETING_RESEARCH_TOOL_IDS;
+
+/**
+ * Reliability Fix 01 — public web research.
+ *
+ * The general assistant is the routing fallback: "look this up", "what does
+ * their official site say" and every question the router cannot place arrive
+ * here, so this is the agent that must be able to search. The marketing agent
+ * gets it too because page research is its work. It is READ_ONLY and reaches
+ * the web only through `PublicPageFetcher`, so the same navigation policy and
+ * the same `BROWSER_ENABLED` switch apply. Registration is still conditional
+ * on that switch (the container), which is why the id is also named in the
+ * switched-off map there.
+ */
+export const WEB_RESEARCH_TOOLS: readonly string[] = WEB_RESEARCH_TOOL_IDS;
 export const MARKETING_PUBLISH_TOOLS: readonly string[] = MARKETING_PUBLISH_TOOL_IDS;
 
 // ---------------------------------------------------------------------------
@@ -390,6 +405,10 @@ const GENERAL_POLICY = policy({
     ...MARKETING_READ_TOOLS,
     ...MARKETING_WORKSPACE_TOOLS,
     ...MARKETING_RESEARCH_TOOLS,
+    // Reliability Fix 01 — "look it up on the web" is an unrouted request, so
+    // it lands on the fallback agent. Without this grant the tool could exist
+    // in the registry and still be refused for the one agent that needs it.
+    ...WEB_RESEARCH_TOOLS,
   ],
   requiredPermissions: ["read"],
   writesRequireApproval: true,
@@ -598,6 +617,7 @@ const MARKETING_POLICY = policy({
     ...MARKETING_READ_TOOLS,
     ...MARKETING_WORKSPACE_TOOLS,
     ...MARKETING_RESEARCH_TOOLS,
+    ...WEB_RESEARCH_TOOLS,
     ...MARKETING_PUBLISH_TOOLS,
     ...META_READ_TOOLS,
     ...INTEGRATION_READ_TOOLS,
@@ -732,16 +752,28 @@ export function resolveAllowedToolId(
  */
 export function scopedToolRegistry(
   registry: ToolRegistry,
-  allowed: readonly string[]
+  allowed: readonly string[],
+  /**
+   * Integration Reliability Stage 2 — registry ids to leave out of THIS view
+   * because the user's switch for their integration is off or unverifiable.
+   * `get` answers undefined for them, which is how the two agents that look a
+   * tool up directly (they run it past the executor) are kept from reaching a
+   * provider; `getAll` omits them so the model is not offered them either. The
+   * set is computed per turn by the orchestrator. Absent: nothing is withheld.
+   */
+  withheld?: ReadonlySet<string>
 ): ToolRegistry {
   return {
     get(toolId: string): ITool | undefined {
       const resolved = resolveAllowedToolId(toolId, allowed);
       if (resolved === null) return undefined;
+      if (withheld?.has(resolved)) return undefined;
       return registry.get(resolved);
     },
     getAll(): ITool[] {
-      return registry.getAll().filter((t) => isToolAllowed(t.id, allowed));
+      return registry
+        .getAll()
+        .filter((t) => isToolAllowed(t.id, allowed) && !withheld?.has(t.id));
     },
   };
 }

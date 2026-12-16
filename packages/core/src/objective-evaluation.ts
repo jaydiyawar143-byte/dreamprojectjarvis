@@ -203,6 +203,111 @@ export const INTEGRATION_TOOL_COMMAND: Readonly<Record<string, IntegrationComman
  */
 export const TASK_STORE_WRITE_TOOLS: readonly string[] = Object.freeze(["task.create", "task.updateStatus"]);
 
+/**
+ * ATTRIBUTION ONLY. The Task Engine's own tools belong to no skill on purpose
+ * (`SKILL_UNLISTED_TOOLS`: JARVIS's work queue is not the user's to-do list), so
+ * `skillForToolId` answers undefined for them and rule A1 below can never match
+ * one to an objective that names "task". With two or more objectives of one
+ * class the single-objective fallback (A2) is off too, and a legitimate
+ * `task.list` or `task.create` became ATTRIBUTION_AMBIGUOUS.
+ *
+ * This says which skill an objective's WORDS name when it is about these tools.
+ * It is consulted by `attribute()` and nowhere else: it does not change what a
+ * tool is, which skill a catalogue lists, what an agent may call or what any
+ * briefing says, and it is not a grant of anything. Exactly these four ids —
+ * a tool not named here keeps the behaviour it had (an unlisted tool is not
+ * attributed by skill). Pinned against the real tools in
+ * packages/tools/test/objective-evaluation-drift-s6.test.ts.
+ */
+export const OBJECTIVE_ATTRIBUTION_SKILL_FOR_UNLISTED_TOOLS: Readonly<Record<string, string>> = Object.freeze({
+  "task.create": "productivity",
+  "task.get": "productivity",
+  "task.list": "productivity",
+  "task.updateStatus": "productivity",
+});
+
+/** The skill id an attempt's tool is attributed under, or "" when none — which matches no objective. */
+function attributionSkillOf(toolId: string): string {
+  const skill = skillForToolId(toolId)?.id;
+  if (skill) return skill;
+  return Object.prototype.hasOwnProperty.call(OBJECTIVE_ATTRIBUTION_SKILL_FOR_UNLISTED_TOOLS, toolId)
+    ? OBJECTIVE_ATTRIBUTION_SKILL_FOR_UNLISTED_TOOLS[toolId]!
+    : "";
+}
+
+/**
+ * ATTRIBUTION ONLY, and the half that keeps the skill mapping above honest.
+ *
+ * A skill says what an objective is ABOUT; it cannot say which tool proves it.
+ * "Create a task, then mark it COMPLETED" has two write objectives about the
+ * same skill, and a successful `task.create` is evidence for the first and for
+ * nothing about the second. Each task tool therefore proves one KIND of
+ * objective, by its own id:
+ *
+ *   task.create        a write whose order is to create
+ *   task.updateStatus  a write whose order is to change a status
+ *   task.list          a retrieval
+ *   task.get           a retrieval of one task's details
+ *
+ * The objective's kind is read from its own words by fixed rules. A tool whose
+ * kind does not fit an objective is never evidence for it: not by skill (A1),
+ * not by being the only objective of its class (A2). Exactly these four ids;
+ * pinned against the real tools in the tools package's drift test.
+ */
+export type TaskToolIntent = "create" | "status" | "list" | "detail";
+
+export const OBJECTIVE_TASK_TOOL_INTENT: Readonly<Record<string, TaskToolIntent>> = Object.freeze({
+  "task.create": "create",
+  "task.updateStatus": "status",
+  "task.list": "list",
+  "task.get": "detail",
+});
+
+const CREATE_ORDER = /\b(?:create|make|add|new|generate|build|set\s+up|banao|bana\s+do|bana\s+de)\b/i;
+const STATUS_ORDER = /\b(?:mark|update|change|move|set|complete|completed|finish|finished|close|closed|reopen|cancel|resume|start|done)\b/i;
+const DETAIL_REQUEST =
+  /\b(?:details?|info|information|describe|description|status\s+of|progress\s+of|that\s+task|this\s+task|the\s+(?:first|last|latest|newest|oldest)\s+task|task\s+(?:id|#))\b/i;
+
+/**
+ * What a write objective orders: the EARLIEST of its creation and status verbs
+ * decides, so "Create a task to update the pricing sheet" creates and "Mark the
+ * first newly created task as COMPLETED" changes a status ("created" is not the
+ * word "create"). A tie ("set up …") is a creation. Neither verb: unknown.
+ */
+function writeOrderOf(text: string): "create" | "status" | null {
+  const create = text.search(CREATE_ORDER);
+  const status = text.search(STATUS_ORDER);
+  if (create < 0 && status < 0) return null;
+  return create >= 0 && (status < 0 || create <= status) ? "create" : "status";
+}
+
+type IntentFit =
+  /** Not a task tool: no intent applies, and the existing rules decide. */
+  | "unmapped"
+  | "match"
+  /** Provably another kind of objective's evidence. Never this one's, and not an open question either. */
+  | "mismatch"
+  /** Cannot be told from the objective's words. Not evidence, and still an open question. */
+  | "unknown";
+
+function intentFit(toolId: string, objective: Objective): IntentFit {
+  if (!Object.prototype.hasOwnProperty.call(OBJECTIVE_TASK_TOOL_INTENT, toolId)) return "unmapped";
+  const intent = OBJECTIVE_TASK_TOOL_INTENT[toolId]!;
+  switch (intent) {
+    case "list":
+      return objective.evidenceClass === "RETRIEVE" ? "match" : "mismatch";
+    case "detail":
+      if (objective.evidenceClass !== "RETRIEVE") return "mismatch";
+      return DETAIL_REQUEST.test(objective.text) ? "match" : "unknown";
+    default: {
+      if (objective.evidenceClass !== "EXTERNAL_WRITE") return "mismatch";
+      const order = writeOrderOf(objective.text);
+      if (order === null) return "unknown";
+      return order === intent ? "match" : "mismatch";
+    }
+  }
+}
+
 // Each closed enum as a complete key set: the compiler rejects a missing or an
 // extra member, so these cannot drift from the union they mirror.
 const GOOGLE_TASK_STATUS: Record<GoogleTaskStatus, true> = {
@@ -444,6 +549,7 @@ const ATTEMPT_KINDS = new Set<EvidenceFactKind>([
 
 interface Context {
   facts: readonly EvidenceFact[];
+  objectives: readonly Objective[];
   order: ReadonlyMap<string, number>;
   attempts: readonly EvidenceFact[];
   providers: readonly EvidenceFact[];
@@ -466,6 +572,19 @@ function sideOf(ctx: Context, fact: EvidenceFact): Side | null {
  * side is its own. A tool the registry does not know is never attributed.
  * `others` are the attempts that could have been this objective's but are not
  * attributable to it.
+ *
+ * A task tool must also FIT the objective (`intentFit`), under A1 and A2 alike:
+ * a `task.create` is not evidence for "mark it COMPLETED", however many
+ * objectives share the skill or the class. An attempt that provably belongs to
+ * another kind of objective is left out of `others` too — it is not an open
+ * question about this one — so a status update that never ran is NOT_ATTEMPTED,
+ * not ambiguous. An attempt whose fit cannot be told stays in `others`.
+ *
+ * A3, for objectives that name no skill ("update IT from PENDING to RUNNING"):
+ * a mapped task tool may be attributed only when it fits this objective and no
+ * other objective in the request. That keeps a uniquely identifiable pronoun
+ * update attributable without letting one `task.updateStatus` prove two status
+ * orders — or a creation, or a read.
  */
 function attribute(
   objective: Objective,
@@ -476,15 +595,29 @@ function attribute(
     const s = sideOf(ctx, f);
     return s !== null && (side === "ANY" || s === side);
   });
+  const fits = (f: EvidenceFact): boolean => {
+    const fit = intentFit(f.toolId!, objective);
+    return fit === "unmapped" || fit === "match";
+  };
 
   let mine =
     objective.skills.length > 0
-      ? onSide.filter((f) => objective.skills.includes(skillForToolId(f.toolId!)?.id ?? ""))
+      ? onSide.filter((f) => objective.skills.includes(attributionSkillOf(f.toolId!)) && fits(f))
       : [];
-  if (mine.length === 0 && ctx.classCount.get(objective.evidenceClass) === 1) mine = onSide;
+  if (mine.length === 0 && ctx.classCount.get(objective.evidenceClass) === 1) mine = onSide.filter(fits);
+
+  // A3 — a no-skill objective is identifiable only by a UNIQUE task-tool fit.
+  // Counting the other objectives keeps a shared tool in `others`, not `mine`.
+  if (mine.length === 0 && objective.skills.length === 0) {
+    const uniqueFit = (fact: EvidenceFact): boolean =>
+      intentFit(fact.toolId!, objective) === "match" &&
+      ctx.objectives.filter((o) => intentFit(fact.toolId!, o) === "match").length === 1;
+    mine = onSide.filter((f) => fits(f) && uniqueFit(f));
+  }
 
   const others = ctx.attempts.filter((f) => {
     if (mine.includes(f)) return false;
+    if (intentFit(f.toolId!, objective) === "mismatch") return false;
     const s = sideOf(ctx, f);
     return s === null || side === "ANY" || s === side;
   });
@@ -740,6 +873,7 @@ function contextFor(
   const verdicts = facts.filter((f) => f.kind === "TURN_VERDICT");
   return {
     facts,
+    objectives,
     order: new Map(facts.map((f, i) => [f.ref, i])),
     attempts,
     providers: facts.filter((f) => f.kind === "PROVIDER_RESULT"),

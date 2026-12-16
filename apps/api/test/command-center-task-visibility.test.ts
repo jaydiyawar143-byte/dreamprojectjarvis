@@ -78,12 +78,35 @@ function makeStore() {
 
     async list(
       userId: string,
-      options: { includeCompleted?: boolean; excludeCreatedBy?: string } = {}
+      options: {
+        includeCompleted?: boolean;
+        excludeStatus?: TaskRecord["status"];
+        excludeCreatedBy?: string;
+      } = {}
     ) {
       return [...rows.values()]
         .filter((r) => r.userId === userId)
         .filter((r) => (options.includeCompleted ? true : r.completedAt === null))
+        .filter((r) =>
+          options.excludeStatus === undefined ? true : r.status !== options.excludeStatus
+        )
         .filter((r) => creatorAllows(r, options.excludeCreatedBy));
+    },
+
+    async countByStatus(userId: string, options: { createdBy?: string } = {}) {
+      const counts = {
+        PENDING: 0,
+        RUNNING: 0,
+        COMPLETED: 0,
+        FAILED: 0,
+        UNRESOLVED: 0,
+      } as Record<TaskRecord["status"], number>;
+      for (const row of rows.values()) {
+        if (row.userId !== userId) continue;
+        if (options.createdBy !== undefined && row.createdBy !== options.createdBy) continue;
+        counts[row.status] += 1;
+      }
+      return counts;
     },
 
     async updateOwned(
@@ -249,6 +272,59 @@ describe("GET /command-center/tasks — JARVIS work is visible", () => {
     // A finished run is the thing worth seeing, and the client asks for it.
     const all = await call(h.router, "get", "/tasks?includeCompleted=true");
     expect(titles(all)).toEqual(["COMPLETED", "FAILED", "PENDING", "RUNNING"]);
+  });
+
+  it("hides COMPLETED work by STATUS, even when completedAt was never stamped", async () => {
+    // The reason the active filter keys on `status` and not `completedAt`:
+    // a row can be COMPLETED with no stamp, and it must still be history.
+    const h = harness();
+    h.store.seed({
+      title: "Done, legacy stamp",
+      createdBy: JARVIS_TASK_CREATOR,
+      status: "COMPLETED",
+      completedAt: null,
+    });
+
+    expect(titles(await call(h.router, "get", "/tasks"))).toEqual([]);
+    expect(titles(await call(h.router, "get", "/tasks?includeCompleted=true"))).toEqual([
+      "Done, legacy stamp",
+    ]);
+  });
+
+  it("carries the same uncapped work totals the assistant quotes, not the listed rows", async () => {
+    const h = harness();
+    for (let i = 0; i < 8; i += 1) {
+      h.store.seed({ title: `Pending ${i}`, createdBy: JARVIS_TASK_CREATOR });
+    }
+    for (let i = 0; i < 4; i += 1) {
+      h.store.seed({
+        title: `Done ${i}`,
+        createdBy: JARVIS_TASK_CREATOR,
+        status: "COMPLETED",
+        completedAt: new Date(),
+      });
+    }
+    h.store.seed({
+      title: "Needs checking",
+      createdBy: JARVIS_TASK_CREATOR,
+      status: "UNRESOLVED",
+    });
+    h.store.seed({ title: "Buy milk" });
+    h.store.seed({ title: "Someone else's work", userId: "user-bob", createdBy: JARVIS_TASK_CREATOR });
+
+    const res = await call(h.router, "get", "/tasks?includeCompleted=true");
+
+    expect(res.status).toBe(200);
+    expect(res.body.data.statusCounts).toEqual({
+      PENDING: 8,
+      RUNNING: 0,
+      COMPLETED: 4,
+      FAILED: 0,
+      UNRESOLVED: 1,
+    });
+    // The list still carries both halves for read visibility; the totals do
+    // not become "13 pending" and do not absorb the unresolved row.
+    expect(res.body.data.tasks).toHaveLength(14);
   });
 
   it("still scopes to the caller — visibility widened, ownership did not", async () => {

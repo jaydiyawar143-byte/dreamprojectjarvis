@@ -97,7 +97,11 @@ export function IntegrationCard({
   onGrantWrite,
   onToggleEnabled,
 }: IntegrationCardProps) {
-  const health = HEALTH[integration.health];
+  // Stage 2 — a switch that cannot be read is neither "enabled" nor "disabled":
+  // the server refuses the integration's tools, so the card says so instead of
+  // showing a state. "Repair" sends `enable`, which rewrites the switch.
+  const unreadable = integration.stateUnreadable === true;
+  const health = unreadable ? { tone: "danger" as Tone, label: "Status unavailable" } : HEALTH[integration.health];
   const can = (command: string) => integration.supportedCommands.includes(command as never);
 
   const disabled = integration.connection === "DISABLED";
@@ -126,7 +130,7 @@ export function IntegrationCard({
   return (
     <Panel
       data-testid={`integration-card-${integration.id}`}
-      data-health={integration.health}
+      data-health={unreadable ? "STATUS_UNAVAILABLE" : integration.health}
       data-connection={integration.connection}
       title={integration.name}
       description={integration.subtitle}
@@ -326,14 +330,14 @@ export function IntegrationCard({
           {/* Disable, not disconnect. Switching off keeps the credential, so
               turning it back on needs no second consent round trip — which is
               what most people actually mean by "turn it off". */}
-          {can(disabled ? "enable" : "disable") && (
+          {can(disabled || unreadable ? "enable" : "disable") && (
             <Button
               data-testid={`integration-toggle-${integration.id}`}
               variant="secondary"
-              onClick={() => onToggleEnabled(disabled)}
+              onClick={() => onToggleEnabled(disabled || unreadable)}
               disabled={busy}
             >
-              {disabled ? "Enable" : "Disable"}
+              {unreadable ? "Repair" : disabled ? "Enable" : "Disable"}
             </Button>
           )}
         </div>

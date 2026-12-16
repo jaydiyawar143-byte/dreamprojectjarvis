@@ -34,7 +34,7 @@ vi.mock("@jarvis/core", async (importOriginal) => {
 
 import { MCP_MANIFEST, mcpFailure, type JarvisRequest, type ToolExecutionResult } from "@jarvis/core";
 import { AGENT_POLICIES } from "@jarvis/agents";
-import { PrismaAuditRepository } from "@jarvis/db";
+import { PrismaAuditRepository, PrismaIntegrationStateRepository } from "@jarvis/db";
 import { getContainer, getMcpConnections, resetContainer } from "../src/services/container.js";
 import { startScriptedOpenAI, type ScriptedOpenAI } from "./helpers/scripted-openai.js";
 
@@ -90,6 +90,11 @@ beforeEach(() => {
   resetContainer();
   upstream.chats.length = 0;
   executions = [];
+  // Stage 2 — `mcp.*` tools are governed by the user's MCP switch, read strictly
+  // from the database, and this suite has none (a closed port). A read that
+  // fails REFUSES — correctly — so the switch is stubbed as "no state recorded",
+  // exactly as the audit repository is stubbed below.
+  vi.spyOn(PrismaIntegrationStateRepository.prototype, "enabledStrict").mockResolvedValue("enabled");
   vi.spyOn(PrismaAuditRepository.prototype, "create").mockImplementation(
     async (entry) => ({ ...entry, id: "audit", timestamp: new Date() }) as never
   );

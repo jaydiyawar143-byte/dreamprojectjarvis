@@ -12,6 +12,8 @@ export * from "./surface-registry.js";
 export * from "./surface-intent.js";
 export * from "./surface-decision.js";
 export * from "./types/errors.js";
+// P0 — the bounded chat turn: defaults, the outcome of a deadline, the race.
+export * from "./chat-deadline.js";
 // R-26 / R-27 — shared by the model-provider adapters.
 export * from "./provider-retry.js";
 export * from "./provider-circuit-breaker.js";
@@ -119,6 +121,9 @@ export * from "./types/task.js";
 // becomes an office event.
 export * from "./office-stream.js";
 export * from "./capability-catalog.js";
+// Integration Reliability Stage 2 — which tools an integration's Enabled /
+// Disabled switch governs, and the strict reading of that switch.
+export * from "./tool-integration-state.js";
 // Skill System V1 — the outcome layer. Metadata only: a skill names an outcome
 // and the tools behind it, and is executed the way everything else is, through
 // the planner and ToolExecutor. There is deliberately no skill runtime.
@@ -240,6 +245,9 @@ export * from "./marketing-report.js";
 export * from "./marketing-recommendations.js";
 export * from "./speech-preparation.js";
 export * from "./tool-failure-classifier.js";
+// Reliability Fix 01 — the public web research tool's name and its honest
+// switched-off sentence. Pure data: no registration and no network here.
+export * from "./web-research.js";
 export * from "./integration-health-snapshot.js";
 export * from "./log-hash.js";
 export * from "./utils/mask-identifier.js";

@@ -27,7 +27,16 @@
 // through to the existing path.
 // ---------------------------------------------------------------------------
 
-import { JARVIS_TASK_CREATOR, type InputMode, type Role } from "@jarvis/core";
+import {
+  JARVIS_TASK_CREATOR,
+  maskIdentifiersInText,
+  reportApprovedExecution,
+  type InputMode,
+  type RiskLevel,
+  type Role,
+  type ToolExecutionResult,
+} from "@jarvis/core";
+import { sanitizeToolResult } from "@jarvis/tools";
 import type { TaskService } from "./task-service.js";
 import type { TaskPlannerService } from "./task-planner-service.js";
 import type { TaskExecutionService } from "./task-execution-service.js";
@@ -64,8 +73,16 @@ export interface WorkTurnResult {
   taskId: string;
   /** Present when a plan was produced, executable or not. */
   plan?: { executable: boolean; toolId?: string; reason: string };
-  /** Present only when something actually ran. */
-  execution?: { toolId: string; status: string };
+  /**
+   * Present only when something actually ran. `executionId` is the id the task
+   * row and the `tool.execute` audit row carry, so the reply can be correlated.
+   */
+  execution?: { toolId: string; status: string; executionId?: string };
+  /**
+   * Present only for a CONFIRMED success of a READ_ONLY tool: what it returned,
+   * secret-redacted and identifier-masked. Never the tool's metadata.
+   */
+  result?: { toolId: string; data: unknown };
   /** Present when the task was scheduled instead of run. */
   scheduledAt?: string;
 }
@@ -83,9 +100,33 @@ export interface TaskConversationDeps {
    * desk. Plan-only work is not assigned — nothing is committed to run.
    */
   assignAgent?: (toolId: string) => string | null;
+  /**
+   * The registry's declared risk for a tool id. Only a READ_ONLY tool's result
+   * is shown in the reply. Absent, or an unknown id: no result is shown, which
+   * is how this service behaved before.
+   */
+  toolRisk?: (toolId: string) => RiskLevel | undefined;
 }
 
 const MAX_TITLE = 200;
+/** How much of a result the reply may carry. Longer results are cut, and say so. */
+const MAX_RESULT_TEXT = 4000;
+
+/**
+ * What a confirmed read returned, made safe to show: secrets redacted
+ * (`sanitizeToolResult`), identifiers masked, and the text bounded. Only the
+ * tool's `data` is read; its metadata never reaches the reply.
+ */
+function shownReadResult(execution: ToolExecutionResult): { data: unknown; text: string } | null {
+  const data = execution.result?.data;
+  if (data === undefined || data === null) return null;
+  const sanitized = sanitizeToolResult({ success: true, data });
+  if (!sanitized.result.success) return null;
+  const safeData: unknown = JSON.parse(maskIdentifiersInText(JSON.stringify(sanitized.result.data)));
+  const full = JSON.stringify(safeData, null, 2);
+  const text = full.length > MAX_RESULT_TEXT ? `${full.slice(0, MAX_RESULT_TEXT)}\n[...truncated]` : full;
+  return { data: safeData, text };
+}
 
 export class TaskConversationService {
   constructor(private readonly deps: TaskConversationDeps) {}
@@ -233,16 +274,59 @@ export class TaskConversationService {
     // the executor may have refused it for permission or approval, which is a
     // FAILED task and a message that says why.
     const succeeded = outcome.task.status === "COMPLETED";
+    const execution = {
+      toolId: plan.toolId,
+      status: outcome.execution.status,
+      executionId: outcome.execution.executionId,
+    };
+    const planView = { executable: true, toolId: plan.toolId, reason: plan.reason };
+
+    // What happened, from the executor's own result — the same helper the
+    // confirmation routes use. The risk is the registry's, never the model's.
+    const risk = this.deps.toolRisk?.(plan.toolId);
+    const report = reportApprovedExecution(outcome.execution, { id: plan.toolId, ...(risk ? { risk } : {}) });
+
+    if (succeeded) {
+      // A confirmed read: show what it returned. Anything else (a write, an
+      // unknown risk, no data) keeps the one-line answer.
+      const shown = risk === "READ_ONLY" && report.verified ? shownReadResult(outcome.execution) : null;
+      return {
+        message: shown
+          ? `Done — I ran ${plan.toolId} for "${task.title}". It returned:\n${shown.text}`
+          : `Done — I ran ${plan.toolId} for "${task.title}".`,
+        taskId: task.id,
+        plan: planView,
+        execution,
+        ...(shown ? { result: { toolId: plan.toolId, data: shown.data } } : {}),
+      };
+    }
+
+    // Not done. An outcome nobody can state, or one still open, is neither a
+    // success nor a plain failure, and is said as such.
+    if (report.state === "uncertain") {
+      return {
+        message: `I ran ${plan.toolId} for "${task.title}", but I cannot tell whether it completed, so I have not reported it as done. Check before trying again.`,
+        taskId: task.id,
+        plan: planView,
+        execution,
+      };
+    }
+    if (report.state === "pending") {
+      return {
+        message: `I started ${plan.toolId} for "${task.title}", but it has not confirmed that it finished, so I have not reported it as done.`,
+        taskId: task.id,
+        plan: planView,
+        execution,
+      };
+    }
 
     return {
-      message: succeeded
-        ? `Done — I ran ${plan.toolId} for "${task.title}".`
-        : `I tried to run ${plan.toolId} for "${task.title}", but it did not complete: ${
-            outcome.task.error ?? "no reason was recorded"
-          }`,
+      message: `I tried to run ${plan.toolId} for "${task.title}", but it did not complete: ${
+        outcome.task.error ?? "no reason was recorded"
+      }`,
       taskId: task.id,
-      plan: { executable: true, toolId: plan.toolId, reason: plan.reason },
-      execution: { toolId: plan.toolId, status: outcome.execution.status },
+      plan: planView,
+      execution,
     };
   }
 }

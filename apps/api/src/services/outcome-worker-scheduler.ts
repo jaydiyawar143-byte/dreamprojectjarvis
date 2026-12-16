@@ -25,7 +25,7 @@
 // ---------------------------------------------------------------------------
 
 import { randomUUID } from "node:crypto";
-import { type ShutdownLifecycle, OutcomeWorker } from "@jarvis/core";
+import { INTEGRATION_IDS, integrationDisabledReason, type ShutdownLifecycle, OutcomeWorker } from "@jarvis/core";
 
 export type OutcomeWorkerSchedulingLog = (
   level: "info" | "warn",
@@ -59,6 +59,18 @@ export interface OutcomeWorkerScheduler {
 
 const SWEEP_RISK = "EXTERNAL_SIDE_EFFECT" as const;
 
+/**
+ * The integration a worker error names as switched off — only when the error
+ * ENDS with that integration's fixed refusal sentence, so no other error is
+ * ever taken for an expected one.
+ */
+function switchedOffIntegrationOf(error: string): string | null {
+  for (const integration of INTEGRATION_IDS) {
+    if (error.endsWith(integrationDisabledReason(integration))) return integration;
+  }
+  return null;
+}
+
 const defaultLog: OutcomeWorkerSchedulingLog = (level, event, meta) => {
   console.log(JSON.stringify({ level, event, ...(meta ?? {}) }));
 };
@@ -74,6 +86,8 @@ export function startOutcomeWorkerSweep(
   let inFlight: Promise<void> | null = null;
   let sweepSeq = 0;
   let unsubscribe: (() => void) | null = null;
+  /** What the last sweep reported about switched-off integrations; "" when none. */
+  let lastSwitchedOffSignature = "";
 
   const settleSweep = async (seq: number): Promise<void> => {
     const startedAt = Date.now();
@@ -91,11 +105,41 @@ export function startOutcomeWorkerSweep(
         revisionCount: result.revisionCount,
         failedCount: result.failedCount,
       });
-      if (result.errors.length > 0) {
+      // Integration Reliability Stage 2 — a measurement that needs an
+      // integration the user switched off is EXPECTED to be refused, and is
+      // retried every sweep until it is switched back on. Logging the same
+      // refusal as a warning each sweep would bury real failures, so it is
+      // reported once per change (and again when the set changes or returns).
+      // Every other error — including "could not be verified", which is a
+      // corrupt value or a failed read — is still a warning on every sweep.
+      const switchedOff = new Set<string>();
+      const genuine: string[] = [];
+      let switchedOffCount = 0;
+      for (const error of result.errors) {
+        const integration = switchedOffIntegrationOf(error);
+        if (integration) {
+          switchedOff.add(integration);
+          switchedOffCount += 1;
+        } else {
+          genuine.push(error);
+        }
+      }
+      const signature = switchedOffCount === 0 ? "" : `${[...switchedOff].sort().join(",")}:${switchedOffCount}`;
+      if (signature !== lastSwitchedOffSignature) {
+        if (signature !== "") {
+          log("info", "outcome_worker_sweep_integration_switched_off", {
+            sweep: seq,
+            integrations: [...switchedOff].sort(),
+            skippedCount: switchedOffCount,
+          });
+        }
+        lastSwitchedOffSignature = signature;
+      }
+      if (genuine.length > 0) {
         log("warn", "outcome_worker_sweep_errors", {
           sweep: seq,
-          errorCount: result.errors.length,
-          errors: result.errors.slice(0, 20),
+          errorCount: genuine.length,
+          errors: genuine.slice(0, 20),
         });
       }
     } catch (err) {

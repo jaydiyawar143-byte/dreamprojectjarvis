@@ -26,6 +26,7 @@
 // ---------------------------------------------------------------------------
 
 import type { PrismaClient } from "@prisma/client";
+import { parseIntegrationStateStrict, type IntegrationStateReading } from "@jarvis/core";
 
 /** Namespaced so these rows can never collide with a credential or a setting. */
 const KEY_PREFIX = "integration_state:";
@@ -82,6 +83,31 @@ export class PrismaIntegrationStateRepository {
       where: { userId_key: { userId, key: settingKey(integration) } },
     });
     return parse(row?.value ?? null);
+  }
+
+  /**
+   * STRICT read, for an enforcement point (Integration Reliability Stage 2).
+   *
+   *   no row, or an empty value   → "absent"   (enabled by default)
+   *   a valid enabled / disabled  → that
+   *   anything unreadable         → "corrupt"  (the caller must refuse)
+   *
+   * A database error is NOT caught: it propagates, and the caller must treat a
+   * state it could not read as a refusal. `get` is unchanged — it degrades a
+   * corrupt value to enabled, which is right for a status page and wrong for a
+   * gate, so the two are different methods on purpose.
+   */
+  async readStrict(userId: string, integration: string): Promise<IntegrationStateReading> {
+    const row = await this.prisma.userSetting.findUnique({
+      where: { userId_key: { userId, key: settingKey(integration) } },
+    });
+    return parseIntegrationStateStrict(row?.value ?? null);
+  }
+
+  /** `readStrict` collapsed to the one question a service asks. Throws on a database error. */
+  async enabledStrict(userId: string, integration: string): Promise<"enabled" | "disabled" | "corrupt"> {
+    const reading = await this.readStrict(userId, integration);
+    return reading.status === "absent" ? "enabled" : reading.status;
   }
 
   /** Every integration's state for one user, keyed by integration id. */

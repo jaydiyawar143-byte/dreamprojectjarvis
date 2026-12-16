@@ -77,8 +77,22 @@ const ACTION_VERBS =
  * to be told, not ordering the write. Checked BEFORE the imperative test so
  * the new tell/show/update/do verbs never demote these to ACTION.
  */
-const INFO_FRAMING =
-  /\b(?:tell|show|brief|update|inform|notify|explain|describe)\s+(?:me|us)\b|\b(?:do|could|would|will)\s+(?:you|i|we|they)\s+(?:know|have|need|want)\b|\bhow\s+(?:do|does|can|could|would|should|to)\b/i;
+/**
+ * "Tell/show/brief… me" — a request to BE TOLD something. It frames the clause
+ * it sits in and nothing else: "Create a task, then show me all tasks" asks for
+ * a write and a read, and the read must not veto the write.
+ */
+const INFO_FRAMING_ME = /\b(?:tell|show|brief|update|inform|notify|explain|describe)\s+(?:me|us)\b/i;
+
+/**
+ * Knowledge and instruction framings ("do you know…", "how do I…", "how to…").
+ * These govern the WHOLE message: "tell me how to create a task and add a
+ * note" asks how to do both, and no part of it is an order.
+ */
+const INFO_FRAMING_OTHER =
+  /\b(?:do|could|would|will)\s+(?:you|i|we|they)\s+(?:know|have|need|want)\b|\bhow\s+(?:do|does|can|could|would|should|to)\b/i;
+
+const INFO_FRAMING = new RegExp(`${INFO_FRAMING_ME.source}|${INFO_FRAMING_OTHER.source}`, "i");
 
 /**
  * A write verb in IMPERATIVE POSITION — the strongest instruction signal.
@@ -176,14 +190,80 @@ const HAS_TARGET = new RegExp(
   "i"
 );
 
+export interface WriteIntentOptions {
+  /**
+   * The tool the model proposed. It never loosens a verdict. It only narrows
+   * the one new path: a clause counts for this tool only when it is about the
+   * tool's subject ("task" for `task.create`), so one instruction in a message
+   * does not authorize every other write the model happens to propose.
+   */
+  toolId?: string;
+}
+
+/** Clause boundaries: sentence punctuation, line breaks, commas and the usual conjunctions. */
+const CLAUSE_BOUNDARY = /[.!?;]\s+|\r?\n+|,\s*|\s+(?:and|then|also|plus|aur|phir|fir)\s+/i;
+
+function splitClauses(text: string): string[] {
+  return text
+    .split(CLAUSE_BOUNDARY)
+    .map((clause) => clause.trim())
+    .filter((clause) => clause.length > 0);
+}
+
+const ACTION_VERB_SET: ReadonlySet<string> = new Set(ACTION_VERBS.split("|"));
+/** Words in a tool id that name a platform, not a subject. */
+const PLATFORM_WORDS: ReadonlySet<string> = new Set(["meta", "google"]);
+
+/** The subject words of a tool id: `task.updateStatus` -> task, status. Verbs and platforms are not subjects. */
+function toolSubjects(toolId: string): string[] {
+  return toolId
+    .replace(/([a-z0-9])([A-Z])/g, "$1.$2")
+    .split(/[._-]+/)
+    .map((word) => word.toLowerCase())
+    .filter((word) => word.length > 1 && !ACTION_VERB_SET.has(word) && !PLATFORM_WORDS.has(word));
+}
+
+const mentions = (text: string, word: string): boolean => new RegExp(`\\b${word}s?\\b`, "i").test(text);
+const PRONOUN_TARGET = /\b(?:it|this|that|them|these|those)\b/i;
+
+/**
+ * An instruction the "show/tell me" framing did not govern: some clause that is
+ * not itself so framed is a hard instruction with a target, and nothing in the
+ * unframed text hedges it. With a tool named, that clause must be about the
+ * tool — by its subject word, or by a bare pronoun ("mark it completed") when
+ * the message names the subject somewhere.
+ */
+function hasIndependentInstruction(message: string, toolId?: string): boolean {
+  const clauses = splitClauses(message);
+  const unframed = clauses.filter((clause) => !INFO_FRAMING_ME.test(clause));
+  // Nothing was framed (the phrase straddles a separator), or nothing is left.
+  if (unframed.length === 0 || unframed.length === clauses.length) return false;
+  if (HEDGE.test(unframed.join(". "))) return false;
+
+  const subjects = toolId ? toolSubjects(toolId) : null;
+  if (subjects !== null && subjects.length === 0) return false;
+
+  return unframed.some((clause) => {
+    const instructs =
+      WRITE_IMPERATIVE.test(clause) ||
+      HINGLISH_IMPERATIVE.test(clause) ||
+      (REQUEST_OPENER.test(clause) && ACTION_VERB_ANYWHERE.test(clause));
+    if (!instructs || !HAS_TARGET.test(clause)) return false;
+    if (subjects === null) return true;
+    if (subjects.some((word) => mentions(clause, word))) return true;
+    return PRONOUN_TARGET.test(clause) && subjects.some((word) => mentions(message, word));
+  });
+}
+
 /**
  * Classify whether a chat message instructs the given side-effecting action.
  *
  * `message` is the ORIGINAL user turn, verbatim — never the composed prompt
- * passed to the model and never a string the model generated. `toolId` is
- * carried for audit/reporting context only; it does not influence the verdict.
+ * passed to the model and never a string the model generated. `options.toolId`
+ * can only NARROW the one clause-scoped path (see `WriteIntentOptions`): it
+ * never turns a refusal into an ACTION that the message alone would not allow.
  */
-export function classifyWriteIntent(message: string): WriteIntentVerdict {
+export function classifyWriteIntent(message: string, options: WriteIntentOptions = {}): WriteIntentVerdict {
   const trimmed = message.trim();
   if (trimmed.length === 0) return { verdict: "INFO", reason: "irrelevant" };
 
@@ -207,7 +287,16 @@ export function classifyWriteIntent(message: string): WriteIntentVerdict {
   // Information-request framings beat a coincidental verb: the user asked to
   // be TOLD about something ("tell me about the campaign", "how do I change
   // the budget?", "do you know…"). Answer, do not act.
+  //
+  // Only the "show/tell me" kind is scoped to its own clause. When the message
+  // ALSO carries an independent, unframed, unhedged instruction with a target —
+  // and, where the caller names the tool, one that is about that tool — the
+  // instruction stands and only the framed clause is a question. Every other
+  // veto (a hedge, "how to…", a missing target) still applies to the whole.
   if (INFO_FRAMING.test(trimmed)) {
+    if (!INFO_FRAMING_OTHER.test(trimmed) && hasIndependentInstruction(trimmed, options.toolId)) {
+      return { verdict: "ACTION" };
+    }
     return { verdict: "INFO", reason: "question" };
   }
 

@@ -196,14 +196,36 @@ describe("S4 — earlier tool results stay available", () => {
   // -------------------------------------------------------------------------
 
   describe("C. orchestration depth is still 5", () => {
-    it("refuses a sixth round", async () => {
-      for (let i = 0; i < 8; i++) provider.pushToolCall("meta.insights", {}, `c${i}`);
+    it("ends with an incomplete answer after the fifth round", async () => {
+      for (let i = 0; i < 8; i++) provider.pushToolCall("meta.insights", { round: i }, `c${i}`);
 
       const res = await run();
 
       expect(res.success).toBe(false);
-      expect(res.error?.message).toContain("Orchestration depth limit exceeded");
+      expect(res.error?.message).toContain("Turn stopped before final verification");
+      expect(res.data?.message).toContain("five-round limit");
+      expect(res.data?.metadata).toMatchObject({ incompleteTurn: true, reason: "DEPTH_LIMIT" });
       expect(provider.requests).toHaveLength(5);
+    });
+
+    it("stops before executing a repeated tool round with no progress", async () => {
+      provider
+        .pushToolCall("meta.insights", {}, "c1")
+        .pushToolCall("meta.insights", {}, "c2")
+        .pushText("done");
+
+      const res = await run();
+
+      expect(res.success).toBe(false);
+      expect(res.data?.message).toContain("stopped before final verification");
+      expect(res.data?.metadata).toMatchObject({
+        incompleteTurn: true,
+        reason: "NO_PROGRESS",
+        repeatedToolCount: 1,
+      });
+      // The second model call proposed the repeat; nothing was executed after it.
+      expect(provider.requests).toHaveLength(2);
+      expect(executor.requests).toHaveLength(1);
     });
   });
 
@@ -216,9 +238,9 @@ describe("S4 — earlier tool results stay available", () => {
           role: "assistant" as const,
           content: "",
           toolCalls: [
-            { id: `a${n}`, name: "meta.insights", arguments: {} },
-            { id: `b${n}`, name: "meta.analyze", arguments: {} },
-            { id: `c${n}`, name: "meta.campaigns", arguments: {} },
+            { id: `a${n}`, name: "meta.insights", arguments: { round: n } },
+            { id: `b${n}`, name: "meta.analyze", arguments: { round: n } },
+            { id: `c${n}`, name: "meta.campaigns", arguments: { round: n } },
           ],
         },
         finishReason: "tool_calls" as const,

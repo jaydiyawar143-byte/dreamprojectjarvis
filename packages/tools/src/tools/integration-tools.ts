@@ -443,7 +443,7 @@ export class ConfigureIntegrationTool extends IntegrationTool {
       port,
       "integration.configure",
       "Configure an integration",
-      "Saves configuration values for an integration (for example a Google Ads customer ID or developer token, or Meta ad account ID). Values are validated and stored encrypted. Never echo a secret back to the user after saving it.",
+      "Saves configuration values for an integration. Values are validated and stored encrypted. Some saved values are NOT used by JARVIS at runtime: the Google Ads developer token, customer ID and manager ID are kept for reference only, and Meta credentials can be tested but the Meta tools run on the server's own connection. The result says so — repeat it to the user instead of implying the value is now active. Never echo a secret back to the user after saving it.",
       [
         ...INTEGRATION_PARAM,
         {
