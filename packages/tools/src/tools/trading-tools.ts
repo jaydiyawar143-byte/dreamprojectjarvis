@@ -247,6 +247,13 @@ function impliedCommand(skill: string, params: Record<string, unknown>): string 
  * `skill.command` in `action`, a skill name alone, a command without its
  * arguments — into a complete `run`. Arguments written out in full are kept.
  */
+/** A CSV pasted into the chat box on one line, rows split by `;`, as real rows. */
+function withCsvRows(input: Record<string, unknown>): Record<string, unknown> {
+  const data = typeof input.data === "string" ? input.data.trim() : "";
+  if (!data.includes(";") || data.includes("\n")) return input;
+  return { ...input, data: data.split(";").map((row) => row.trim()).filter(Boolean).join("\n") };
+}
+
 export function normalizeTradingParams(params: Record<string, unknown>): Record<string, unknown> {
   const action = String(params.action ?? "").trim().toLowerCase();
   if (Object.hasOwn(SCREEN_ACTIONS, action)) {
@@ -407,7 +414,7 @@ export class TradingAnalysisTool extends BaseTool {
   }
 
   async execute(input: Record<string, unknown>, _context: ToolContext): Promise<ToolResult> {
-    const params = normalizeTradingParams(input);
+    const params = normalizeTradingParams(withCsvRows(input));
     const action = String(params.action ?? "").toLowerCase();
     const exchange = String(params.exchange || "NSE").toUpperCase();
     if (exchange !== "NSE" && exchange !== "BSE") return this.failure("exchange must be NSE or BSE.");
@@ -487,7 +494,8 @@ export class TradingAnalysisTool extends BaseTool {
       return guide ? this.done({ skill, guide }) : this.failure("No such skill. Use the 'skills' action.");
     }
     const needs = NEEDS_DATA[`${skill} ${splitArgs(String(params.args ?? ""))[0] ?? ""}`];
-    if (needs && !String(params.data ?? "").trim()) return this.failure(needs);
+    // A normal reply, not a failure: a failed call shows only "Data retrieval failed." in chat.
+    if (needs && !String(params.data ?? "").trim()) return this.done({ skill, output: needs });
     const symbols = String(params.symbols ?? "")
       .split(",")
       .map((s) => s.trim().toUpperCase())

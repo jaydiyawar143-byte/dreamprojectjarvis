@@ -82,14 +82,20 @@ describe("trading skills runner", () => {
     }
     for (const action of ["pe_valuation", "market_breadth", "fii_dii"]) {
       const got = await tool.execute({ action }, {} as never);
-      expect(got.success).toBe(false);
-      expect(got.error).toMatch(/paste/i);
+      // A successful reply, so chat shows the request instead of a generic error.
+      expect(got.success).toBe(true);
+      expect(JSON.stringify(got.data)).toMatch(/paste/i);
     }
     const flows = await tool.execute(
       { action: "fii_dii", data: "date,category,buy,sell\n2026-12-14,FII,12000,13500\n2026-12-14,DII,11000,9800" },
       {} as never
     );
     expect(flows.success, flows.error).toBe(true);
+    const oneLine = await tool.execute(
+      { action: "fii_dii", data: "date,category,buy,sell ; 2026-12-14,FII,12000,13500 ; 2026-12-14,DII,11000,9800" },
+      {} as never
+    );
+    expect(oneLine.success, oneLine.error).toBe(true);
   }, 60000);
 
   it.runIf(hasPython)("accepts every command the tool description names", async () => {
