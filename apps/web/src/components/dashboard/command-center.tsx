@@ -64,8 +64,6 @@ import GridLayout, { type Layout } from "react-grid-layout";
 import { ArrowUp, ShieldAlert } from "lucide-react";
 import {
   getCapabilities,
-  listApprovals,
-  type ApprovalRecord,
   type CommandCenterCapabilities,
 } from "@/lib/api";
 import { useDashboardLayout } from "@/lib/use-dashboard-layout";
@@ -105,6 +103,13 @@ import { useVoiceStore } from "@/lib/voice/voice-store";
 import { MicButton } from "@/components/voice/mic-button";
 import { ApprovalCard } from "@/components/approval-card";
 import { JarvisOrb } from "@/components/orb/jarvis-orb";
+import {
+  commandReadout,
+  useConversationPendingAction,
+  useLatestAssistant,
+  usePendingApprovals,
+  useSurfaceIntents,
+} from "./command-state";
 
 /** Gap between cells, in px. Also the grid's own outer padding is zero. */
 const CELL_MARGIN = 10;
@@ -114,39 +119,6 @@ const CELL_MARGIN = 10;
  * so the dashboard stacks instead and the grid is not rendered at all.
  */
 const GRID_MIN_WIDTH = 1024;
-
-/** The most recent assistant turn, for the status readout. */
-function useLatestAssistant(): string | null {
-  const messages = useChatStore((s) => s.messages);
-  return useMemo(() => {
-    for (let i = messages.length - 1; i >= 0; i--) {
-      const m = messages[i];
-      if (m?.role === "assistant" && m.content.trim()) return m.content;
-    }
-    return null;
-  }, [messages]);
-}
-
-/**
- * Whether the CURRENT CONVERSATION has a write parked on a human decision.
- *
- * Read from the conversation's own messages, the same source the voice store
- * consults, so the Orb and the voice approval rule can never disagree.
- */
-function useConversationPendingAction(): boolean {
-  const messages = useChatStore((s) => s.messages);
-  return useMemo(() => {
-    for (let i = messages.length - 1; i >= 0; i--) {
-      const m = messages[i];
-      if (!m || m.role !== "assistant") continue;
-      const pending = (m.metadata as Record<string, unknown> | undefined)?.pendingAction as
-        | { state?: string }
-        | undefined;
-      if (pending) return pending.state === "WAITING_CONFIRMATION";
-    }
-    return false;
-  }, [messages]);
-}
 
 /**
  * The workspace's real size.
@@ -198,32 +170,7 @@ export function CommandCenter() {
 
   const latestReply = useLatestAssistant();
   const conversationPending = useConversationPendingAction();
-
-  // ---------------------------------------------------------------------------
-  // Pending approvals.
-  //
-  // Fetched rather than inferred: an approval can be raised by a background
-  // worker or in another tab, and the operator needs to see it here even if
-  // this conversation knows nothing about it.
-  // ---------------------------------------------------------------------------
-  const [approvals, setApprovals] = useState<ApprovalRecord[]>([]);
-
-  const loadApprovals = useCallback(async () => {
-    const res = await listApprovals("pending", 1, 3);
-    // A failure leaves the previous list alone. Blanking the panel on a
-    // transient network error would hide a decision that is still waiting.
-    if (res.success && Array.isArray(res.data)) setApprovals(res.data);
-  }, []);
-
-  useEffect(() => {
-    void loadApprovals();
-  }, [loadApprovals]);
-
-  // Re-check when a turn finishes: that is when a new approval is most likely
-  // to have appeared.
-  useEffect(() => {
-    if (!sending) void loadApprovals();
-  }, [sending, loadApprovals]);
+  const { approvals, loadApprovals } = usePendingApprovals(sending);
 
   useEffect(() => {
     void checkVoice();
@@ -373,23 +320,7 @@ export function CommandCenter() {
     await sendMessage(text);
   };
 
-  // ---------------------------------------------------------------------------
-  // Surface actions.
-  //
-  // "Alternatives", "Analyse", "Retry" are PHRASES, not function calls. Each
-  // one is sent through `sendMessage` — the same path the composer uses — so a
-  // button on a panel reaches the orchestrator, the permission checks and the
-  // approval gate exactly as if the user had typed it. There is deliberately no
-  // route from a surface control to a tool that skips any of that.
-  // ---------------------------------------------------------------------------
-  useEffect(() => {
-    const onSurfaceIntent = (event: Event) => {
-      const intent = (event as CustomEvent<{ intent?: string }>).detail?.intent;
-      if (typeof intent === "string" && intent.trim()) void sendMessage(intent.trim());
-    };
-    window.addEventListener("jarvis:surface-intent", onSurfaceIntent);
-    return () => window.removeEventListener("jarvis:surface-intent", onSurfaceIntent);
-  }, [sendMessage]);
+  useSurfaceIntents(sendMessage);
 
   // The surface layer needs to know when the dashboard is being rearranged, so
   // it can stop animating and stop retiring panels mid-drag. This is the ONLY
@@ -411,23 +342,14 @@ export function CommandCenter() {
     [sending, awaitingApproval, chatError]
   );
 
-  // One line, and only ever about something that is actually true.
-  const readout = (() => {
-    if (chatError) return { label: "Error", text: chatError, tone: "error" as const };
-    if (awaitingApproval)
-      return {
-        label: "Approval required",
-        text: "An action is waiting for your decision. Voice cannot approve it — confirm below.",
-        tone: "warn" as const,
-      };
-    if (sending) return { label: "Working", text: "Routing your request through the agent stack…", tone: "busy" as const };
-    if (voiceState === "transcribing") return { label: "Transcribing", text: "Converting speech to text…", tone: "busy" as const };
-    if (voiceState === "listening") return { label: "Listening", text: "Go ahead — tap the microphone again when you're done.", tone: "busy" as const };
-    if (voiceState === "speaking") return { label: "Speaking", text: "Reading the reply aloud.", tone: "busy" as const };
-    if (voiceNotice) return { label: "Voice", text: voiceNotice.message, tone: voiceNotice.benign ? ("idle" as const) : ("warn" as const) };
-    if (latestReply) return { label: "Last reply", text: latestReply, tone: "idle" as const };
-    return { label: "Ready", text: "Ask a question, or tap the microphone to speak.", tone: "idle" as const };
-  })();
+  const readout = commandReadout({
+    chatError,
+    awaitingApproval,
+    sending,
+    voiceState,
+    voiceNotice,
+    latestReply,
+  });
 
   const toneClass = {
     idle: "text-sys-text/70",

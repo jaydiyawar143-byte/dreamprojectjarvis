@@ -108,7 +108,7 @@ export function SystemBackground() {
               width: p.size,
               height: p.size,
               opacity: p.opacity,
-              boxShadow: "0 0 6px rgba(62,224,242,0.7)",
+              boxShadow: "0 0 6px rgba(232,181,106,0.7)",
               // Always emitted so server and client markup match. The
               // prefers-reduced-motion block in globals.css stops it.
               animation: `float-${i % 3} ${p.duration}s ease-in-out ${p.delay}s infinite`,

@@ -41,7 +41,7 @@ export function DashboardSidebar({
   // Fades with the rail. `whitespace-nowrap` stops the text reflowing mid
   // transition, which otherwise reads as a jitter rather than a slide.
   const revealed = collapsible
-    ? "whitespace-nowrap opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-within:opacity-100"
+    ? "whitespace-nowrap opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-within:opacity-100 xl:opacity-100"
     : "";
 
   return (
@@ -54,10 +54,10 @@ export function DashboardSidebar({
       <div className="flex h-14 shrink-0 items-center gap-2.5 border-b border-sys-line px-4">
         <span
           aria-hidden="true"
-          className="h-1.5 w-1.5 rounded-full bg-sys-cyan shadow-[0_0_10px_2px_rgba(62,224,242,0.55)]"
+          className="h-1.5 w-1.5 rounded-full bg-sys-cyan shadow-[0_0_10px_2px_rgba(232,181,106,0.55)]"
         />
-        <span className={cn("font-mono text-xs uppercase tracking-hud text-white", revealed)}>
-          JARVIS
+        <span className={cn("font-display text-sm font-medium text-sys-text", revealed)}>
+          Jarvis
         </span>
       </div>
 
@@ -67,7 +67,7 @@ export function DashboardSidebar({
           <div key={group.title} className="mb-5 last:mb-0">
             <p
               className={cn(
-                "px-3 pb-2 font-mono text-xs uppercase tracking-hud text-sys-dim",
+                "px-3 pb-1.5 text-xs text-sys-dim/80",
                 revealed
               )}
             >

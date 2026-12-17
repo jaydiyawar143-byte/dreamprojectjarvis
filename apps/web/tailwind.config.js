@@ -19,18 +19,20 @@ module.exports = {
           900: "#312e81",
           950: "#1e1b4b",
         },
-        // Auth / HUD system palette. Deep-space near-black with a cyan accent.
+        // Auth / HUD system palette. Deep petrol with a warm gold accent.
+        // (The `cyan` keys keep their names so every existing class still
+        // resolves; their values are the gold.)
         sys: {
-          void: "#03060b",
-          deep: "#05090f",
-          panel: "#070d16",
-          line: "#14212f",
-          edge: "#1d3245",
+          void: "#080c0f",
+          deep: "#0b1215",
+          panel: "#111b20",
+          line: "#1f2b30",
+          edge: "#2e3f46",
           // Boundary of an INTERACTIVE control. WCAG 1.4.11 wants 3:1 for
           // anything that identifies a control; `line` and `edge` are 1.25:1
           // and 1.54:1 on `void`, which is fine for a decorative panel seam and
           // not fine for the edge of a button or a field. 3.47:1.
-          control: "#456888",
+          control: "#6f7f86",
           // Phase A: lifted from #5b7183 (4.00:1 on `void` — below AA for
           // normal text, and worse on every lighter surface). #8fa3b5 measures
           // 7.80:1 on `void`, 7.49:1 on `panel` and 5.06:1 on `edge`, so the
@@ -40,17 +42,18 @@ module.exports = {
           // The mood is bought back with opacity instead — but only down to
           // /75, which still measures 4.72:1. Below that it fails again, so
           // /70 and lower must not carry informational text.
-          dim: "#8fa3b5",
-          text: "#c3d3e0",
-          cyan: "#3ee0f2",
-          "cyan-soft": "#7ceaf7",
-          "cyan-deep": "#0d7f92",
-          danger: "#ff5d6c",
-          ok: "#48e3ad",
+          dim: "#a99a86",
+          text: "#e4d8c6",
+          cyan: "#e8b56a",
+          "cyan-soft": "#f2cd95",
+          "cyan-deep": "#8a6331",
+          danger: "#eb9a92",
+          ok: "#8fd3a8",
         },
       },
       fontFamily: {
-        sans: ["var(--font-inter)", "system-ui", "-apple-system", "sans-serif"],
+        sans: ["Instrument Sans Variable", "system-ui", "-apple-system", "sans-serif"],
+        display: ["Sora Variable", "Instrument Sans Variable", "system-ui", "sans-serif"],
         mono: ["var(--font-mono)", "ui-monospace", "SFMono-Regular", "monospace"],
       },
       letterSpacing: {
@@ -86,8 +89,8 @@ module.exports = {
       },
       boxShadow: {
         console:
-          "0 0 0 1px rgba(62,224,242,0.08), 0 30px 80px -20px rgba(0,0,0,0.9), 0 0 60px -20px rgba(62,224,242,0.25)",
-        "field-focus": "0 0 0 1px rgba(62,224,242,0.45), 0 0 22px -6px rgba(62,224,242,0.5)",
+          "0 0 0 1px rgba(232,181,106,0.08), 0 30px 80px -20px rgba(0,0,0,0.9), 0 0 60px -20px rgba(232,181,106,0.25)",
+        "field-focus": "0 0 0 1px rgba(232,181,106,0.45), 0 0 22px -6px rgba(232,181,106,0.5)",
       },
       keyframes: {
         // Slow drift of the background grid. Transform-only (GPU friendly).

@@ -56,7 +56,7 @@ function GoogleHandoff() {
       <div className="text-center">
         <div
           aria-hidden="true"
-          className="mx-auto mb-4 h-2 w-2 animate-pulse rounded-full bg-sys-cyan shadow-[0_0_12px_3px_rgba(62,224,242,0.5)]"
+          className="mx-auto mb-4 h-2 w-2 animate-pulse rounded-full bg-sys-cyan shadow-[0_0_12px_3px_rgba(232,181,106,0.5)]"
         />
         <p
           role="status"
