@@ -258,7 +258,9 @@ export function HomeView({ switcher }: { switcher?: ReactNode }) {
                 onClick={() => {
                   setVoiceOpen(true);
                   // Reopening during a turn only shows it; it starts nothing.
-                  if (voiceState === "idle" || voiceState === "error") void startListening();
+                  if (voiceState === "idle" || voiceState === "error" || voiceState === "permission-denied") {
+                    void startListening();
+                  }
                 }}
                 className="sys-focus flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-sys-line px-3 text-xs text-sys-text transition-colors enabled:hover:border-sys-cyan/50 disabled:opacity-40"
               >

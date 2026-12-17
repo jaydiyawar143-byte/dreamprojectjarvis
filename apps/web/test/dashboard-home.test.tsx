@@ -59,6 +59,21 @@ describe("voice stage and approvals", () => {
     expect(cancel).not.toHaveBeenCalled();
   });
 
+  it("Close stops a microphone that is still waiting for permission", () => {
+    useVoiceStore.setState({ state: "requesting-permission" });
+    render(<VoiceStage status={{}} needsApproval={false} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(cancel).toHaveBeenCalled();
+  });
+
+  it("a new approval stops a microphone that is still waiting for permission", () => {
+    useVoiceStore.setState({ state: "requesting-permission" });
+    const onClose = vi.fn();
+    const view = render(<VoiceStage status={{}} needsApproval={false} onClose={onClose} />);
+    act(() => view.rerender(<VoiceStage status={{}} needsApproval onClose={onClose} />));
+    expect(cancel).toHaveBeenCalled();
+  });
+
   it("closes for a new approval and stops the microphone", () => {
     const onClose = vi.fn();
     const view = render(<VoiceStage status={{}} needsApproval={false} onClose={onClose} />);

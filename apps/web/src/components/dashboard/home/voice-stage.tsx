@@ -37,7 +37,8 @@ export function VoiceStage({
   const leave = () => {
     const voice = useVoiceStore.getState();
     if (voice.conversationMode) voice.endConversation();
-    else if (voice.state === "listening") cancel();
+    // Waiting for permission counts: the microphone would otherwise open a moment later, behind a closed stage.
+    if (voice.state === "listening" || voice.state === "requesting-permission") cancel();
     else if (voice.state === "speaking") stopSpeaking();
     onClose();
   };
@@ -74,7 +75,7 @@ export function VoiceStage({
     if (waitingAtOpen.current) return;
     const voice = useVoiceStore.getState();
     if (voice.conversationMode) voice.endConversation();
-    else if (voice.state === "listening") voice.cancel();
+    if (voice.state === "listening" || voice.state === "requesting-permission") voice.cancel();
     onClose();
   }, [needsApproval, onClose]);
 

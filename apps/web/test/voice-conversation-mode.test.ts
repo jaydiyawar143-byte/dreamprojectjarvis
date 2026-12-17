@@ -119,6 +119,40 @@ describe("conversation mode", () => {
     expect(mockCaptureStart).toHaveBeenCalledTimes(2);
   });
 
+  it("turned on during a take that is already running, it still ends the take by itself", async () => {
+    await useVoiceStore.getState().startListening();
+    expect(useVoiceStore.getState().state).toBe("listening");
+    await useVoiceStore.getState().startConversation();
+    expect(mockCaptureStart).toHaveBeenCalledTimes(1);
+
+    level = 0.6;
+    await advance(500);
+    level = 0.0;
+    await advance(1_500);
+
+    expect(mockCaptureStop).toHaveBeenCalledTimes(1);
+    expect(mockSendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it("turned on while the microphone is still opening, it does not open a second one", async () => {
+    let open: () => void = () => undefined;
+    mockCaptureStart.mockImplementationOnce(() => new Promise<void>((resolve) => { open = resolve; }));
+    const starting = useVoiceStore.getState().startListening();
+    expect(useVoiceStore.getState().state).toBe("requesting-permission");
+
+    await useVoiceStore.getState().startConversation();
+    open();
+    await starting;
+
+    expect(mockCaptureStart).toHaveBeenCalledTimes(1);
+    expect(useVoiceStore.getState().state).toBe("listening");
+    level = 0.6;
+    await advance(500);
+    level = 0.0;
+    await advance(1_500);
+    expect(mockCaptureStop).toHaveBeenCalledTimes(1);
+  });
+
   it("ends the mode instead of looping when nobody speaks", async () => {
     await useVoiceStore.getState().startConversation();
     await advance(9_000);
