@@ -1,3 +1,9 @@
+const bronze = {
+  50: "#fdf6ec", 100: "#fae9cf", 200: "#f7ddb2", 300: "#f2cd95",
+  400: "#e8b56a", 500: "#9c7139", 600: "#8a6331", 700: "#74522a",
+  800: "#5a3f20", 900: "#3d2b17", 950: "#24190d",
+};
+
 /** @type {import('tailwindcss').Config} */
 module.exports = {
   content: ["./src/**/*.{js,ts,jsx,tsx,mdx}"],
@@ -5,20 +11,17 @@ module.exports = {
   theme: {
     extend: {
       colors: {
-        // Existing product palette — used by chat, sidebar, approvals. Untouched.
-        jarvis: {
-          50: "#eef2ff",
-          100: "#e0e7ff",
-          200: "#c7d2fe",
-          300: "#a5b4fc",
-          400: "#818cf8",
-          500: "#6366f1",
-          600: "#4f46e5",
-          700: "#4338ca",
-          800: "#3730a3",
-          900: "#312e81",
-          950: "#1e1b4b",
+        // Older screens are written in `gray`, `indigo` and `jarvis` classes.
+        // Those names resolve to the petrol and gold theme here, so every page
+        // matches without rewriting each one. The mid steps are bronze rather
+        // than gold so that white text on them stays readable.
+        gray: {
+          50: "#faf6ee", 100: "#f1e9dc", 200: "#e4ddd0", 300: "#d2cfc6",
+          400: "#a9b1b3", 500: "#87969d", 600: "#52656e", 700: "#26363e",
+          800: "#17232a", 900: "#0e161a", 950: "#080c0f",
         },
+        indigo: bronze,
+        jarvis: bronze,
         // Auth / HUD system palette. Deep petrol with a warm gold accent.
         // (The `cyan` keys keep their names so every existing class still
         // resolves; their values are the gold.)

@@ -104,10 +104,10 @@ export function MessageInput({ disabled }: Props) {
   }
 
   return (
-    <div className="border-t border-gray-800 p-4">
+    <div className="p-4">
       <VoiceStatus />
       <div className="max-w-3xl mx-auto">
-        <div className="flex items-end gap-3 bg-gray-900 rounded-xl border border-gray-700 p-3">
+        <div className="flex items-end gap-2 rounded-3xl border border-sys-line bg-sys-panel py-2 pl-5 pr-2 shadow-[0_20px_50px_-30px_rgba(0,0,0,0.9)] transition-colors focus-within:border-sys-cyan/50">
           <textarea
             ref={textareaRef}
             value={value}
@@ -116,7 +116,7 @@ export function MessageInput({ disabled }: Props) {
             placeholder={voiceBusy ? "Listening…" : "Message JARVIS..."}
             disabled={disabled || voiceBusy}
             rows={1}
-            className="flex-1 bg-transparent text-white placeholder-gray-500 resize-none focus:outline-none text-sm leading-relaxed max-h-[200px]"
+            className="min-w-0 flex-1 self-center bg-transparent text-sys-text placeholder:text-sys-dim resize-none focus:outline-none text-sm leading-relaxed max-h-[200px]"
           />
           <MicButton disabled={disabled} />
           {canStop ? (
@@ -134,13 +134,13 @@ export function MessageInput({ disabled }: Props) {
               aria-label="Send message"
               title="Send message"
               disabled={disabled || voiceBusy || !value.trim()}
-              className="p-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-gray-700 disabled:text-gray-500 text-white rounded-lg transition-colors shrink-0"
+              className="p-2.5 bg-sys-cyan text-[#171006] disabled:opacity-35 rounded-full transition-opacity shrink-0"
             >
               <Send size={16} />
             </button>
           )}
         </div>
-        <p className="text-xs text-gray-600 mt-2 text-center">
+        <p className="text-xs text-sys-dim/80 mt-2 text-center">
           Enter to send, Shift+Enter for newline
         </p>
       </div>

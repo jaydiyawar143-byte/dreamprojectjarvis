@@ -14,7 +14,10 @@ export function ChatArea() {
     // `h-full min-h-0` rather than `h-screen`: the parent already owns the
     // viewport height, and `min-h-0` is what lets the message list inside
     // actually shrink and scroll instead of growing the page.
-    <div className="flex h-full min-h-0 flex-1 flex-col">
+    <div
+      className="flex h-full min-h-0 min-w-0 flex-1 flex-col"
+      style={{ background: "radial-gradient(90% 60% at 50% 0%, #1c2b30 0%, #0c1317 55%, #080c0f 100%)" }}
+    >
       {error && (
         <div className="bg-red-900/30 border border-red-800 text-red-300 px-4 py-3 flex items-center justify-between">
           <div className="flex items-center gap-2">
@@ -41,8 +44,10 @@ export function ChatArea() {
       {messages.length === 0 && !loading && !sending ? (
         <div className="flex-1 flex items-center justify-center">
           <div className="text-center">
-            <h2 className="text-2xl font-semibold text-gray-300 mb-2">JARVIS</h2>
-            <p className="text-gray-500">How can I help you today?</p>
+            <h2 className="mb-2 font-display text-3xl font-medium tracking-tight text-sys-text">
+              What should we work on?
+            </h2>
+            <p className="text-sm text-sys-dim">Type below, or use the microphone.</p>
             {/* Phase 14 — a NEW conversation may be started in one of the user's projects. */}
             <ProjectPicker />
           </div>
