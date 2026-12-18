@@ -59,11 +59,11 @@ export function HomeView({ switcher }: { switcher?: ReactNode }) {
   const chatError = useChatStore((s) => s.error);
   const sendMessage = useChatStore((s) => s.sendMessage);
   const hasConversation = useChatStore((s) => s.messages.length > 0);
-  // The panel only exists from `lg`; below that the reply stays in the readout.
+  // The rail, and so the transcript under it, only exists from 1180px; below that the reply stays in the readout.
   const [wide, setWide] = useState(false);
   useEffect(() => {
     if (typeof window.matchMedia !== "function") return;
-    const query = window.matchMedia("(min-width: 1024px)");
+    const query = window.matchMedia("(min-width: 1180px)");
     const update = () => setWide(query.matches);
     update();
     query.addEventListener("change", update);
@@ -301,7 +301,7 @@ export function HomeView({ switcher }: { switcher?: ReactNode }) {
         </motion.form>
       </div>
 
-      {showTranscript ? <TranscriptPanel /> : <TodayRail />}
+      <TodayRail>{showTranscript ? <TranscriptPanel /> : null}</TodayRail>
 
       <AnimatePresence>
         {voiceOpen && (

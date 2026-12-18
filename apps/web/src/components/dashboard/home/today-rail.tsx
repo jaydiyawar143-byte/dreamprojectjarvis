@@ -35,7 +35,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 
 const quiet = "text-xs text-sys-dim";
 
-export function TodayRail() {
+export function TodayRail({ children }: { children?: ReactNode }) {
   const [now, setNow] = useState<Date | null>(null);
   const [weather, setWeather] = useState<Loaded<WeatherNow>>(undefined);
   const [tasks, setTasks] = useState<Loaded<TaskRecord[]>>(undefined);
@@ -81,7 +81,7 @@ export function TodayRail() {
     <aside
       data-testid="today-rail"
       aria-label="Today"
-      className="no-scrollbar hidden w-[300px] shrink-0 overflow-y-auto border-l border-sys-line bg-sys-deep px-5 py-5 min-[1180px]:block 2xl:w-[340px]"
+      className="no-scrollbar hidden w-[300px] shrink-0 flex-col overflow-y-auto border-l border-sys-line bg-sys-deep px-5 py-5 min-[1180px]:flex 2xl:w-[340px]"
     >
       <p className="font-display text-4xl font-light tabular-nums text-sys-text">
         {now ? now.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : "—"}
@@ -151,6 +151,9 @@ export function TodayRail() {
           </p>
         )}
       </Section>
+
+      {/* Whatever belongs under the readings, e.g. the live conversation. */}
+      {children}
     </aside>
   );
 }

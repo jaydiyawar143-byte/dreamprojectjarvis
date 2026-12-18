@@ -1,4 +1,4 @@
-import { titleFromMessage } from "../services/conversation-title.js";
+import { generateConversationTitle, titleFromMessage, type TitleModel } from "../services/conversation-title.js";
 import { Router } from "express";
 import type { Response } from "express";
 import { randomUUID } from "crypto";
@@ -108,6 +108,8 @@ export interface TaskConversationPort {
 export interface ChatRouterDeps {
   tokenService: ITokenService;
   conversationRepo: ConversationStorePort;
+  /** Names a new conversation from its first exchange. Absent: the first line is kept. */
+  titleProvider?: TitleModel | null;
   orchestrator: IOrchestrator;
   executor: IToolExecutor;
   /** Absent on deployments without the pending-action flow. */
@@ -237,6 +239,9 @@ export function createChatRouter(container: ChatRouterDeps): Router {
       }
 
       let conversationId = jarvisRequest.conversationId;
+      // The title this conversation was given at creation, while it is still
+      // the automatic one. Set only for a conversation this request created.
+      let provisionalTitle: string | null = null;
 
       // -----------------------------------------------------------------------
       // Phase 14 — THE ACTIVE PROJECT IS THE CONVERSATION'S.
@@ -276,6 +281,7 @@ export function createChatRouter(container: ChatRouterDeps): Router {
         // name the user later chooses is never replaced.
         const autoTitle = titleFromMessage(jarvisRequest.message);
         if (autoTitle) {
+          provisionalTitle = autoTitle;
           await container.conversationRepo
             .setTitleIfEmpty?.(conversation.id, authContext.userId, autoTitle)
             .catch(() => undefined);
@@ -1043,6 +1049,23 @@ export function createChatRouter(container: ChatRouterDeps): Router {
             ...(pendingActionData && { pendingAction: pendingActionData }),
           },
         });
+      }
+
+      // The first line is only a stand-in. Once there is an answer, the title
+      // is rewritten from what the chat is about. Not awaited: the reply must
+      // not wait on a naming call, and a failure leaves the stand-in in place.
+      if (provisionalTitle && container.titleProvider && response.data?.message && response.success) {
+        const named = { id: conversationId, userId: authContext.userId, from: provisionalTitle };
+        void generateConversationTitle(container.titleProvider, {
+          user: jarvisRequest.message,
+          assistant: response.data.message,
+        })
+          .then((title) =>
+            title && title !== named.from
+              ? container.conversationRepo.replaceTitleIf?.(named.id, named.userId, named.from, title)
+              : undefined
+          )
+          .catch(() => undefined);
       }
 
       if (response.data) {
