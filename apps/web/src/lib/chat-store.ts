@@ -3,6 +3,8 @@
 import { create } from "zustand";
 import {
   listConversations,
+  updateConversation,
+  deleteConversation,
   getConversation,
   sendChatMessage,
   type Conversation,
@@ -75,6 +77,13 @@ interface ChatState {
   newConversationProjectId: string | null;
   setNewConversationProject: (projectId: string | null) => void;
 
+  /** The archived conversations, shown only when the user opens the archive. */
+  archivedConversations: Conversation[];
+  loadArchived: () => Promise<void>;
+  renameConversation: (id: string, title: string) => Promise<boolean>;
+  archiveConversation: (id: string, archived: boolean) => Promise<boolean>;
+  removeConversation: (id: string) => Promise<boolean>;
+
   loadConversations: () => Promise<void>;
   selectConversation: (id: string) => Promise<void>;
   newConversation: () => void;
@@ -106,6 +115,58 @@ export const useChatStore = create<ChatState>((set, get) => ({
     if (res.success && res.data) {
       set({ conversations: res.data });
     }
+  },
+
+  archivedConversations: [],
+
+  loadArchived: async () => {
+    const res = await listConversations({ archived: true });
+    if (res.success && res.data) {
+      set({ archivedConversations: res.data });
+    }
+  },
+
+  renameConversation: async (id, title) => {
+    const clean = title.replace(/\s+/g, " ").trim();
+    if (!clean) return false;
+    const res = await updateConversation(id, { title: clean });
+    if (!res.success) {
+      set({ error: res.error?.message || "Could not rename the conversation" });
+      return false;
+    }
+    const rename = (list: Conversation[]) =>
+      list.map((c) => (c.id === id ? { ...c, title: clean } : c));
+    set((state) => ({
+      conversations: rename(state.conversations),
+      archivedConversations: rename(state.archivedConversations),
+    }));
+    return true;
+  },
+
+  archiveConversation: async (id, archived) => {
+    const res = await updateConversation(id, { archived });
+    if (!res.success) {
+      set({ error: res.error?.message || "Could not update the conversation" });
+      return false;
+    }
+    // An archived chat leaves the open view; a restored one comes back to it.
+    if (archived && get().activeConversationId === id) get().newConversation();
+    await Promise.all([get().loadConversations(), get().loadArchived()]);
+    return true;
+  },
+
+  removeConversation: async (id) => {
+    const res = await deleteConversation(id);
+    if (!res.success) {
+      set({ error: res.error?.message || "Could not delete the conversation" });
+      return false;
+    }
+    if (get().activeConversationId === id) get().newConversation();
+    set((state) => ({
+      conversations: state.conversations.filter((c) => c.id !== id),
+      archivedConversations: state.archivedConversations.filter((c) => c.id !== id),
+    }));
+    return true;
   },
 
   selectConversation: async (id: string) => {

@@ -896,3 +896,14 @@ body > div:first-child {
 .px-glyph {
   transform-box: fill-box;
 }
+
+
+/* Rail scroll: the scrollbar is invisible until the rail is hovered, then a
+   thin gold-tinted thumb fades in. Keeps the icon rail clean at rest while
+   still showing there is more to scroll to. */
+.rail-scroll { scrollbar-width: thin; scrollbar-color: transparent transparent; scroll-behavior: smooth; }
+.rail-scroll::-webkit-scrollbar { width: 4px; }
+.rail-scroll::-webkit-scrollbar-thumb { background: transparent; border-radius: 9999px; }
+.group:hover .rail-scroll, .group:focus-within .rail-scroll { scrollbar-color: rgba(232,181,106,0.35) transparent; }
+.group:hover .rail-scroll::-webkit-scrollbar-thumb, .group:focus-within .rail-scroll::-webkit-scrollbar-thumb { background: rgba(232,181,106,0.35); }
+@media (prefers-reduced-motion: reduce) { .rail-scroll { scroll-behavior: auto; } }

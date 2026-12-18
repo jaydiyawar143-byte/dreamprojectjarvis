@@ -32,7 +32,9 @@ export function createConversationsRouter(container: Container): Router {
         return;
       }
 
-      const conversations = await container.conversationRepo.listByUserId(req.auth.userId);
+      const conversations = await container.conversationRepo.listByUserId(req.auth.userId, {
+        archived: req.query.archived === "true",
+      });
       res.status(200).json({
         success: true,
         data: conversations,
@@ -79,6 +81,70 @@ export function createConversationsRouter(container: Container): Router {
         data: { ...conversation, messages },
         timestamp: new Date().toISOString(),
       });
+    })
+  );
+
+  /** Rename and archive/unarchive. Both optional; at least one is required. */
+  router.patch(
+    "/:id",
+    requireAuth,
+    asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+      if (!req.auth) {
+        res.status(401).json({
+          success: false,
+          error: { code: "AUTHENTICATION_REQUIRED", message: "Authentication required" },
+          timestamp: new Date().toISOString(),
+        });
+        return;
+      }
+      const body = (req.body ?? {}) as { title?: unknown; archived?: unknown };
+      const title = typeof body.title === "string" ? body.title.replace(/\s+/g, " ").trim() : undefined;
+      const archived = typeof body.archived === "boolean" ? body.archived : undefined;
+      if ((title === undefined && archived === undefined) || (title !== undefined && (title.length < 1 || title.length > 120))) {
+        res.status(400).json({
+          success: false,
+          error: { code: "VALIDATION_ERROR", message: "Send a title of 1 to 120 characters, or archived true/false." },
+          timestamp: new Date().toISOString(),
+        });
+        return;
+      }
+      let updated = null;
+      if (title !== undefined) updated = await container.conversationRepo.rename(req.params.id, req.auth.userId, title);
+      if (archived !== undefined) updated = await container.conversationRepo.setArchived(req.params.id, req.auth.userId, archived);
+      if (!updated) {
+        res.status(404).json({
+          success: false,
+          error: { code: "CONVERSATION_NOT_FOUND", message: "Conversation not found" },
+          timestamp: new Date().toISOString(),
+        });
+        return;
+      }
+      res.status(200).json({ success: true, data: updated, timestamp: new Date().toISOString() });
+    })
+  );
+
+  router.delete(
+    "/:id",
+    requireAuth,
+    asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+      if (!req.auth) {
+        res.status(401).json({
+          success: false,
+          error: { code: "AUTHENTICATION_REQUIRED", message: "Authentication required" },
+          timestamp: new Date().toISOString(),
+        });
+        return;
+      }
+      const removed = await container.conversationRepo.delete(req.params.id, req.auth.userId);
+      if (!removed) {
+        res.status(404).json({
+          success: false,
+          error: { code: "CONVERSATION_NOT_FOUND", message: "Conversation not found" },
+          timestamp: new Date().toISOString(),
+        });
+        return;
+      }
+      res.status(200).json({ success: true, data: { id: req.params.id }, timestamp: new Date().toISOString() });
     })
   );
 

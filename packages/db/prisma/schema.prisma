@@ -143,6 +143,9 @@ model Conversation {
   // Phase 14 — the project this conversation belongs to; null is personal.
   // Set once, at creation, from one of the user's OWN projects.
   projectId String?
+  // Hidden from the main list but kept, with its messages and any memories made
+  // from it. Null means active.
+  archivedAt DateTime?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 

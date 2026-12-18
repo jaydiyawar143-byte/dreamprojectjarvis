@@ -55,6 +55,8 @@ export interface Conversation {
   title: string | null;
   userId: string;
   agentId: string | null;
+  /** Set when the user archived it; null or absent while active. */
+  archivedAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -734,10 +736,25 @@ export async function getObjectiveEvaluation(
   return request(`/activity/trace/${encodeURIComponent(traceId)}/evaluation`);
 }
 
-export async function listConversations(): Promise<
-  ApiResponse<Conversation[]>
-> {
-  return request("/conversations");
+export async function listConversations(
+  options: { archived?: boolean } = {}
+): Promise<ApiResponse<Conversation[]>> {
+  return request(options.archived ? "/conversations?archived=true" : "/conversations");
+}
+
+/** Renames a conversation, or archives / restores it. Owner only. */
+export async function updateConversation(
+  id: string,
+  changes: { title?: string; archived?: boolean }
+): Promise<ApiResponse<Conversation>> {
+  return request(`/conversations/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify(changes),
+  });
+}
+
+export async function deleteConversation(id: string): Promise<ApiResponse<{ id: string }>> {
+  return request(`/conversations/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
 export async function getConversation(

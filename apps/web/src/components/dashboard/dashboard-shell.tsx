@@ -98,11 +98,10 @@ export function DashboardShell({
         in CSS, so it responds to the keyboard as well as the pointer; a JS
         mouseenter handler would strand tab users on a collapsed rail.
 
-        From `xl` up there is room to keep the labels on screen, so it is simply
-        a labelled sidebar. Below that, the rail EXPANDS OVER the content rather than pushing it: the spacer
-        keeps the collapsed width, so the page does not reflow every time the
-        cursor passes by. Reflowing a dashboard on hover is disorienting and
-        would move the thing the user was reaching for.
+        At every desktop width the rail EXPANDS OVER the content rather than
+        pushing it: the spacer keeps the collapsed width, so the page does not
+        reflow every time the cursor passes by. Reflowing a dashboard on hover
+        is disorienting and would move the thing the user was reaching for.
       */}
       <aside
         data-testid="sidebar-desktop"
@@ -111,11 +110,11 @@ export function DashboardShell({
       >
         <div
           data-testid="sidebar-rail"
-          className="fixed inset-y-0 left-0 z-40 w-16 transition-[width] duration-300 ease-out group-hover:w-64 group-focus-within:w-64 motion-reduce:transition-none xl:w-[216px] xl:group-hover:w-[216px] xl:group-focus-within:w-[216px]"
+          className="fixed inset-y-0 left-0 z-40 w-16 transition-[width] duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:w-64 group-focus-within:w-64 motion-reduce:transition-none"
         >
           <DashboardSidebar collapsible />
         </div>
-        <div className="w-16 xl:w-[216px]" aria-hidden="true" />
+        <div className="w-16" aria-hidden="true" />
       </aside>
 
       {/* Mobile / tablet drawer */}

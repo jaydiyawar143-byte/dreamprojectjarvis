@@ -26,6 +26,7 @@ function toConversation(row: {
   userId: string;
   agentId: string | null;
   projectId?: string | null;
+  archivedAt?: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }): Conversation {
@@ -35,6 +36,7 @@ function toConversation(row: {
     userId: row.userId,
     agentId: row.agentId,
     projectId: row.projectId ?? null,
+    archivedAt: row.archivedAt ? row.archivedAt.toISOString() : null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -185,18 +187,53 @@ export class PrismaConversationRepository implements ConversationStorePort {
     return rows.map(toMessage);
   }
 
-  async listByUserId(userId: string): Promise<Conversation[]> {
+  /** Active conversations by default; `archived: true` lists the archived ones. */
+  async listByUserId(userId: string, options: { archived?: boolean } = {}): Promise<Conversation[]> {
     const rows = await this.prisma.conversation.findMany({
-      where: { userId },
+      where: { userId, archivedAt: options.archived ? { not: null } : null },
       orderBy: { updatedAt: "desc" },
     });
     return rows.map(toConversation);
   }
 
-  async delete(conversationId: string, userId: string): Promise<boolean> {
-    const result = await this.prisma.conversation.deleteMany({
-      where: { id: conversationId, userId },
+  async setTitleIfEmpty(conversationId: string, userId: string, title: string): Promise<void> {
+    await this.prisma.conversation.updateMany({
+      where: { id: conversationId, userId, title: null },
+      data: { title },
     });
-    return result.count > 0;
+  }
+
+  /** A name the user chose. Owner only; does not touch `updatedAt` ordering. */
+  async rename(conversationId: string, userId: string, title: string): Promise<Conversation | null> {
+    const result = await this.prisma.conversation.updateMany({
+      where: { id: conversationId, userId },
+      data: { title },
+    });
+    return result.count > 0 ? this.findByIdAndUserId(conversationId, userId) : null;
+  }
+
+  async setArchived(conversationId: string, userId: string, archived: boolean): Promise<Conversation | null> {
+    const result = await this.prisma.conversation.updateMany({
+      where: { id: conversationId, userId },
+      data: { archivedAt: archived ? new Date() : null },
+    });
+    return result.count > 0 ? this.findByIdAndUserId(conversationId, userId) : null;
+  }
+
+  /**
+   * Deletes the conversation and its messages. Memories JARVIS already saved
+   * keep their own copy of what they say; only the chat itself goes.
+   */
+  async delete(conversationId: string, userId: string): Promise<boolean> {
+    const owned = await this.prisma.conversation.findFirst({
+      where: { id: conversationId, userId },
+      select: { id: true },
+    });
+    if (!owned) return false;
+    await this.prisma.$transaction([
+      this.prisma.message.deleteMany({ where: { conversationId } }),
+      this.prisma.conversation.deleteMany({ where: { id: conversationId, userId } }),
+    ]);
+    return true;
   }
 }
