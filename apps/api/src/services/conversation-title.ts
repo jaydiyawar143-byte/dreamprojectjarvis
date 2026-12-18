@@ -41,7 +41,7 @@ const TITLE_PROMPT =
 /** Keeps what the model returned only if it looks like a title. */
 export function cleanModelTitle(raw: string | null | undefined): string | null {
   if (!raw) return null;
-  let text = raw.split("\n")[0]!.replace(/^(title|naam)\s*[:\-]\s*/i, "");
+  let text = raw.split("\n")[0]!.replace(/^(title|naam)\s*[:-]\s*/i, "");
   text = text.replace(/^["'“”‘’`*#\s]+|["'“”‘’`*.!?\s]+$/g, "").replace(/\s+/g, " ").trim();
   if (text.length < 3) return null;
   if (text.length > 60) text = `${text.slice(0, 59).trimEnd()}…`;
