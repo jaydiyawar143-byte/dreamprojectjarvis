@@ -59,6 +59,45 @@ describe("trading skills runner", () => {
     }
   }, 60000);
 
+  it.runIf(hasPython)("runs levels, pairs and sectors, and asks for data it cannot fetch", async () => {
+    // Each symbol gets its own series: a pair of identical ones has no spread to test.
+    const history = {
+      daily: async (symbol: string) => ({
+        data: candles.map((c, i) => {
+          const wave = Math.sin(i / (3 + (symbol.length % 7))) * symbol.length;
+          return { ...c, open: c.open + wave, high: c.high + wave, low: c.low + wave, close: c.close + wave };
+        }),
+        source: "test",
+      }),
+    };
+    const runner = createTradingSkillsRunner(history);
+    const tool = new TradingAnalysisTool(history, runner);
+    const fib = await tool.execute({ action: "fibonacci", high: 26000, low: 23000, trend: "up" }, {} as never);
+    expect(fib.success, fib.error).toBe(true);
+    expect(JSON.stringify(fib.data)).toMatch(/25,?292/);
+
+    for (const params of [{ action: "pair_trading", symbols: "HDFCBANK,ICICIBANK" }, { action: "sector_rotation" }]) {
+      const got = await tool.execute(params, {} as never);
+      expect(got.success, `${params.action}: ${got.error}`).toBe(true);
+    }
+    for (const action of ["pe_valuation", "market_breadth", "fii_dii"]) {
+      const got = await tool.execute({ action }, {} as never);
+      // A successful reply, so chat shows the request instead of a generic error.
+      expect(got.success).toBe(true);
+      expect(JSON.stringify(got.data)).toMatch(/paste/i);
+    }
+    const flows = await tool.execute(
+      { action: "fii_dii", data: "date,category,buy,sell\n2026-12-14,FII,12000,13500\n2026-12-14,DII,11000,9800" },
+      {} as never
+    );
+    expect(flows.success, flows.error).toBe(true);
+    const oneLine = await tool.execute(
+      { action: "fii_dii", data: "date,category,buy,sell ; 2026-12-14,FII,12000,13500 ; 2026-12-14,DII,11000,9800" },
+      {} as never
+    );
+    expect(oneLine.success, oneLine.error).toBe(true);
+  }, 60000);
+
   it.runIf(hasPython)("accepts every command the tool description names", async () => {
     for (const [skill, command] of TRADING_COMMANDS) {
       const got = await runner.run({ ...base, skill, args: [command, "--help"] });

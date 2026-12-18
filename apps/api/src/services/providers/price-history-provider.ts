@@ -5,7 +5,10 @@ import type { PriceHistoryPort } from "@jarvis/tools";
 import { fetchJson } from "./freshness.js";
 
 const SOURCE = "Yahoo Finance";
-const INDICES: Record<string, string> = { NIFTY: "^NSEI", BANKNIFTY: "^NSEBANK", SENSEX: "^BSESN" };
+const INDICES: Record<string, string> = { NIFTY: "^NSEI", BANKNIFTY: "^NSEBANK", SENSEX: "^BSESN",
+  NIFTYBANK: "^NSEBANK", NIFTYIT: "^CNXIT", NIFTYAUTO: "^CNXAUTO", NIFTYPHARMA: "^CNXPHARMA",
+  NIFTYFMCG: "^CNXFMCG", NIFTYMETAL: "^CNXMETAL", NIFTYREALTY: "^CNXREALTY",
+  NIFTYENERGY: "^CNXENERGY", NIFTYPSUBANK: "^CNXPSUBANK", NIFTYINFRA: "^CNXINFRA" };
 
 interface ChartResponse {
   chart?: {

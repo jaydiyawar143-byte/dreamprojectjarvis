@@ -89,6 +89,31 @@ const SHORTCUTS: Readonly<Record<string, readonly [skill: string, command: strin
   market_events: ["event-calendar", "week"],
   trailing_stop: ["position-sizing", "trail"],
   kelly: ["position-sizing", "kelly"],
+  fibonacci: ["technical-analysis", "fib"],
+  pair_trading: ["pair-trading", "test"],
+  sector_rotation: ["sector-rotation", "rotation"],
+  pe_valuation: ["market-valuation", "pe"],
+  market_breadth: ["market-breadth", "status"],
+  fii_dii: ["fii-dii-flows", "cash"],
+};
+
+/** NSE sector indices the price source has history for. */
+const SECTOR_INDICES = [
+  "NIFTYBANK", "NIFTYIT", "NIFTYAUTO", "NIFTYPHARMA", "NIFTYFMCG", "NIFTYMETAL",
+  "NIFTYREALTY", "NIFTYENERGY", "NIFTYPSUBANK", "NIFTYINFRA",
+] as const;
+
+/** Commands that only work on a file the user has to supply, and what to ask for. */
+const NEEDS_DATA: Readonly<Record<string, string>> = {
+  "market-valuation pe":
+    "PE valuation needs index P/E history, which I cannot fetch. Download 'P/E, P/B & Div Yield' from " +
+    "niftyindices.com (Historical Data) and paste the CSV rows.",
+  "market-breadth status":
+    "Market breadth needs daily advances and declines, which I cannot fetch. Paste a CSV with date, " +
+    "advances and declines from NSE.",
+  "fii-dii-flows cash":
+    "FII/DII analysis needs the flow figures, which I cannot fetch. Paste the CSV from NSE's " +
+    "'FII/FPI & DII trading activity' report.",
 };
 
 /**
@@ -181,6 +206,23 @@ function defaultArguments(
       return { args: flags(params, ["entry", "stop", "highest-close", "atr", "side"]) };
     case "position-sizing kelly":
       return { args: flags(params, ["win-rate", "avg-win", "avg-loss"]) };
+    case "technical-analysis fib": {
+      const trend = flags(params, ["trend"]);
+      const levels = flags(params, ["high", "low"]);
+      if (levels.length === 4) return { args: [...levels, ...(trend.length ? trend : ["--trend", "up"])] };
+      return first ? { args: ["--csv", `${first}.csv`, ...trend], symbols: [first] } : { args: [] };
+    }
+    case "pair-trading test":
+      return listed.length === 2
+        ? { args: [...listed, "--csv-dir", "prices"], symbols: listed }
+        : { args: [] };
+    case "sector-rotation rotation":
+      return { args: ["--csv-dir", "prices"], symbols: withIndex([...SECTOR_INDICES]) };
+    case "market-valuation pe":
+    case "fii-dii-flows cash":
+      return { args: ["--csv", "data.csv"] };
+    case "market-breadth status":
+      return { args: ["--ad-csv", "data.csv"] };
     default:
       return { args: [] };
   }
@@ -205,6 +247,13 @@ function impliedCommand(skill: string, params: Record<string, unknown>): string 
  * `skill.command` in `action`, a skill name alone, a command without its
  * arguments — into a complete `run`. Arguments written out in full are kept.
  */
+/** A CSV pasted into the chat box on one line, rows split by `;`, as real rows. */
+function withCsvRows(input: Record<string, unknown>): Record<string, unknown> {
+  const data = typeof input.data === "string" ? input.data.trim() : "";
+  if (!data.includes(";") || data.includes("\n")) return input;
+  return { ...input, data: data.split(";").map((row) => row.trim()).filter(Boolean).join("\n") };
+}
+
 export function normalizeTradingParams(params: Record<string, unknown>): Record<string, unknown> {
   const action = String(params.action ?? "").trim().toLowerCase();
   if (Object.hasOwn(SCREEN_ACTIONS, action)) {
@@ -234,7 +283,11 @@ export function normalizeTradingParams(params: Record<string, unknown>): Record<
   if (!command) return { ...params, action: "run", skill, args: tokens.join(" ") };
 
   const rest = tokens[0] === command ? tokens.slice(1) : tokens;
-  if (rest.length > 0) {
+  // Levels, pairs and sector lists are built here even when a model wrote its own arguments.
+  const ownArguments = ["technical-analysis fib", "pair-trading test", "sector-rotation rotation"].includes(
+    `${skill} ${command}`
+  );
+  if (rest.length > 0 && !ownArguments) {
     return { ...params, action: "run", skill, args: tokens[0] === command ? String(params.args).trim() : `${command} ${String(params.args).trim()}` };
   }
 
@@ -281,6 +334,12 @@ export class TradingAnalysisTool extends BaseTool {
         "'backtest' [symbol] = backtest a moving-average crossover strategy. " +
         "'market_regime' [symbol, default NIFTY] = market trend and regime. " +
         "'market_events' = this week's and upcoming market events: RBI, inflation, expiries, results. " +
+        "'fibonacci' [high, low, trend up or down; or symbol] = Fibonacci levels; never work them out yourself. " +
+        "'pair_trading' [symbols, exactly two] = test a pair trade between two stocks. " +
+        "'sector_rotation' = which sectors are strong or weak. " +
+        "'pe_valuation' [data] = is the market expensive on P/E. " +
+        "'market_breadth' [data] = advances against declines. " +
+        "'fii_dii' [data] = FII and DII buying and selling. " +
         "'expiries' [symbol] = next F&O expiry dates. " +
         "'lot_sizes' = F&O lot sizes. " +
         "'greeks' [spot, strike, type CE or PE, iv, days] = option greeks. " +
@@ -334,6 +393,9 @@ export class TradingAnalysisTool extends BaseTool {
         optional("tax_estimate: F&O profit in rupees", "fno"),
         optional("tax_estimate: intraday profit in rupees", "intraday"),
         optional("trailing_stop: highest closing price since entry", "highestClose"),
+        optional("fibonacci: swing high", "high"),
+        optional("fibonacci: swing low", "low"),
+        optional("fibonacci: up or down", "trend", "string"),
         optional("kelly: win rate in percent", "winRate"),
         optional("kelly: average winning trade in rupees", "avgWin"),
         optional("kelly: average losing trade in rupees", "avgLoss"),
@@ -352,7 +414,7 @@ export class TradingAnalysisTool extends BaseTool {
   }
 
   async execute(input: Record<string, unknown>, _context: ToolContext): Promise<ToolResult> {
-    const params = normalizeTradingParams(input);
+    const params = normalizeTradingParams(withCsvRows(input));
     const action = String(params.action ?? "").toLowerCase();
     const exchange = String(params.exchange || "NSE").toUpperCase();
     if (exchange !== "NSE" && exchange !== "BSE") return this.failure("exchange must be NSE or BSE.");
@@ -431,6 +493,9 @@ export class TradingAnalysisTool extends BaseTool {
       const guide = this.skills.guide(skill);
       return guide ? this.done({ skill, guide }) : this.failure("No such skill. Use the 'skills' action.");
     }
+    const needs = NEEDS_DATA[`${skill} ${splitArgs(String(params.args ?? ""))[0] ?? ""}`];
+    // A normal reply, not a failure: a failed call shows only "Data retrieval failed." in chat.
+    if (needs && !String(params.data ?? "").trim()) return this.done({ skill, output: needs });
     const symbols = String(params.symbols ?? "")
       .split(",")
       .map((s) => s.trim().toUpperCase())
