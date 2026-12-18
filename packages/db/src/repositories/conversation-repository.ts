@@ -203,6 +203,13 @@ export class PrismaConversationRepository implements ConversationStorePort {
     });
   }
 
+  async replaceTitleIf(conversationId: string, userId: string, expected: string, title: string): Promise<void> {
+    await this.prisma.conversation.updateMany({
+      where: { id: conversationId, userId, title: expected },
+      data: { title },
+    });
+  }
+
   /** A name the user chose. Owner only; does not touch `updatedAt` ordering. */
   async rename(conversationId: string, userId: string, title: string): Promise<Conversation | null> {
     const result = await this.prisma.conversation.updateMany({

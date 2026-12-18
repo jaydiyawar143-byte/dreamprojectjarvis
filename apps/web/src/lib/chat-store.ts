@@ -300,6 +300,15 @@ export const useChatStore = create<ChatState>((set, get) => ({
       }));
 
       get().loadConversations();
+      // A new conversation is renamed on the server a moment after the reply,
+      // from what the chat turned out to be about. Look again a few times.
+      if (!activeConversationId && newConvId && typeof window !== "undefined") {
+        for (const delay of [3000, 7000, 12000]) {
+          setTimeout(() => {
+            void get().loadConversations().catch(() => undefined);
+          }, delay);
+        }
+      }
 
       return {
         requestId,

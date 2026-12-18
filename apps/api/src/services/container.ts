@@ -399,6 +399,8 @@ export interface Container {
   embeddingProvider: IEmbeddingProvider | null;
   /** Sprint 1.1A — memory extractor. Null when OPENAI_API_KEY is absent. */
   memoryExtractor: IMemoryExtractor | null;
+  /** The chat model, used for short side jobs such as naming a conversation. */
+  titleProvider?: IAIProvider | null;
   /**
    * S7.2 L5 — the one place a user's memories are listed, forgotten, paused
    * or vetoed. Always present: it needs only the database, so a user can
@@ -2848,6 +2850,7 @@ export function getContainer(options?: {
     memoryStore,
     embeddingProvider,
     memoryExtractor,
+    titleProvider: openAIConfigured ? adapter : null,
     // S7.2 L5 — the chat route's memory commands read it through a narrow port.
     memoryManagement,
     // Phase 14 — projects, the correction check and the retention sweep.

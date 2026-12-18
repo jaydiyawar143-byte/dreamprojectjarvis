@@ -83,4 +83,9 @@ export interface ConversationStorePort {
    * is never overwritten. Optional so older stores keep working untitled.
    */
   setTitleIfEmpty?(conversationId: string, userId: string, title: string): Promise<void>;
+  /**
+   * Swaps a title only while it is still `expected` (the automatic one), so a
+   * name the user typed in the meantime is never replaced.
+   */
+  replaceTitleIf?(conversationId: string, userId: string, expected: string, title: string): Promise<void>;
 }
