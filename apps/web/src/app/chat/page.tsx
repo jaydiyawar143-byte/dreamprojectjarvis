@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth";
 import { Sidebar } from "@/components/sidebar";
+import { DashboardShell } from "@/components/dashboard/dashboard-shell";
 import { ChatArea } from "@/components/chat-area";
 
 export default function ChatPage() {
@@ -27,13 +28,16 @@ export default function ChatPage() {
   if (!authenticated) return null;
 
   return (
-    // `min-h-screen` let this grow past the viewport; `h-[100dvh]` pins it and
-    // `overflow-hidden` keeps any inner overflow from reaching the document.
-    // `dvh` rather than `vh` so mobile browser chrome does not push the
-    // composer off-screen.
-    <div className="flex h-[100dvh] overflow-hidden bg-gray-950">
-      <Sidebar />
-      <ChatArea />
+    // `h-[100dvh]` pins the page to the viewport and `overflow-hidden` keeps any
+    // inner overflow from reaching the document. `dvh` rather than `vh` so
+    // mobile browser chrome does not push the composer off-screen.
+    <div className="h-[100dvh] overflow-hidden">
+      <DashboardShell fullscreen>
+        <div className="flex h-full min-h-0 overflow-hidden">
+          <Sidebar />
+          <ChatArea />
+        </div>
+      </DashboardShell>
     </div>
   );
 }

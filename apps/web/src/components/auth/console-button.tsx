@@ -38,7 +38,7 @@ export function ConsoleButton({
       transition={springTechnical}
       className={`sys-focus group relative w-full overflow-hidden rounded-md py-3.5 font-mono text-xs uppercase tracking-hud transition-all duration-300 disabled:cursor-not-allowed disabled:opacity-50 ${
         isPrimary
-          ? "border border-sys-cyan/45 bg-sys-cyan/10 text-sys-cyan-soft shadow-[0_0_22px_-10px_rgba(62,224,242,0.7)] hover:border-sys-cyan/85 hover:bg-sys-cyan/[0.16] hover:shadow-[0_0_34px_-8px_rgba(62,224,242,0.85)]"
+          ? "border border-sys-cyan/45 bg-sys-cyan/10 text-sys-cyan-soft shadow-[0_0_22px_-10px_rgba(232,181,106,0.7)] hover:border-sys-cyan/85 hover:bg-sys-cyan/[0.16] hover:shadow-[0_0_34px_-8px_rgba(232,181,106,0.85)]"
           : "border border-sys-edge bg-white/[0.02] text-sys-text hover:border-sys-cyan/40 hover:bg-white/[0.04] hover:text-white"
       }`}
     >

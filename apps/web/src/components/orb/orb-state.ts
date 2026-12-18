@@ -50,19 +50,19 @@ export interface OrbAppearance {
   pulse: number;
 }
 
-// The palette is one family — cyan through violet — so state reads as a change
+// The palette is one family — amber through gold — so state reads as a change
 // in ENERGY rather than as an unrelated colour scheme. Error steps outside it
 // on purpose, because that is the one state that must not be mistaken.
 export const ORB_APPEARANCE: Record<OrbState, OrbAppearance> = {
-  idle: { hue: 188, intensity: 0.62, spin: 0.07, turbulence: 0.1, scale: 1, audioResponse: 0.15, pulse: 0.05 },
-  listening: { hue: 196, intensity: 0.72, spin: 0.16, turbulence: 0.34, scale: 1.03, audioResponse: 1, pulse: 0.02 },
-  processing: { hue: 258, intensity: 0.66, spin: 0.72, turbulence: 0.6, scale: 0.97, audioResponse: 0.1, pulse: 0.11 },
-  executing: { hue: 214, intensity: 0.78, spin: 0.46, turbulence: 0.44, scale: 1.02, audioResponse: 0.1, pulse: 0.07 },
-  speaking: { hue: 176, intensity: 0.88, spin: 0.22, turbulence: 0.42, scale: 1.05, audioResponse: 1, pulse: 0.02 },
-  "awaiting-approval": { hue: 42, intensity: 0.6, spin: 0.05, turbulence: 0.12, scale: 1, audioResponse: 0.05, pulse: 0.22 },
+  idle: { hue: 36, intensity: 0.62, spin: 0.07, turbulence: 0.1, scale: 1, audioResponse: 0.15, pulse: 0.05 },
+  listening: { hue: 40, intensity: 0.72, spin: 0.16, turbulence: 0.34, scale: 1.03, audioResponse: 1, pulse: 0.02 },
+  processing: { hue: 28, intensity: 0.66, spin: 0.72, turbulence: 0.6, scale: 0.97, audioResponse: 0.1, pulse: 0.11 },
+  executing: { hue: 32, intensity: 0.78, spin: 0.46, turbulence: 0.44, scale: 1.02, audioResponse: 0.1, pulse: 0.07 },
+  speaking: { hue: 44, intensity: 0.88, spin: 0.22, turbulence: 0.42, scale: 1.05, audioResponse: 1, pulse: 0.02 },
+  "awaiting-approval": { hue: 20, intensity: 0.6, spin: 0.05, turbulence: 0.12, scale: 1, audioResponse: 0.05, pulse: 0.22 },
   success: { hue: 152, intensity: 0.9, spin: 0.3, turbulence: 0.3, scale: 1.06, audioResponse: 0.1, pulse: 0.05 },
   error: { hue: 6, intensity: 0.66, spin: 0.09, turbulence: 0.2, scale: 0.96, audioResponse: 0.05, pulse: 0.16 },
-  offline: { hue: 210, intensity: 0.18, spin: 0.02, turbulence: 0.03, scale: 0.9, audioResponse: 0, pulse: 0.02 },
+  offline: { hue: 34, intensity: 0.18, spin: 0.02, turbulence: 0.03, scale: 0.9, audioResponse: 0, pulse: 0.02 },
 };
 
 /** A short, plain sentence naming the state. Also the accessible label. */

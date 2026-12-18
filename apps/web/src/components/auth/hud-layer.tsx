@@ -46,7 +46,7 @@ export function HUDLayer({ intensity = 0 }: { intensity?: number }) {
               cy="200"
               r="196"
               fill="none"
-              stroke="rgba(62,224,242,0.42)"
+              stroke="rgba(232,181,106,0.42)"
               strokeWidth="0.5"
               strokeDasharray="2 10"
             />
@@ -56,7 +56,7 @@ export function HUDLayer({ intensity = 0 }: { intensity?: number }) {
                 key={deg}
                 d="M 200 12 A 188 188 0 0 1 260 22"
                 fill="none"
-                stroke="rgba(62,224,242,0.55)"
+                stroke="rgba(232,181,106,0.55)"
                 strokeWidth="1"
                 transform={`rotate(${deg} 200 200)`}
               />
@@ -74,7 +74,7 @@ export function HUDLayer({ intensity = 0 }: { intensity?: number }) {
               cy="200"
               r="190"
               fill="none"
-              stroke="rgba(62,224,242,0.26)"
+              stroke="rgba(232,181,106,0.26)"
               strokeWidth="0.75"
             />
             {[30, 150, 210, 330].map((deg) => {
@@ -85,7 +85,7 @@ export function HUDLayer({ intensity = 0 }: { intensity?: number }) {
                   cx={200 + 190 * Math.cos(rad)}
                   cy={200 + 190 * Math.sin(rad)}
                   r="2.4"
-                  fill="rgba(62,224,242,0.75)"
+                  fill="rgba(232,181,106,0.75)"
                 />
               );
             })}
@@ -102,20 +102,20 @@ export function HUDLayer({ intensity = 0 }: { intensity?: number }) {
               cy="200"
               r="184"
               fill="none"
-              stroke="rgba(62,224,242,0.20)"
+              stroke="rgba(232,181,106,0.20)"
               strokeWidth="1"
             />
             <path
               d="M 200 16 A 184 184 0 0 1 340 110"
               fill="none"
-              stroke="rgba(62,224,242,0.6)"
+              stroke="rgba(232,181,106,0.6)"
               strokeWidth="1.5"
               strokeLinecap="round"
             />
             <path
               d="M 200 384 A 184 184 0 0 1 60 290"
               fill="none"
-              stroke="rgba(62,224,242,0.35)"
+              stroke="rgba(232,181,106,0.35)"
               strokeWidth="1.5"
               strokeLinecap="round"
             />
@@ -166,7 +166,7 @@ export function HUDLayer({ intensity = 0 }: { intensity?: number }) {
           className="h-[520px] w-[520px] rounded-full"
           style={{
             background:
-              "radial-gradient(circle, rgba(62,224,242,0.30) 0%, rgba(62,224,242,0.08) 42%, transparent 70%)",
+              "radial-gradient(circle, rgba(232,181,106,0.30) 0%, rgba(232,181,106,0.08) 42%, transparent 70%)",
           }}
         />
       </div>

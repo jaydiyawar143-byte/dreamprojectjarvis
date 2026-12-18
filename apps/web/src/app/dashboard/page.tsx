@@ -28,8 +28,11 @@
 // frozen clock. Those numbers came from nowhere and are not coming back.)
 // ---------------------------------------------------------------------------
 
-import { CommandCenter } from "@/components/dashboard/command-center";
+// The default view is the calm "home"; the widget grid is one click away and
+// unchanged. See dashboard-home.tsx.
+
+import { DashboardHome } from "@/components/dashboard/dashboard-home";
 
 export default function DashboardPage() {
-  return <CommandCenter />;
+  return <DashboardHome />;
 }

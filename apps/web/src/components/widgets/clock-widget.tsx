@@ -43,7 +43,7 @@ function AnalogFace({ date }: { date: Date }) {
           y1="9"
           x2="50"
           y2={i % 3 === 0 ? 16 : 13}
-          stroke={i % 3 === 0 ? "rgba(62,224,242,0.55)" : "rgba(255,255,255,0.18)"}
+          stroke={i % 3 === 0 ? "rgba(232,181,106,0.55)" : "rgba(255,255,255,0.18)"}
           strokeWidth={i % 3 === 0 ? 2 : 1}
           transform={`rotate(${i * 30} 50 50)`}
           strokeLinecap="round"
@@ -51,8 +51,8 @@ function AnalogFace({ date }: { date: Date }) {
       ))}
       <line x1="50" y1="50" x2="50" y2="28" stroke="rgba(255,255,255,0.9)" strokeWidth="3.2" strokeLinecap="round" transform={`rotate(${hour} 50 50)`} />
       <line x1="50" y1="50" x2="50" y2="19" stroke="rgba(255,255,255,0.75)" strokeWidth="2.2" strokeLinecap="round" transform={`rotate(${minute} 50 50)`} />
-      <line x1="50" y1="56" x2="50" y2="15" stroke="rgba(62,224,242,0.9)" strokeWidth="1" strokeLinecap="round" transform={`rotate(${second} 50 50)`} />
-      <circle cx="50" cy="50" r="2.4" fill="rgba(62,224,242,0.95)" />
+      <line x1="50" y1="56" x2="50" y2="15" stroke="rgba(232,181,106,0.9)" strokeWidth="1" strokeLinecap="round" transform={`rotate(${second} 50 50)`} />
+      <circle cx="50" cy="50" r="2.4" fill="rgba(232,181,106,0.95)" />
     </svg>
   );
 }

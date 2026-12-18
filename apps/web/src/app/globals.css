@@ -32,9 +32,9 @@ body {
 .jarvis-dashboard-shell {
   position: relative;
   background:
-    radial-gradient(circle at top, rgba(56, 214, 255, 0.14), transparent 30%),
-    radial-gradient(circle at bottom right, rgba(122, 92, 255, 0.14), transparent 30%),
-    #030812;
+    radial-gradient(circle at top, rgba(232, 181, 106, 0.14), transparent 30%),
+    radial-gradient(circle at bottom right, rgba(90, 130, 140, 0.14), transparent 30%),
+    #080c0f;
 }
 
 .jarvis-noise {
@@ -50,8 +50,8 @@ body {
   position: absolute;
   inset: 0;
   background-image:
-    linear-gradient(to right, rgba(62, 224, 242, 0.055) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(62, 224, 242, 0.055) 1px, transparent 1px);
+    linear-gradient(to right, rgba(232, 181, 106, 0.055) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(232, 181, 106, 0.055) 1px, transparent 1px);
   background-size: 54px 54px;
   mask-image: radial-gradient(circle at center, black 20%, transparent 100%);
   pointer-events: none;
@@ -64,16 +64,16 @@ body {
   border: 1px solid rgba(131, 228, 255, 0.18);
   background: linear-gradient(180deg, rgba(7, 13, 20, 0.98), rgba(4, 9, 17, 0.94));
   box-shadow:
-    0 0 0 1px rgba(62, 224, 242, 0.1),
+    0 0 0 1px rgba(232, 181, 106, 0.1),
     0 40px 100px -40px rgba(0, 0, 0, 0.9),
-    0 0 60px -28px rgba(62, 224, 242, 0.3);
+    0 0 60px -28px rgba(232, 181, 106, 0.3);
 }
 
 .jarvis-console::before {
   content: "";
   position: absolute;
   inset: 0;
-  background: linear-gradient(120deg, transparent 0%, rgba(62, 224, 242, 0.08) 25%, transparent 50%, rgba(122, 92, 255, 0.08) 75%, transparent 100%);
+  background: linear-gradient(120deg, transparent 0%, rgba(232, 181, 106, 0.08) 25%, transparent 50%, rgba(90, 130, 140, 0.08) 75%, transparent 100%);
   transform: translateX(-100%);
   animation: jarvisSweep 10s ease-in-out infinite;
 }
@@ -91,7 +91,7 @@ body {
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  background: linear-gradient(180deg, rgba(62, 224, 242, 0.08), transparent 18%, transparent 82%, rgba(122, 92, 255, 0.08));
+  background: linear-gradient(180deg, rgba(232, 181, 106, 0.08), transparent 18%, transparent 82%, rgba(90, 130, 140, 0.08));
   pointer-events: none;
 }
 
@@ -99,13 +99,13 @@ body {
   position: absolute;
   inset: 9% 18%;
   border-radius: 50%;
-  border: 1px solid rgba(62, 224, 242, 0.2);
-  box-shadow: 0 0 24px rgba(62, 224, 242, 0.18), inset 0 0 24px rgba(62, 224, 242, 0.06);
+  border: 1px solid rgba(232, 181, 106, 0.2);
+  box-shadow: 0 0 24px rgba(232, 181, 106, 0.18), inset 0 0 24px rgba(232, 181, 106, 0.06);
 }
 
 .jarvis-ring.ring-two {
   inset: 21% 30%;
-  border-color: rgba(122, 92, 255, 0.25);
+  border-color: rgba(90, 130, 140, 0.25);
 }
 
 @keyframes jarvisSweep {
@@ -117,8 +117,8 @@ body {
    nodes, and it animates on transform only. */
 .sys-grid {
   background-image:
-    linear-gradient(to right, rgba(62, 224, 242, 0.075) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(62, 224, 242, 0.075) 1px, transparent 1px);
+    linear-gradient(to right, rgba(232, 181, 106, 0.075) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(232, 181, 106, 0.075) 1px, transparent 1px);
   background-size: 56px 56px;
 }
 
@@ -139,8 +139,8 @@ body {
   background: linear-gradient(
     90deg,
     transparent,
-    rgba(62, 224, 242, 0.42) 22%,
-    rgba(62, 224, 242, 0.42) 78%,
+    rgba(232, 181, 106, 0.42) 22%,
+    rgba(232, 181, 106, 0.42) 78%,
     transparent
   );
 }
@@ -167,10 +167,10 @@ body {
   padding: 1px;
   background: linear-gradient(
     160deg,
-    rgba(62, 224, 242, 0.4),
-    rgba(62, 224, 242, 0.05) 38%,
+    rgba(232, 181, 106, 0.4),
+    rgba(232, 181, 106, 0.05) 38%,
     transparent 60%,
-    rgba(62, 224, 242, 0.14)
+    rgba(232, 181, 106, 0.14)
   );
   -webkit-mask:
     linear-gradient(#000 0 0) content-box,
@@ -183,7 +183,7 @@ body {
 /* Focus ring used across every interactive auth control. High contrast on
    purpose — this is the keyboard user's only positional cue. */
 .sys-focus:focus-visible {
-  outline: 2px solid rgba(62, 224, 242, 0.9);
+  outline: 2px solid rgba(232, 181, 106, 0.9);
   outline-offset: 2px;
 }
 
@@ -291,9 +291,9 @@ body > div:first-child {
   position: relative;
   background: linear-gradient(
     155deg,
-    rgba(18, 28, 42, 0.55) 0%,
-    rgba(9, 15, 24, 0.42) 60%,
-    rgba(12, 20, 32, 0.5) 100%
+    rgba(24, 37, 43, 0.6) 0%,
+    rgba(14, 23, 28, 0.5) 60%,
+    rgba(18, 29, 35, 0.55) 100%
   );
   backdrop-filter: blur(18px) saturate(125%);
   -webkit-backdrop-filter: blur(18px) saturate(125%);
@@ -315,7 +315,7 @@ body > div:first-child {
   background: linear-gradient(
     90deg,
     transparent,
-    rgba(140, 220, 255, 0.35),
+    rgba(242, 205, 149, 0.35),
     transparent
   );
   pointer-events: none;
@@ -328,8 +328,8 @@ body > div:first-child {
   inset: -18%;
   pointer-events: none;
   background:
-    radial-gradient(circle at 50% 46%, rgba(62, 224, 242, 0.16), transparent 58%),
-    radial-gradient(circle at 62% 62%, rgba(141, 139, 255, 0.11), transparent 62%);
+    radial-gradient(circle at 50% 46%, rgba(232, 181, 106, 0.16), transparent 58%),
+    radial-gradient(circle at 62% 62%, rgba(190, 120, 70, 0.11), transparent 62%);
   filter: blur(28px);
 }
 
@@ -410,8 +410,8 @@ body > div:first-child {
 .react-grid-item.react-grid-placeholder {
   z-index: 10;
   border-radius: 0.75rem;
-  border: 1px dashed rgba(62, 224, 242, 0.55);
-  background: rgba(62, 224, 242, 0.1);
+  border: 1px dashed rgba(232, 181, 106, 0.55);
+  background: rgba(232, 181, 106, 0.1);
   transition-duration: 100ms;
   -webkit-user-select: none;
   user-select: none;
@@ -452,7 +452,7 @@ body > div:first-child {
 .react-resizable-handle::after {
   content: "";
   position: absolute;
-  border-color: rgba(62, 224, 242, 0.75);
+  border-color: rgba(232, 181, 106, 0.75);
 }
 
 /* Bottom-right corner: an L-bracket, the universal "drag me" mark. */
@@ -604,8 +604,8 @@ body > div:first-child {
    correct fallback. */
 .jarvis-grid-guides {
   background-image:
-    linear-gradient(to right, rgba(62, 224, 242, 0.09) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(62, 224, 242, 0.09) 1px, transparent 1px);
+    linear-gradient(to right, rgba(232, 181, 106, 0.09) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(232, 181, 106, 0.09) 1px, transparent 1px);
   background-size: var(--jarvis-cell-w, 0) var(--jarvis-cell-h, 0);
   background-position: var(--jarvis-grid-x, 0) var(--jarvis-grid-y, 0);
 }
@@ -633,11 +633,11 @@ body > div:first-child {
   backdrop-filter: blur(18px) saturate(140%);
   box-shadow:
     /* the rim */
-    0 0 0 1px rgba(62, 224, 242, 0.06),
+    0 0 0 1px rgba(232, 181, 106, 0.06),
     /* the lift */
     0 24px 60px -24px rgba(0, 0, 0, 0.85),
     /* the one glow */
-    0 0 40px -22px rgba(62, 224, 242, 0.45);
+    0 0 40px -22px rgba(232, 181, 106, 0.45);
 }
 
 /* The highlight along the top edge — what makes it read as glass rather than
@@ -702,7 +702,7 @@ body > div:first-child {
   cursor: grabbing;
 }
 .px-office:focus-visible {
-  outline: 2px solid rgba(62, 224, 242, 0.9);
+  outline: 2px solid rgba(232, 181, 106, 0.9);
   outline-offset: 2px;
 }
 .px-passive {

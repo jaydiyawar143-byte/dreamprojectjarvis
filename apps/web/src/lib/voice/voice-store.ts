@@ -872,6 +872,14 @@ export const useVoiceStore = create<VoiceStoreState>((set, get) => {
     startConversation: async () => {
       if (get().state === "unsupported") return;
       set({ conversationMode: true, notice: null });
+      // Turned on during a take that is already under way: keep that take. Once
+      // the microphone is open it only needs the end-of-speech monitor, and while
+      // it is still opening, startListening starts the monitor itself.
+      if (get().state === "requesting-permission") return;
+      if (get().state === "listening" && activeTurn) {
+        startMonitor(activeTurn);
+        return;
+      }
       // Same entry as the microphone button, from the same click.
       await get().startListening();
       // If the microphone did not open, the failure path has already ended the mode.

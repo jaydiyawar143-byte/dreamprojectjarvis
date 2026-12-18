@@ -232,3 +232,13 @@ export function useAuth(): AuthContextType {
   if (!ctx) throw new Error("useAuth must be used within AuthProvider");
   return ctx;
 }
+
+/**
+ * The signed-in user when there is one, without requiring the provider.
+ *
+ * For presentation only (a name in a greeting). Anything that depends on being
+ * signed in uses `useAuth`, which insists on the provider.
+ */
+export function useOptionalUser() {
+  return useContext(AuthContext)?.user ?? null;
+}
