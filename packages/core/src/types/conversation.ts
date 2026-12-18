@@ -21,6 +21,8 @@ export const ConversationSchema = z.object({
   agentId: z.string().nullable(),
   /** Phase 14 — the project this conversation belongs to. Absent or null: personal. */
   projectId: z.string().nullable().optional(),
+  /** Set when the user archived it; absent or null means active. */
+  archivedAt: z.string().datetime().nullable().optional(),
   messages: z.array(ConversationMessageSchema).optional(),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
@@ -76,4 +78,9 @@ export interface ConversationStorePort {
   ): Promise<Conversation | null>;
   getMessages(conversationId: string): Promise<ConversationMessage[]>;
   addMessage(input: AddMessageInput): Promise<ConversationMessage>;
+  /**
+   * Gives a conversation a title only if it has none, so a name the user chose
+   * is never overwritten. Optional so older stores keep working untitled.
+   */
+  setTitleIfEmpty?(conversationId: string, userId: string, title: string): Promise<void>;
 }

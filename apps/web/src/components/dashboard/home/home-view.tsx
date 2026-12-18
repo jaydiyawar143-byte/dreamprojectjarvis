@@ -11,6 +11,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { ArrowUp, ChevronDown, Mic, ShieldAlert } from "lucide-react";
+import { useTypeToCompose } from "@/hooks/use-type-to-compose";
 import { useChatStore } from "@/lib/chat-store";
 import { useVoiceStore } from "@/lib/voice/voice-store";
 import { useOptionalUser } from "@/lib/auth";
@@ -27,6 +28,7 @@ import {
 } from "../command-state";
 import { OrbRings } from "./orb-rings";
 import { TodayRail } from "./today-rail";
+import { TranscriptPanel } from "./transcript-panel";
 import { VoiceStage } from "./voice-stage";
 
 export function greetingFor(hour: number): string {
@@ -48,9 +50,26 @@ export function HomeView({ switcher }: { switcher?: ReactNode }) {
   const [hour, setHour] = useState<number | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
+  useTypeToCompose(inputRef, {
+    enabled: !voiceOpen,
+    insertText: (text) => setDraft((prev) => prev + text.replace(/\s*\n+\s*/g, " ")),
+  });
+
   const sending = useChatStore((s) => s.sending);
   const chatError = useChatStore((s) => s.error);
   const sendMessage = useChatStore((s) => s.sendMessage);
+  const hasConversation = useChatStore((s) => s.messages.length > 0);
+  // The panel only exists from `lg`; below that the reply stays in the readout.
+  const [wide, setWide] = useState(false);
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const query = window.matchMedia("(min-width: 1024px)");
+    const update = () => setWide(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+  const showTranscript = wide && hasConversation;
   const voiceState = useVoiceStore((s) => s.state);
   const voiceNotice = useVoiceStore((s) => s.notice);
   const voiceAvailable = useVoiceStore((s) => s.available);
@@ -83,7 +102,8 @@ export function HomeView({ switcher }: { switcher?: ReactNode }) {
     sending,
     voiceState,
     voiceNotice,
-    latestReply,
+    // The reply is in the transcript, so the line under the Orb stays a status.
+    latestReply: showTranscript ? null : latestReply,
   });
   const toneClass = {
     idle: "text-sys-dim",
@@ -146,7 +166,7 @@ export function HomeView({ switcher }: { switcher?: ReactNode }) {
           >
             {readout.text}
           </p>
-          {latestReply ? (
+          {latestReply && !showTranscript ? (
             <button
               type="button"
               onClick={() => router.push("/chat")}
@@ -281,7 +301,7 @@ export function HomeView({ switcher }: { switcher?: ReactNode }) {
         </motion.form>
       </div>
 
-      <TodayRail />
+      {showTranscript ? <TranscriptPanel /> : <TodayRail />}
 
       <AnimatePresence>
         {voiceOpen && (

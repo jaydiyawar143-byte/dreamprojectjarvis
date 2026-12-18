@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
+import { useTypeToCompose } from "@/hooks/use-type-to-compose";
 import { useChatStore } from "@/lib/chat-store";
 import { Send, Square } from "lucide-react";
 import { MicButton, useVoiceLocksComposer } from "./voice/mic-button";
@@ -14,6 +15,19 @@ interface Props {
 export function MessageInput({ disabled }: Props) {
   const [value, setValue] = useState("");
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  useTypeToCompose(textareaRef, {
+    enabled: !disabled,
+    insertText: (text) => {
+      setValue((prev) => prev + text);
+      // Grow the box to the pasted text once it has rendered.
+      requestAnimationFrame(() => {
+        const el = textareaRef.current;
+        if (!el) return;
+        el.style.height = "auto";
+        el.style.height = el.scrollHeight + "px";
+      });
+    },
+  });
   const sendMessage = useChatStore((s) => s.sendMessage);
   // A voice turn owns the composer while it is capturing or waiting on the
   // pipeline, so a typed message cannot race the spoken one into the same

@@ -1,3 +1,4 @@
+import { titleFromMessage } from "../services/conversation-title.js";
 import { Router } from "express";
 import type { Response } from "express";
 import { randomUUID } from "crypto";
@@ -271,6 +272,14 @@ export function createChatRouter(container: ChatRouterDeps): Router {
           ...(projectId ? { projectId } : {}),
         });
         conversationId = conversation.id;
+        // Named after the first thing asked. Only fills an empty title, so a
+        // name the user later chooses is never replaced.
+        const autoTitle = titleFromMessage(jarvisRequest.message);
+        if (autoTitle) {
+          await container.conversationRepo
+            .setTitleIfEmpty?.(conversation.id, authContext.userId, autoTitle)
+            .catch(() => undefined);
+        }
       } else {
         const existing = await container.conversationRepo.findByIdAndUserId(
           conversationId,

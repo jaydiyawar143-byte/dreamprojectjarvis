@@ -41,14 +41,20 @@ export function DashboardSidebar({
   // Fades with the rail. `whitespace-nowrap` stops the text reflowing mid
   // transition, which otherwise reads as a jitter rather than a slide.
   const revealed = collapsible
-    ? "whitespace-nowrap opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-within:opacity-100 xl:opacity-100"
+    ? "whitespace-nowrap -translate-x-2 opacity-0 transition-[opacity,transform] duration-200 ease-out group-hover:translate-x-0 group-hover:opacity-100 group-hover:delay-100 group-focus-within:translate-x-0 group-focus-within:opacity-100 motion-reduce:transition-none"
     : "";
 
   return (
     <div
       data-testid="dashboard-sidebar"
       data-collapsible={collapsible ? "true" : undefined}
-      className="flex h-full w-full flex-col overflow-hidden border-r border-sys-line bg-sys-deep"
+      className={cn(
+        "flex h-full w-full flex-col overflow-hidden border-r border-sys-line bg-sys-deep",
+        // Glass: a translucent petrol sheet over a blurred page, with a lit top
+        // edge and a faint gold bloom so it reads as a material, not a flat box.
+        collapsible &&
+          "border-white/10 bg-gradient-to-b from-white/[0.07] to-white/[0.02] bg-sys-deep/60 shadow-[inset_-1px_0_0_rgba(255,255,255,0.06),inset_0_1px_0_rgba(255,255,255,0.12),12px_0_40px_-12px_rgba(0,0,0,0.6)] backdrop-blur-2xl backdrop-saturate-150 group-hover:bg-sys-deep/75"
+      )}
     >
       {/* Brand */}
       <div className="flex h-14 shrink-0 items-center gap-2.5 border-b border-sys-line px-4">
@@ -62,7 +68,12 @@ export function DashboardSidebar({
       </div>
 
       {/* Navigation */}
-      <nav aria-label="Dashboard" className="no-scrollbar flex-1 overflow-y-auto overflow-x-hidden px-2 py-4">
+      <nav aria-label="Dashboard" className={cn(
+          "flex-1 overflow-y-auto overflow-x-hidden px-2 py-4",
+          collapsible
+            ? "rail-scroll overscroll-contain [mask-image:linear-gradient(to_bottom,transparent,black_14px,black_calc(100%-14px),transparent)]"
+            : "no-scrollbar"
+        )}>
         {NAV_GROUPS.map((group) => (
           <div key={group.title} className="mb-5 last:mb-0">
             <p
@@ -106,8 +117,8 @@ export function DashboardSidebar({
                       className={cn(
                         "sys-focus relative flex items-center gap-2.5 rounded-md px-3 py-2 text-sm transition-colors",
                         isActive
-                          ? "bg-sys-cyan/[0.08] text-white"
-                          : "text-sys-text/75 hover:bg-white/[0.03] hover:text-white"
+                          ? "bg-sys-cyan/[0.1] text-white shadow-[inset_0_0_0_1px_rgba(232,181,106,0.18)]"
+                          : "text-sys-text/75 hover:bg-white/[0.06] hover:text-white"
                       )}
                     >
                       {/* Active rail — the one place a coloured bar is earned,
