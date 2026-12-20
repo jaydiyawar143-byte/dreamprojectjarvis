@@ -37,3 +37,37 @@ describe("trading.analyze", () => {
     }
   });
 });
+
+describe("trading.analyze learning_review", () => {
+  const history = { daily: async () => ({ data: null, source: "test" }) } as PriceHistoryPort;
+  const failing = Array.from({ length: 6 }, () => ({
+    analysis: "momentum",
+    ok: false,
+    at: new Date(),
+  }));
+
+  it("reviews the caller's own history, for that caller only, and executes nothing", async () => {
+    const asked: string[] = [];
+    const reviewer = new TradingAnalysisTool(history, undefined, {
+      recentRuns: async (userId) => {
+        asked.push(userId);
+        return { runs: failing, truncated: false };
+      },
+    });
+    const result = await reviewer.execute({ action: "learning_review" }, { userId: "u7" } as never);
+    expect(result.success).toBe(true);
+    expect(asked).toEqual(["u7"]);
+    const data = result.data as { proposals: Array<{ analysis: string; executed: boolean }> };
+    expect(data.proposals).toHaveLength(1);
+    expect(data.proposals[0]).toMatchObject({ analysis: "momentum", executed: false });
+  });
+
+  it("refuses when there is no port, or when the history cannot be read", async () => {
+    const without = new TradingAnalysisTool(history);
+    expect((await without.execute({ action: "learning_review" }, context)).success).toBe(false);
+    const unreadable = new TradingAnalysisTool(history, undefined, { recentRuns: async () => null });
+    const result = await unreadable.execute({ action: "learning_review" }, context);
+    expect(result.success).toBe(false);
+    expect(JSON.stringify(result)).toContain("nothing to review");
+  });
+});
