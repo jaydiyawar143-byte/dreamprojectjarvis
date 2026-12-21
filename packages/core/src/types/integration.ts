@@ -40,6 +40,10 @@ export const INTEGRATION_IDS = [
   "meta",
   "mcp",
   "omniroute",
+  "openai",
+  "elevenlabs",
+  "telegram",
+  "upstox",
 ] as const;
 
 export type IntegrationId = (typeof INTEGRATION_IDS)[number];
@@ -54,7 +58,8 @@ export type IntegrationCategory =
   | "communication"
   | "automation"
   | "advertising"
-  | "ai";
+  | "ai"
+  | "data";
 
 /**
  * How an integration is configured. This decides which verbs are even

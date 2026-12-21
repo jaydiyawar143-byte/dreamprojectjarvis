@@ -2662,7 +2662,8 @@ export type IntegrationCategory =
   | "communication"
   | "automation"
   | "advertising"
-  | "ai";
+  | "ai"
+  | "data";
 
 export type IntegrationConfigKind = "oauth" | "form" | "server-managed";
 

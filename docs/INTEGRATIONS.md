@@ -42,6 +42,10 @@ single service instance and asserting both arms arrive there.
 | `whatsapp` | WhatsApp Business Cloud API | Server environment | Reads the phone number's own metadata |
 | `n8n` | n8n Automations | Server environment | `GET /api/v1/workflows?limit=1` |
 | `omniroute` | OmniRoute AI gateway | Server environment | `GET /v1/models` with the key, then once without it |
+| `openai` | OpenAI (chat, embeddings, speech-to-text) | Server environment (`OPENAI_API_KEY`) | `GET /v1/models` |
+| `elevenlabs` | ElevenLabs voice | Server environment (`ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`) | `GET /v1/voices/{voiceId}` — a key that may not read voices answers 401 `missing_permissions`, which counts as accepted, with the voice unconfirmed |
+| `telegram` | Telegram briefing bot | Server environment (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALLOWED_CHAT_ID`) | Bot API `getMe` — sends nothing |
+| `upstox` | Upstox IPO calendar | Server environment (`UPSTOX_ANALYTICS_TOKEN`) | `GET /v2/ipos?status=open&records=1` |
 
 Every connection test is a **read**. Testing a connection never sends a message,
 triggers a workflow or changes a campaign.
@@ -121,6 +125,14 @@ without touching the network.
 **Credentials existing is not a connection.** A saved token reports `UNVERIFIED`
 until a test actually succeeds. The list endpoint does not call five external
 APIs on page load; it reports configuration plus the last verified result.
+
+**Auto-verify (Integration Control Center).** When the page opens, it runs the
+connection test itself — one at a time, through the same `POST
+/integrations/:id/test` as the Test button — for every integration that is
+`UNVERIFIED` and offers `testConnection` to the caller. A verdict lasts ten
+minutes on the server, so while the page is visible it re-reads the list every
+ten minutes and tests again whatever fell back to `UNVERIFIED`. It never tests
+something that is not configured, and it stops at the first `RATE_LIMITED`.
 
 ---
 
@@ -530,8 +542,9 @@ Plain status reads are **not** limited — they cost nothing external, and
 throttling them would break the dashboard without protecting anything.
 
 **Connection-test budgets (Phase 17).** Beside the per-verb limit, a test
-takes a slot in two windows before anything is called: the caller's own — 10
-tests in 10 minutes — and, for a shared connection, its Organization's — 30
+takes a slot in two windows before anything is called: the caller's own — 30
+tests in 10 minutes (raised from 10 so auto-verify fits eleven integrations
+with room for manual tests) — and, for a shared connection, its Organization's — 30
 tests of that integration an hour, counted across every account. Both are
 rows in the audit table, so they hold across processes; if they cannot be
 checked, the test is refused.

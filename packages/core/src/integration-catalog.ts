@@ -560,6 +560,90 @@ export const INTEGRATION_CATALOG: readonly IntegrationDescriptor[] = [
     commands: [...UNIVERSAL_COMMANDS],
     envVars: ["OMNIROUTE_BASE_URL", "OMNIROUTE_API_KEY"],
   },
+  {
+    // The chat model provider. Server-managed: the key is read from the
+    // environment at start-up. The test lists models — a read that spends no
+    // tokens. No action is listed: chat uses it on every turn, not on command.
+    id: "openai",
+    name: "OpenAI",
+    subtitle: "Chat, embeddings, vision and speech-to-text",
+    category: "ai",
+    configKind: "server-managed",
+    fields: [
+      {
+        name: "apiKey",
+        label: "API key (OPENAI_API_KEY)",
+        kind: "secret",
+        required: true,
+        serverManaged: true,
+        help: "Set OPENAI_API_KEY in the API's .env and restart.",
+      },
+    ],
+    actions: [],
+    commands: [...UNIVERSAL_COMMANDS],
+    envVars: ["OPENAI_API_KEY"],
+  },
+  {
+    // Text-to-speech for voice replies. The test reads the configured voice,
+    // which proves the key and the voice id together and synthesizes nothing.
+    id: "elevenlabs",
+    name: "ElevenLabs",
+    subtitle: "Natural voice for spoken replies",
+    category: "ai",
+    configKind: "server-managed",
+    fields: [
+      { name: "apiKey", label: "API key (ELEVENLABS_API_KEY)", kind: "secret", required: true, serverManaged: true },
+      { name: "voiceId", label: "Voice id (ELEVENLABS_VOICE_ID)", kind: "text", required: true, serverManaged: true },
+    ],
+    actions: [],
+    commands: [...UNIVERSAL_COMMANDS],
+    envVars: ["ELEVENLABS_API_KEY", "ELEVENLABS_VOICE_ID"],
+  },
+  {
+    // The Telegram bot used for the morning briefing. The test is the Bot
+    // API's getMe: it identifies the bot and sends nothing to anyone.
+    id: "telegram",
+    name: "Telegram",
+    subtitle: "Bot for briefings in one private chat",
+    category: "communication",
+    configKind: "server-managed",
+    fields: [
+      { name: "botToken", label: "Bot token (TELEGRAM_BOT_TOKEN)", kind: "secret", required: true, serverManaged: true },
+      {
+        name: "allowedChatId",
+        label: "Allowed chat id (TELEGRAM_ALLOWED_CHAT_ID)",
+        kind: "text",
+        required: true,
+        serverManaged: true,
+        help: "The one private chat JARVIS may talk to.",
+      },
+    ],
+    actions: [],
+    commands: [...UNIVERSAL_COMMANDS],
+    envVars: ["TELEGRAM_BOT_TOKEN", "TELEGRAM_ALLOWED_CHAT_ID"],
+  },
+  {
+    // Indian IPO data for trading.analyze's ipo_list. Read-only Analytics
+    // Token; the test reads one record of the same documented endpoint.
+    id: "upstox",
+    name: "Upstox",
+    subtitle: "Indian IPO calendar (mainboard and SME)",
+    category: "data",
+    configKind: "server-managed",
+    fields: [
+      {
+        name: "analyticsToken",
+        label: "Analytics token (UPSTOX_ANALYTICS_TOKEN)",
+        kind: "secret",
+        required: true,
+        serverManaged: true,
+        help: "Upstox Developer Apps, Analytics tab, Generate Token. Read-only, valid for one year.",
+      },
+    ],
+    actions: [],
+    commands: [...UNIVERSAL_COMMANDS],
+    envVars: ["UPSTOX_ANALYTICS_TOKEN"],
+  },
 ] as const;
 
 export function getIntegrationDescriptor(id: string): IntegrationDescriptor | undefined {
@@ -587,6 +671,11 @@ export function resolveIntegrationAlias(input: string): IntegrationId | null {
   // Before the provider names: "Google models through OmniRoute" means the
   // gateway, not the Google integration.
   if (/\bomni\s?route\b|\b(ai|llm|model) (gateway|router)\b/.test(text)) return "omniroute";
+
+  if (/\b(openai|open ai|gpt|chatgpt)\b/.test(text)) return "openai";
+  if (/\b(eleven\s?labs|tts)\b/.test(text)) return "elevenlabs";
+  if (/\b(telegram|tg)\b/.test(text)) return "telegram";
+  if (/\b(upstox|ipos?)\b/.test(text)) return "upstox";
 
   // Maps before the bare "google" checks: "google maps" contains "google", and
   // the more specific match has to win or every Maps request becomes an Ads one.

@@ -27,3 +27,5 @@ export {
 } from "./provider.js";
 
 export { parseUpdate, type ParsedUpdate, type IgnoreReason } from "./update-parser.js";
+
+export { checkTelegramBot, type TelegramCheckResult } from "./connection-check.js";
