@@ -110,6 +110,11 @@ const SHORTCUTS: Readonly<Record<string, readonly [skill: string, command: strin
   pe_valuation: ["market-valuation", "pe"],
   market_breadth: ["market-breadth", "status"],
   fii_dii: ["fii-dii-flows", "cash"],
+  discipline_check: ["trading-discipline", "breaker"],
+  discipline_review: ["trading-discipline", "review"],
+  trade_gate: ["trading-discipline", "gate"],
+  results_reaction: ["results-season", "score"],
+  thesis_card: ["thesis-tracker", "hypothesis"],
 };
 
 /** NSE sector indices the price source has history for. */
@@ -129,6 +134,13 @@ const NEEDS_DATA: Readonly<Record<string, string>> = {
   "fii-dii-flows cash":
     "FII/DII analysis needs the flow figures, which I cannot fetch. Paste the CSV from NSE's " +
     "'FII/FPI & DII trading activity' report.",
+  "trading-discipline breaker":
+    "A discipline check needs your trade journal, which I do not have. Paste the rows as CSV with " +
+    "date,symbol,side,entry,exit,stop,qty,charges, and tell me your trading capital in rupees. " +
+    "Or use the pre-trade check: give entry, stop, target, quantity and capital.",
+  "trading-discipline review":
+    "A discipline review needs your trade journal. Paste the rows as CSV with " +
+    "date,symbol,side,entry,exit,stop,qty,charges.",
 };
 
 /**
@@ -177,6 +189,22 @@ function holdingSymbols(data: unknown): string[] {
   return [...new Set(rows.map((row) => (row.split(",")[column] ?? "").trim().toUpperCase()))].filter((s) =>
     /^[A-Z0-9&-]{1,20}$/.test(s)
   );
+}
+
+/** What to ask for when a command's own figures are missing; never a guess. */
+function missingInput(key: string, params: Record<string, unknown>): string | null {
+  const has = (name: string) => Number.isFinite(toNumber(params[name]));
+  if (key === "trading-discipline breaker" && !has("capital")) {
+    return "I need your trading capital in rupees to check the loss limits.";
+  }
+  if (key === "trading-discipline gate" && !has("entry")) {
+    return "For the pre-trade check give me at least the entry price, and ideally stop, target, quantity and capital.";
+  }
+  if (key === "results-season score" && (!params.date || !params.timing || !symbolList(params).length)) {
+    return "To measure the results reaction I need the stock, the results date and when it was announced " +
+      "(pre-market, post-market or the time, e.g. 15:30).";
+  }
+  return null;
 }
 
 /** What follows a command that was named with nothing after it, and the prices it needs. */
@@ -238,6 +266,21 @@ function defaultArguments(
       return { args: ["--csv", "data.csv"] };
     case "market-breadth status":
       return { args: ["--ad-csv", "data.csv"] };
+    case "trading-discipline breaker":
+      return { args: ["data.csv", ...flags(params, ["capital"])] };
+    case "trading-discipline review":
+      return { args: ["data.csv"] };
+    case "trading-discipline gate": {
+      const qty = flags({ qty: params.quantity }, ["qty"]);
+      const minutes = flags({ "minutes-since-last-loss": params.minutesSinceLastLoss }, ["minutes-since-last-loss"]);
+      return { args: [...flags(params, ["entry", "stop", "target", "capital", "side"]), ...qty, ...minutes] };
+    }
+    case "results-season score":
+      return first
+        ? { args: ["--csv", `${first}.csv`, ...flags(params, ["date", "timing"])], symbols: [first] }
+        : { args: [] };
+    case "thesis-tracker hypothesis":
+      return { args: [...flags(params, ["symbol", "margin"]), ...flags({ "expected-win-rate": params.winRate }, ["expected-win-rate"])] };
     default:
       return { args: [] };
   }
@@ -299,7 +342,7 @@ export function normalizeTradingParams(params: Record<string, unknown>): Record<
 
   const rest = tokens[0] === command ? tokens.slice(1) : tokens;
   // Levels, pairs and sector lists are built here even when a model wrote its own arguments.
-  const ownArguments = ["technical-analysis fib", "pair-trading test", "sector-rotation rotation"].includes(
+  const ownArguments = ["technical-analysis fib", "pair-trading test", "sector-rotation rotation", "trading-discipline gate", "results-season score", "thesis-tracker hypothesis"].includes(
     `${skill} ${command}`
   );
   if (rest.length > 0 && !ownArguments) {
@@ -356,6 +399,13 @@ export class TradingAnalysisTool extends BaseTool {
         "'pe_valuation' [data] = is the market expensive on P/E. " +
         "'market_breadth' [data] = advances against declines. " +
         "'fii_dii' [data] = FII and DII buying and selling. " +
+        "'discipline_check' [data = trade journal CSV, capital] = may I keep trading today: loss limits and losing streak. " +
+        "'discipline_review' [data = trade journal CSV] = coaching from past trades and mistakes. " +
+        "'trade_gate' [entry, stop, target, quantity, capital, minutesSinceLastLoss] = pre-trade checklist; use it for " +
+        "revenge trading or an impulsive entry. " +
+        "'results_reaction' [symbol, date, timing] = how a stock reacted to its quarterly results; date and timing " +
+        "(pre-market, post-market or HH:MM) must come from the user. " +
+        "'thesis_card' [symbol, winRate, margin] = a falsifiable thesis card with its kill criteria. It cannot save or track a thesis. " +
         "'expiries' [symbol] = next F&O expiry dates. " +
         "'lot_sizes' = F&O lot sizes. " +
         "'greeks' [spot, strike, type CE or PE, iv, days] = option greeks. " +
@@ -414,7 +464,11 @@ export class TradingAnalysisTool extends BaseTool {
         optional("fibonacci: swing high", "high"),
         optional("fibonacci: swing low", "low"),
         optional("fibonacci: up or down", "trend", "string"),
-        optional("kelly: win rate in percent", "winRate"),
+        optional("kelly or thesis_card: win rate in percent", "winRate"),
+        optional("results_reaction: results date, YYYY-MM-DD", "date", "string"),
+        optional("results_reaction: pre-market, market-hours, post-market or HH:MM", "timing", "string"),
+        optional("trade_gate: minutes since the last losing trade", "minutesSinceLastLoss"),
+        optional("thesis_card: acceptable error on the win rate, percentage points", "margin"),
         optional("kelly: average winning trade in rupees", "avgWin"),
         optional("kelly: average losing trade in rupees", "avgLoss"),
         optional(
@@ -525,6 +579,8 @@ export class TradingAnalysisTool extends BaseTool {
     const needs = NEEDS_DATA[`${skill} ${splitArgs(String(params.args ?? ""))[0] ?? ""}`];
     // A normal reply, not a failure: a failed call shows only "Data retrieval failed." in chat.
     if (needs && !String(params.data ?? "").trim()) return this.done({ skill, output: needs });
+    const lacking = missingInput(`${skill} ${splitArgs(String(params.args ?? ""))[0] ?? ""}`, params);
+    if (lacking) return this.done({ skill, output: lacking });
     const symbols = String(params.symbols ?? "")
       .split(",")
       .map((s) => s.trim().toUpperCase())

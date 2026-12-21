@@ -215,6 +215,10 @@ const TRADING_SIGNALS: RegExp[] = [
   /\bpair\s+trad(?:e|ing)\b/i,
   /\bmarket\s+breadth\b/i,
   /\bfii\b[^.!?]{0,8}\bdii\b/i,
+  /\btrading\s+discipline\b/i,
+  /\brevenge\s+trad(?:e|es|ed|ing)\b/i,
+  /\bresults?\s+(?:reaction|season)\b/i,
+  /\bthesis\b[^.!?]{0,40}\b(?:stop|target|breakout|kill)\b/i,
 ];
 
 const ANALYTICS_SIGNALS: RegExp[] = [
