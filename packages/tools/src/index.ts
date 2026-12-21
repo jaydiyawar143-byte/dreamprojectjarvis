@@ -403,6 +403,7 @@ export {
   splitArgs,
   TRADING_COMMANDS, normalizeTradingParams,
   type TradingSkillsPort,
+  type TradingLearningPort,
   TradingAnalysisTool,
   type PriceHistoryPort,
 } from "./tools/trading-tools.js";
