@@ -22,12 +22,19 @@
 //    thing this page must never become.
 //
 // 3. IT DOES NOT GUESS. An integration whose credentials exist but has not been
-//    verified reads "Not checked", never "Connected". The Test button is the
-//    only thing that can produce a green dot, and the timestamp of that test is
-//    shown beside it.
+//    verified reads "Not checked", never "Connected". Only a real connection
+//    test can produce a green dot, and the timestamp of that test is shown
+//    beside it.
 //
-// Status is refreshed after every action rather than polled: nothing here
-// changes on its own, so a timer would only cost requests.
+// AUTO-VERIFY. When the page opens, every integration that is configured but
+// not yet checked ("Not checked", and offering a test to this caller) is
+// tested one after another through the same endpoint the Test button uses. A
+// server verdict lasts ten minutes, so while the page is visible the list is
+// re-read on that interval and anything that fell back to "Not checked" is
+// tested again. This is the Test button pressed for the operator, not a
+// shortcut: each run is a real provider read, counted in the same budget.
+// Nothing that is not configured is ever tested, and a failed automatic test
+// shows on its card, not as a page notice.
 // ---------------------------------------------------------------------------
 
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -57,6 +64,14 @@ const FILTERS: Array<{ id: Filter; label: string }> = [
   { id: "attention", label: "Needs attention" },
 ];
 
+/** How often the list is re-read and stale verdicts re-tested: the server's verdict lifetime. */
+const AUTO_VERIFY_INTERVAL_MS = 10 * 60 * 1000;
+
+/** Configured, not yet checked, and this caller may test it. */
+function needsAutoVerify(integration: Integration): boolean {
+  return integration.health === "UNVERIFIED" && integration.supportedCommands.includes("testConnection");
+}
+
 const CATEGORY_LABEL: Record<IntegrationCategory, string> = {
   google: "Google",
   maps: "Maps",
@@ -64,6 +79,7 @@ const CATEGORY_LABEL: Record<IntegrationCategory, string> = {
   automation: "Automation",
   advertising: "Advertising",
   ai: "AI models",
+  data: "Market data",
 };
 
 /** Which bucket a health value falls into for the filter row. */
@@ -99,23 +115,22 @@ export default function IntegrationsPage() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (options?: { quiet?: boolean }): Promise<Integration[] | null> => {
+    if (!options?.quiet) setLoading(true);
     const res = await listIntegrations();
-    setLoading(false);
+    if (!options?.quiet) setLoading(false);
 
     if (res.success && res.data) {
       setIntegrations(res.data.integrations);
       setError(null);
-      return;
+      return res.data.integrations;
     }
+    // A failed background refresh keeps what is on screen.
+    if (options?.quiet) return null;
     setIntegrations(null);
     setError(res.error?.message ?? "Integration status could not be read.");
+    return null;
   }, []);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
 
   /** Replaces one card in place, so a test does not reload the whole list. */
   const patch = useCallback((id: string, next: Partial<Integration>) => {
@@ -162,6 +177,56 @@ export default function IntegrationsPage() {
     },
     [patch, reload]
   );
+
+  /**
+   * Tests every integration that is configured but not yet checked, one at a
+   * time. Silent: a result lands on its card. Stops at the first refusal of
+   * the test budget, so the operator's own Test button is never starved.
+   */
+  const autoVerify = useCallback(
+    async (list: Integration[], cancelled: () => boolean) => {
+      for (const integration of list.filter(needsAutoVerify)) {
+        if (cancelled()) return;
+        setBusyId(integration.id);
+        const res = await testIntegration(integration.id);
+        setBusyId((current) => (current === integration.id ? null : current));
+        if (cancelled()) return;
+        if (res.success && res.data) {
+          patch(integration.id, {
+            health: res.data.health,
+            detail: res.data.detail,
+            lastTestedAt: res.data.checkedAt,
+            lastError:
+              res.data.health === "ERROR" || res.data.health === "DEGRADED" ? res.data.detail : null,
+          });
+          continue;
+        }
+        if (res.error?.code === "RATE_LIMITED") return;
+        await reload(integration.id);
+      }
+    },
+    [patch, reload]
+  );
+
+  useEffect(() => {
+    let stopped = false;
+    const cancelled = () => stopped;
+
+    const cycle = async (quiet: boolean) => {
+      const list = await load({ quiet });
+      if (list && !cancelled()) await autoVerify(list, cancelled);
+    };
+
+    void cycle(false);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void cycle(true);
+    }, AUTO_VERIFY_INTERVAL_MS);
+
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+  }, [load, autoVerify]);
 
   /**
    * Begins consent.

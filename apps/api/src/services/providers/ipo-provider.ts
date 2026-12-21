@@ -151,3 +151,32 @@ export function createIpoCalendarPort(
     },
   };
 }
+
+export type UpstoxCheckResult =
+  | { ok: true }
+  | { ok: false; reason: "NOT_CONFIGURED" | "UNAUTHORIZED" | "HTTP_ERROR" | "UNREACHABLE"; httpStatus?: number };
+
+/**
+ * Integration Control Center — one read of the same documented IPO endpoint,
+ * one record, to prove the token is accepted. Nothing is cached or changed.
+ */
+export async function checkUpstoxToken(
+  env: NodeJS.ProcessEnv = process.env,
+  fetcher: Fetch = fetchJson
+): Promise<UpstoxCheckResult> {
+  const token = upstoxTokenFrom(env);
+  if (!token) return { ok: false, reason: "NOT_CONFIGURED" };
+  try {
+    const body = await fetcher<UpstoxIpoPage>(`${ENDPOINT}?status=open&records=1&page_number=1`, {
+      timeoutMs: 8000,
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (body.status && body.status !== "success") return { ok: false, reason: "HTTP_ERROR" };
+    return { ok: true };
+  } catch (error) {
+    const status = error instanceof Error ? /upstream (\d+)/.exec(error.message)?.[1] : undefined;
+    if (status === "401" || status === "403") return { ok: false, reason: "UNAUTHORIZED", httpStatus: Number(status) };
+    if (status) return { ok: false, reason: "HTTP_ERROR", httpStatus: Number(status) };
+    return { ok: false, reason: "UNREACHABLE" };
+  }
+}

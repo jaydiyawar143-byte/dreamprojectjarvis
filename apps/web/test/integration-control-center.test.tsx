@@ -144,6 +144,15 @@ function respond(integrations: api.Integration[]) {
 beforeEach(() => {
   vi.clearAllMocks();
   respond([integration()]);
+  // The page tests configured, unchecked integrations by itself when it opens.
+  // By default that automatic test is refused by the budget, so each test
+  // below starts from the state the server reported; the auto-verify suite
+  // sets its own answer.
+  mocked.testIntegration.mockResolvedValue({
+    success: false,
+    error: { code: "RATE_LIMITED", message: "budget" },
+    timestamp: ts(),
+  } as never);
   mocked.getIntegrationAudit.mockResolvedValue({
     success: true,
     data: { entries: [], message: "" },
@@ -962,5 +971,53 @@ describe("Phase 17 — a shared connection offers only what the server lists", (
     expect(screen.queryByTestId("integration-test-meta")).toBeNull();
     expect(screen.queryByTestId("integration-toggle-meta")).toBeNull();
     expect(mocked.testIntegration).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+
+describe("auto-verify", () => {
+  it("tests a configured, unchecked integration when the page opens — no click needed", async () => {
+    mocked.testIntegration.mockResolvedValue({
+      success: true,
+      data: { health: "CONNECTED", detail: "Verified against the Graph API.", checkedAt: ts() },
+      timestamp: ts(),
+    } as never);
+
+    render(<IntegrationsPage />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("integration-card-meta")).toHaveAttribute("data-health", "CONNECTED")
+    );
+    expect(mocked.testIntegration).toHaveBeenCalledWith("meta");
+  });
+
+  it("never tests what is not configured, already checked, or not this caller's to test", async () => {
+    respond([
+      integration({ id: "meta", health: "CONFIG_REQUIRED" }),
+      integration({ id: "n8n", name: "n8n", health: "NOT_CONNECTED" }),
+      integration({ id: "openai", name: "OpenAI", health: "CONNECTED" }),
+      integration({ id: "whatsapp", name: "WhatsApp", health: "UNVERIFIED", supportedCommands: ["status", "getHealth"] }),
+    ]);
+
+    render(<IntegrationsPage />);
+    await screen.findByTestId("integration-card-meta");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(mocked.testIntegration).not.toHaveBeenCalled();
+  });
+
+  it("tests one at a time and stops when the test budget refuses", async () => {
+    respond([
+      integration({ id: "meta" }),
+      integration({ id: "openai", name: "OpenAI", category: "ai" }),
+      integration({ id: "upstox", name: "Upstox", category: "data" }),
+    ]);
+
+    render(<IntegrationsPage />);
+    await waitFor(() => expect(mocked.testIntegration).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(mocked.testIntegration).toHaveBeenCalledTimes(1);
+    // A refused automatic test is not a page notice.
+    expect(screen.queryByTestId("integration-notice")).toBeNull();
   });
 });

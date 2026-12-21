@@ -29,3 +29,11 @@ export {
   type OpenAIVisionConfig,
   type ImageDescription,
 } from "./openai-vision-provider.js";
+
+// Integration Control Center — a read-only key check.
+export {
+  checkOpenAIConnection,
+  OPENAI_MODELS_URL,
+  type OpenAICheckResult,
+  type OpenAICheckOptions,
+} from "./connection-check.js";

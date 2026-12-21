@@ -57,7 +57,11 @@ import {
   isGoogleMapsBrowserConfigured,
   isGoogleMapsServerConfigured,
 } from "@jarvis/config";
+import { checkOpenAIConnection } from "@jarvis/ai-openai";
+import { checkElevenLabsConnection } from "@jarvis/ai-elevenlabs";
+import { checkTelegramBot, createTelegramConfig, isTelegramConfigured } from "@jarvis/telegram";
 import { geocode } from "./providers/geo-provider.js";
+import { checkUpstoxToken, upstoxTokenFrom } from "./providers/ipo-provider.js";
 import { getMapsUsageGuard } from "./maps-usage-guard.js";
 
 // ---------------------------------------------------------------------------
@@ -94,7 +98,8 @@ export type IntegrationCategory =
   | "communication"
   | "automation"
   | "advertising"
-  | "ai";
+  | "ai"
+  | "data";
 
 export interface IntegrationCapability {
   id: string;
@@ -790,6 +795,217 @@ function describeOmniRoute(userId: string): IntegrationView {
   };
 }
 
+// ---------------------------------------------------------------------------
+// Keys read from the server environment: OpenAI, ElevenLabs, Telegram, Upstox.
+//
+// Each is configured at deploy time and tested with ONE read that changes
+// nothing (a model list, a voice lookup, getMe, one IPO record). None shows an
+// identifier the operator did not choose to display, and none holds a key.
+// ---------------------------------------------------------------------------
+
+const envSet = (name: string): boolean => Boolean(process.env[name]?.trim());
+
+function envBase(
+  required: readonly string[],
+  configuredDetail: string,
+  missingDetail: string
+): { health: IntegrationHealth; detail: string; configured: boolean } {
+  const missing = required.filter((name) => !envSet(name));
+  if (missing.length === 0) return { health: "UNVERIFIED", detail: configuredDetail, configured: true };
+  return {
+    health: "CONFIG_REQUIRED",
+    detail:
+      missing.length === required.length
+        ? missingDetail
+        : `Partly configured: ${missing.join(", ")} is not set. Add it to the API's .env and restart.`,
+    configured: false,
+  };
+}
+
+function envIntegration(
+  userId: string,
+  spec: {
+    id: string;
+    name: string;
+    subtitle: string;
+    category: IntegrationCategory;
+    required: readonly string[];
+    configuredDetail: string;
+    missingDetail: string;
+    capabilities: (configured: boolean) => IntegrationCapability[];
+  }
+): IntegrationView {
+  const { configured, ...base } = envBase(spec.required, spec.configuredDetail, spec.missingDetail);
+  return {
+    id: spec.id,
+    name: spec.name,
+    subtitle: spec.subtitle,
+    category: spec.category,
+    ...withCheck(base, recallCheck(userId, spec.id)),
+    capabilities: spec.capabilities(configured),
+    account: null,
+    usage: null,
+    effectiveSource: "server environment",
+    actions: { testable: configured },
+  };
+}
+
+function describeOpenAI(userId: string): IntegrationView {
+  return envIntegration(userId, {
+    id: "openai",
+    name: "OpenAI",
+    subtitle: "Chat, embeddings, vision and speech-to-text",
+    category: "ai",
+    required: ["OPENAI_API_KEY"],
+    configuredDetail: "Configured from server environment. Test to verify the API key.",
+    missingDetail: "Not configured. Set OPENAI_API_KEY in the API's .env and restart — JARVIS cannot chat without it.",
+    capabilities: (on) => [
+      { id: "openai.chat", label: "Chat replies", available: on },
+      { id: "openai.embeddings", label: "Knowledge embeddings", available: on },
+      { id: "openai.stt", label: "Speech-to-text", available: on },
+    ],
+  });
+}
+
+function describeElevenLabs(userId: string): IntegrationView {
+  return envIntegration(userId, {
+    id: "elevenlabs",
+    name: "ElevenLabs",
+    subtitle: "Natural voice for spoken replies",
+    category: "ai",
+    required: ["ELEVENLABS_API_KEY", "ELEVENLABS_VOICE_ID"],
+    configuredDetail: "Configured from server environment. Test to verify the API key and the voice.",
+    missingDetail:
+      "Not configured. Set ELEVENLABS_API_KEY and ELEVENLABS_VOICE_ID in the API's .env and restart. Without them spoken replies use OpenAI's voice.",
+    capabilities: (on) => [{ id: "elevenlabs.tts", label: "Text-to-speech", available: on }],
+  });
+}
+
+function describeTelegram(userId: string): IntegrationView {
+  return envIntegration(userId, {
+    id: "telegram",
+    name: "Telegram",
+    subtitle: "Bot for briefings in one private chat",
+    category: "communication",
+    required: ["TELEGRAM_BOT_TOKEN", "TELEGRAM_ALLOWED_CHAT_ID"],
+    configuredDetail: "Configured from server environment. Test to verify the bot token.",
+    missingDetail:
+      "Not configured. Create a bot with @BotFather, then set TELEGRAM_BOT_TOKEN and TELEGRAM_ALLOWED_CHAT_ID in the API's .env and restart.",
+    capabilities: (on) => [
+      { id: "telegram.briefing", label: "Morning briefing", available: on && process.env.TELEGRAM_BRIEFING_ENABLED === "true" },
+      { id: "telegram.send", label: "Send to the allowed chat", available: on, requiresApproval: true },
+    ],
+  });
+}
+
+function describeUpstox(userId: string): IntegrationView {
+  return envIntegration(userId, {
+    id: "upstox",
+    name: "Upstox",
+    subtitle: "Indian IPO calendar (mainboard and SME)",
+    category: "data",
+    required: ["UPSTOX_ANALYTICS_TOKEN"],
+    configuredDetail: "Configured from server environment. Test to verify the Analytics Token.",
+    missingDetail:
+      "Not configured. Generate an Analytics Token (Upstox Developer Apps, Analytics tab), set UPSTOX_ANALYTICS_TOKEN in the API's .env and restart.",
+    capabilities: (on) => [{ id: "upstox.ipos", label: "Open and upcoming IPOs", available: on }],
+  });
+}
+
+const httpNote = (status?: number): string => (status ? ` (HTTP ${status})` : "");
+
+async function testOpenAI(): Promise<CheckResult> {
+  const now = new Date().toISOString();
+  const apiKey = process.env.OPENAI_API_KEY?.trim();
+  if (!apiKey) return { health: "CONFIG_REQUIRED", detail: "OPENAI_API_KEY is not set.", checkedAt: now };
+  const result = await checkOpenAIConnection({ apiKey });
+  if (result.ok) {
+    return { health: "CONNECTED", detail: `OpenAI accepted the API key; ${result.modelCount} models are available.`, checkedAt: now };
+  }
+  switch (result.reason) {
+    case "UNAUTHORIZED":
+      return { health: "ERROR", detail: `OpenAI rejected the API key${httpNote(result.httpStatus)}. Create a new key and update OPENAI_API_KEY.`, checkedAt: now };
+    case "HTTP_ERROR":
+      return { health: "DEGRADED", detail: `OpenAI answered with an error${httpNote(result.httpStatus)}.`, checkedAt: now };
+    case "TIMEOUT":
+      return { health: "ERROR", detail: "OpenAI did not respond in time.", checkedAt: now };
+    default:
+      return { health: "ERROR", detail: "OpenAI could not be reached from the API server.", checkedAt: now };
+  }
+}
+
+async function testElevenLabs(): Promise<CheckResult> {
+  const now = new Date().toISOString();
+  const apiKey = process.env.ELEVENLABS_API_KEY?.trim();
+  const voiceId = process.env.ELEVENLABS_VOICE_ID?.trim();
+  if (!apiKey || !voiceId) {
+    return { health: "CONFIG_REQUIRED", detail: "ELEVENLABS_API_KEY and ELEVENLABS_VOICE_ID must both be set.", checkedAt: now };
+  }
+  const result = await checkElevenLabsConnection({ apiKey, voiceId });
+  if (result.ok) {
+    return result.voiceVerified
+      ? { health: "CONNECTED", detail: `ElevenLabs accepted the API key; voice ${result.voiceName ? `"${result.voiceName}"` : "found"}.`, checkedAt: now }
+      : {
+          health: "CONNECTED",
+          detail: "ElevenLabs accepted the API key. The key may not read voices, so the voice id could not be confirmed.",
+          checkedAt: now,
+        };
+  }
+  switch (result.reason) {
+    case "UNAUTHORIZED":
+      return { health: "ERROR", detail: `ElevenLabs rejected the API key${httpNote(result.httpStatus)}. Update ELEVENLABS_API_KEY.`, checkedAt: now };
+    case "VOICE_NOT_FOUND":
+      return { health: "DEGRADED", detail: "ElevenLabs accepted the key but has no voice with ELEVENLABS_VOICE_ID. Copy the id from your Voice Library.", checkedAt: now };
+    case "HTTP_ERROR":
+      return { health: "DEGRADED", detail: `ElevenLabs answered with an error${httpNote(result.httpStatus)}.`, checkedAt: now };
+    case "TIMEOUT":
+      return { health: "ERROR", detail: "ElevenLabs did not respond in time.", checkedAt: now };
+    default:
+      return { health: "ERROR", detail: "ElevenLabs could not be reached from the API server.", checkedAt: now };
+  }
+}
+
+async function testTelegram(): Promise<CheckResult> {
+  const now = new Date().toISOString();
+  if (!isTelegramConfigured()) {
+    return { health: "CONFIG_REQUIRED", detail: "TELEGRAM_BOT_TOKEN and TELEGRAM_ALLOWED_CHAT_ID must both be set.", checkedAt: now };
+  }
+  let config;
+  try {
+    config = createTelegramConfig();
+  } catch (error) {
+    // Field names and fixed sentences only: the config never echoes a value.
+    return { health: "CONFIG_REQUIRED", detail: error instanceof Error ? error.message : "Telegram configuration error.", checkedAt: now };
+  }
+  const result = await checkTelegramBot(config);
+  if (result.ok) {
+    return { health: "CONNECTED", detail: `Telegram accepted the bot token${result.username ? ` (@${result.username})` : ""}.`, checkedAt: now };
+  }
+  switch (result.reason) {
+    case "UNAUTHORIZED":
+      return { health: "ERROR", detail: "Telegram rejected the bot token. Get a fresh one from @BotFather and update TELEGRAM_BOT_TOKEN.", checkedAt: now };
+    case "HTTP_ERROR":
+      return { health: "DEGRADED", detail: `Telegram answered with an error${httpNote(result.httpStatus)}.`, checkedAt: now };
+    default:
+      return { health: "ERROR", detail: "Telegram could not be reached from the API server.", checkedAt: now };
+  }
+}
+
+async function testUpstox(): Promise<CheckResult> {
+  const now = new Date().toISOString();
+  if (!upstoxTokenFrom()) return { health: "CONFIG_REQUIRED", detail: "UPSTOX_ANALYTICS_TOKEN is not set.", checkedAt: now };
+  const result = await checkUpstoxToken();
+  if (result.ok) return { health: "CONNECTED", detail: "Upstox accepted the Analytics Token; the IPO list was read.", checkedAt: now };
+  switch (result.reason) {
+    case "UNAUTHORIZED":
+      return { health: "ERROR", detail: "Upstox rejected the Analytics Token. It may have expired or been revoked; generate a new one.", checkedAt: now };
+    case "HTTP_ERROR":
+      return { health: "DEGRADED", detail: `Upstox answered with an error${httpNote(result.httpStatus)}.`, checkedAt: now };
+    default:
+      return { health: "ERROR", detail: "Upstox could not be reached from the API server.", checkedAt: now };
+  }
+}
+
 /** Current Maps usage, or null when the guard is not installed. */
 async function readMapsUsage(): Promise<IntegrationUsage | null> {
   const guard = getMapsUsageGuard();
@@ -829,6 +1045,10 @@ export async function listIntegrations(
     meta,
     describeMcp(userId, deps),
     describeOmniRoute(userId),
+    describeOpenAI(userId),
+    describeElevenLabs(userId),
+    describeTelegram(userId),
+    describeUpstox(userId),
   ];
 }
 
@@ -1351,6 +1571,18 @@ export async function runCheck(
     case "omniroute":
       result = await testOmniRoute();
       break;
+    case "openai":
+      result = await testOpenAI();
+      break;
+    case "elevenlabs":
+      result = await testElevenLabs();
+      break;
+    case "telegram":
+      result = await testTelegram();
+      break;
+    case "upstox":
+      result = await testUpstox();
+      break;
     default:
       return null;
   }
@@ -1367,4 +1599,16 @@ export async function runCheck(
 }
 
 /** The ids this registry knows. Used to reject unknown paths early. */
-export const INTEGRATION_IDS = ["google", "google-maps", "whatsapp", "n8n", "meta", "mcp", "omniroute"] as const;
+export const INTEGRATION_IDS = [
+  "google",
+  "google-maps",
+  "whatsapp",
+  "n8n",
+  "meta",
+  "mcp",
+  "omniroute",
+  "openai",
+  "elevenlabs",
+  "telegram",
+  "upstox",
+] as const;

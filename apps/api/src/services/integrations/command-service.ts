@@ -140,9 +140,14 @@ export interface RateLimitPort {
  *                    is that Organization's: its members share one window, and
  *                    nobody outside it can test the connection at all, so no
  *                    other Organization ever spends it.
+ *
+ * perUser is 30, not 10: the Integration Control Center tests every configured
+ * integration by itself when it opens and again after each verdict expires
+ * (ten minutes), and there are eleven integrations. Ten would refuse the last
+ * of them and leave no room for a manual Test.
  */
 export const SHARED_TEST_BUDGETS = {
-  perUser: { limit: 10, windowMs: 10 * 60_000 },
+  perUser: { limit: 30, windowMs: 10 * 60_000 },
   perOrganization: { limit: 30, windowMs: 60 * 60_000 },
 } as const;
 
@@ -227,6 +232,20 @@ function unavailableView(descriptor: IntegrationDescriptor): IntegrationView {
     supportedCommands: descriptor.commands.filter((c) => c === "status" || c === "getHealth"),
   };
 }
+
+/**
+ * Server-managed integrations configured by plain environment keys: each
+ * catalogue field and the variable it is read from. Presence only — what the
+ * provider thinks of the value is the connection test's question.
+ */
+const ENV_INTEGRATION_FIELDS: Partial<Record<IntegrationId, Record<string, string>>> = {
+  openai: { apiKey: "OPENAI_API_KEY" },
+  elevenlabs: { apiKey: "ELEVENLABS_API_KEY", voiceId: "ELEVENLABS_VOICE_ID" },
+  telegram: { botToken: "TELEGRAM_BOT_TOKEN", allowedChatId: "TELEGRAM_ALLOWED_CHAT_ID" },
+  upstox: { analyticsToken: "UPSTOX_ANALYTICS_TOKEN" },
+};
+
+const envPresent = (name: string): boolean => Boolean(process.env[name]?.trim());
 
 /** Said wherever a stored credential exists but cannot be decrypted. Names no key and no value. */
 export const UNREADABLE_CREDENTIAL =
@@ -911,6 +930,10 @@ export class IntegrationCommandService {
         apiKey: Boolean(process.env.OMNIROUTE_API_KEY?.trim()),
       };
     }
+    const fields = ENV_INTEGRATION_FIELDS[id];
+    if (fields) {
+      return Object.fromEntries(Object.entries(fields).map(([field, env]) => [field, envPresent(env)]));
+    }
     return {};
   }
 
@@ -969,6 +992,14 @@ export class IntegrationCommandService {
       if (isOmniRouteConfigured()) return "CONNECTED";
       const partial = Boolean(process.env.OMNIROUTE_BASE_URL?.trim() || process.env.OMNIROUTE_API_KEY?.trim());
       return partial ? "PARTIAL" : "NOT_CONNECTED";
+    }
+
+    // Set up, not working: whether the provider accepts the key is health's question.
+    const envFields = ENV_INTEGRATION_FIELDS[id];
+    if (envFields) {
+      const present = Object.values(envFields).filter(envPresent).length;
+      const total = Object.values(envFields).length;
+      return present === total ? "CONNECTED" : present > 0 ? "PARTIAL" : "NOT_CONNECTED";
     }
 
     // meta
@@ -1540,6 +1571,21 @@ export class IntegrationCommandService {
           access: "read",
         },
       ];
+    }
+
+    if (id === "openai") {
+      return [{ id: "models_read", label: "Chat, embeddings and speech-to-text", granted: envPresent("OPENAI_API_KEY"), access: "read" }];
+    }
+    if (id === "elevenlabs") {
+      const on = envPresent("ELEVENLABS_API_KEY") && envPresent("ELEVENLABS_VOICE_ID");
+      return [{ id: "tts", label: "Turn replies into speech", granted: on, access: "read" }];
+    }
+    if (id === "telegram") {
+      const on = envPresent("TELEGRAM_BOT_TOKEN") && envPresent("TELEGRAM_ALLOWED_CHAT_ID");
+      return [{ id: "send_allowed_chat", label: "Send to the one allowed private chat", granted: on, access: "write" }];
+    }
+    if (id === "upstox") {
+      return [{ id: "ipos_read", label: "Read open and upcoming IPOs", granted: envPresent("UPSTOX_ANALYTICS_TOKEN"), access: "read" }];
     }
 
     // google-maps — API keys carry no scope model; the enabled APIs are the
