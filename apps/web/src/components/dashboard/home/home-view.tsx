@@ -148,7 +148,7 @@ export function HomeView({ switcher }: { switcher?: ReactNode }) {
       className="flex h-full min-h-0 w-full overflow-hidden"
       style={{ background: "radial-gradient(90% 70% at 42% 24%, #1c2b30 0%, #0c1317 55%, #080c0f 100%)" }}
     >
-      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col items-center px-4 pb-4 pt-3 sm:px-8">
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col items-center px-4 pb-6 pt-3 sm:px-8 sm:pb-10">
         <div className="flex w-full shrink-0 items-center justify-end gap-2">
           {/* Below 1180px there is no right rail, so the conversation opens as
               a drawer from here instead. */}
@@ -181,9 +181,9 @@ export function HomeView({ switcher }: { switcher?: ReactNode }) {
 
         {/* The Orb takes whatever height is left, so nothing below it is ever
             pushed off the screen. */}
-        <motion.div {...enter(0)} className="flex min-h-0 w-full flex-1 items-center justify-center">
+        <motion.div {...enter(0)} className="flex min-h-0 w-full flex-1 items-center justify-center py-2">
           {!voiceOpen && (
-            <div className="relative aspect-square h-full max-h-[19rem]">
+            <div className="relative aspect-square h-full max-h-[min(30rem,100%)]">
               <OrbRings busy={sending} />
               <JarvisOrb status={status} showCaption={false} className="absolute inset-[9%]" />
             </div>
@@ -283,7 +283,7 @@ export function HomeView({ switcher }: { switcher?: ReactNode }) {
           {...enter(3)}
           onSubmit={submit}
           data-testid="command-bar"
-          className="mt-4 w-full max-w-2xl shrink-0"
+          className="mt-5 w-full max-w-2xl shrink-0"
         >
           <AttachmentList
             attachments={attachments}
