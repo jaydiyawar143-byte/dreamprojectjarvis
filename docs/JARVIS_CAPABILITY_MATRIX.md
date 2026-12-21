@@ -291,6 +291,7 @@ Listed because they are commonly assumed. None of these exist in this repository
 | Integrations beyond Meta, Google (Ads, Gmail, Drive, Calendar, Maps), WhatsApp, n8n, the Telegram daily briefing (send-only) and the two reviewed MCP servers | Planned / not implemented |
 | Real-time multi-user collaboration | Planned / not implemented — roles exist, shared live editing does not |
 | Self-improving or self-modifying prompts | Planned / not implemented — prompts are static and auditable |
+| Learning from its own trading runs | Advice only — `trading.analyze` action `learning_review` reads the caller's own audit rows (analysis name, success or failure, time; never a pasted value) and proposes where a person should look (`packages/core/src/trading-learning.ts`). Each proposal carries `executed: false`; nothing edits a skill or prompt and nothing writes a memory |
 
 ---
 

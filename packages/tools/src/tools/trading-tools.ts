@@ -2,12 +2,15 @@
 // The price history client is injected; this package performs no HTTP.
 import {
   TRADE_BROKERS,
+  LEARNING_MAX_ROWS,
   positionSize,
+  reviewTradingRuns,
   riskReward,
   technicalSnapshot,
   tradeCharges,
   type Candle,
   type TradeBroker,
+  type TradingRunFact,
 } from "@jarvis/core";
 import type { ToolContext, ToolResult } from "@jarvis/core";
 import { BaseTool } from "../base-tool.js";
@@ -18,6 +21,18 @@ export interface PriceHistoryPort {
     symbol: string,
     exchange: "NSE" | "BSE"
   ): Promise<{ data: Candle[] | null; source: string; reason?: string }>;
+}
+
+/**
+ * The caller's own earlier `trading.analyze` runs, reduced to which analysis, whether
+ * it worked and when. Read-only. `null` when the history cannot be read.
+ */
+export interface TradingLearningPort {
+  recentRuns(
+    userId: string,
+    since: Date,
+    limit: number
+  ): Promise<{ runs: TradingRunFact[]; truncated: boolean } | null>;
 }
 
 export interface TradingSkillsPort {
@@ -318,7 +333,8 @@ const optional = (description: string, name: string, type = "number") => ({
 export class TradingAnalysisTool extends BaseTool {
   constructor(
     private readonly history: PriceHistoryPort,
-    private readonly skills?: TradingSkillsPort
+    private readonly skills?: TradingSkillsPort,
+    private readonly learning?: TradingLearningPort
   ) {
     super(
       "trading.analyze",
@@ -357,6 +373,8 @@ export class TradingAnalysisTool extends BaseTool {
         "riskBudget (riskPct of capital) and riskAmount (estimated loss at the stop, costs included) as two " +
         "different figures, and repeat the explanation. " +
         "'risk_reward' [entry, stop, target]. " +
+        "'learning_review' = which of the user's earlier analyses keep failing, with advice on what to look at. " +
+        "It reads only their own run history, changes nothing, and every proposal is advice for a person. " +
         "'charges' [segment, buy, sell, quantity, broker] = brokerage, taxes and net profit for delivery or " +
         "intraday, not futures or options; state the rates date. " +
         "When the user pasted CSV rows, always pass them unchanged in 'data'. Never invent a value the user " +
@@ -365,7 +383,7 @@ export class TradingAnalysisTool extends BaseTool {
         "when the user asks which skills exist. This is analysis, not investment advice.",
       "research",
       [
-        { name: "action", type: "string", description: `technical, position_size, risk_reward, charges, ${OFFERED_ACTIONS.join(", ")}, skills, guide or run`, required: true },
+        { name: "action", type: "string", description: `technical, position_size, risk_reward, charges, learning_review, ${OFFERED_ACTIONS.join(", ")}, skills, guide or run`, required: true },
         optional("NSE symbol such as RELIANCE, or NIFTY, BANKNIFTY, SENSEX", "symbol", "string"),
         optional("'NSE' (default) or 'BSE'", "exchange", "string"),
         optional("Trading capital in rupees", "capital"),
@@ -413,7 +431,7 @@ export class TradingAnalysisTool extends BaseTool {
     );
   }
 
-  async execute(input: Record<string, unknown>, _context: ToolContext): Promise<ToolResult> {
+  async execute(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
     const params = normalizeTradingParams(withCsvRows(input));
     const action = String(params.action ?? "").toLowerCase();
     const exchange = String(params.exchange || "NSE").toUpperCase();
@@ -462,6 +480,7 @@ export class TradingAnalysisTool extends BaseTool {
           })
         );
       }
+      if (action === "learning_review") return await this.learningReview(context);
       if (action === "skills" || action === "guide" || action === "run") {
         return await this.skill(action, params, exchange);
       }
@@ -469,6 +488,16 @@ export class TradingAnalysisTool extends BaseTool {
     } catch (error) {
       return this.failure(error instanceof Error ? error.message : "The calculation failed.");
     }
+  }
+
+  /** Reads the caller's own history; the review itself is a pure function in core. */
+  private async learningReview(context: ToolContext): Promise<ToolResult> {
+    if (!this.learning) return this.failure("The trading review is not available here.");
+    const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    const history = await this.learning.recentRuns(context.userId, since, LEARNING_MAX_ROWS);
+    // Never a review of nothing: an unreadable history is not an empty one.
+    if (!history) return this.failure("Your earlier analyses could not be read, so there is nothing to review.");
+    return this.done(reviewTradingRuns(history.runs, { truncated: history.truncated }));
   }
 
   private done(result: object, source?: string): ToolResult {
@@ -519,6 +548,10 @@ export class TradingAnalysisTool extends BaseTool {
   }
 }
 
-export function createTradingTools(history: PriceHistoryPort, skills?: TradingSkillsPort): BaseTool[] {
-  return [new TradingAnalysisTool(history, skills)];
+export function createTradingTools(
+  history: PriceHistoryPort,
+  skills?: TradingSkillsPort,
+  learning?: TradingLearningPort
+): BaseTool[] {
+  return [new TradingAnalysisTool(history, skills, learning)];
 }

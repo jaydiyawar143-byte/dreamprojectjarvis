@@ -34,6 +34,7 @@ import {
 } from "./ambient-adapter.js";
 import { createPriceHistoryPort } from "./providers/price-history-provider.js";
 import { createTradingSkillsRunner } from "./providers/trading-skills-runner.js";
+import { createTradingLearningPort } from "./providers/trading-learning-port.js";
 import { MapsUsageGuard, resolveMonthlyLimit, setMapsUsageGuard } from "./maps-usage-guard.js";
 import { OpenAIAdapter, OpenAIEmbeddingProvider, NotConfiguredAIProvider } from "@jarvis/ai-openai";
 import { isOpenAIConfigured } from "@jarvis/config";
@@ -1315,7 +1316,11 @@ function createMetaToolRegistry(
   }
 
   const priceHistory = createPriceHistoryPort();
-  for (const tool of createTradingTools(priceHistory, createTradingSkillsRunner(priceHistory))) {
+  for (const tool of createTradingTools(
+    priceHistory,
+    createTradingSkillsRunner(priceHistory),
+    createTradingLearningPort(new PrismaAuditRepository(prisma))
+  )) {
     registry.register(tool);
   }
 
