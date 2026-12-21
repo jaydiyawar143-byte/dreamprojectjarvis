@@ -33,6 +33,7 @@ import {
   createWeatherPort,
 } from "./ambient-adapter.js";
 import { createPriceHistoryPort } from "./providers/price-history-provider.js";
+import { createIpoCalendarPort } from "./providers/ipo-provider.js";
 import { createTradingSkillsRunner } from "./providers/trading-skills-runner.js";
 import { createTradingLearningPort } from "./providers/trading-learning-port.js";
 import { MapsUsageGuard, resolveMonthlyLimit, setMapsUsageGuard } from "./maps-usage-guard.js";
@@ -1319,7 +1320,8 @@ function createMetaToolRegistry(
   for (const tool of createTradingTools(
     priceHistory,
     createTradingSkillsRunner(priceHistory),
-    createTradingLearningPort(new PrismaAuditRepository(prisma))
+    createTradingLearningPort(new PrismaAuditRepository(prisma)),
+    createIpoCalendarPort()
   )) {
     registry.register(tool);
   }

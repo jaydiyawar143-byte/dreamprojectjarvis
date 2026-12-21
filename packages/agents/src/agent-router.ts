@@ -218,6 +218,8 @@ const TRADING_SIGNALS: RegExp[] = [
   /\btrading\s+discipline\b/i,
   /\brevenge\s+trad(?:e|es|ed|ing)\b/i,
   /\bresults?\s+(?:reaction|season)\b/i,
+  // "new IPOs", "upcoming IPO", "IPO ke bare me batao", "SME IPO list".
+  /\bipos?\b/i,
   /\bthesis\b[^.!?]{0,40}\b(?:stop|target|breakout|kill)\b/i,
 ];
 

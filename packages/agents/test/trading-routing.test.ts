@@ -20,6 +20,15 @@ describe("trading routing", () => {
     expect(rankAgentCandidates(message).map((c) => c.domain)).toEqual(["general"]);
   });
 
+  it.each([
+    "new IPO ke bare me batao",
+    "upcoming IPOs kaunse hain",
+    "is hafte kaunsa SME IPO open hai",
+    "what are the new IPOs this week",
+  ])("sends %s to the general assistant alone", (message) => {
+    expect(rankAgentCandidates(message).map((c) => c.domain)).toEqual(["general"]);
+  });
+
   it.each(["Balaghat se Gondia ka route dikhao", "market ke paas events kahan hain", "events near the market"])(
     "leaves %s with the location agent",
     (message) => {
