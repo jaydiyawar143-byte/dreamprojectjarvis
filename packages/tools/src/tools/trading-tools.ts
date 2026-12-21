@@ -35,6 +35,36 @@ export interface TradingLearningPort {
   ): Promise<{ runs: TradingRunFact[]; truncated: boolean } | null>;
 }
 
+/** One Indian IPO as an IPO data provider lists it. Numbers are null when not announced. */
+export interface IpoListing {
+  name: string;
+  symbol: string | null;
+  /** "mainboard" or "sme". */
+  issueType: "mainboard" | "sme";
+  status: string;
+  industry: string | null;
+  /** Issue size in crore rupees. */
+  issueSizeCr: number | null;
+  priceBandLow: number | null;
+  priceBandHigh: number | null;
+  /** YYYY-MM-DD. */
+  openDate: string | null;
+  closeDate: string | null;
+  /** Times subscribed overall, as the provider reports it. */
+  subscriptionTimes: number | null;
+}
+
+export type IpoStatus = "open" | "upcoming" | "closed" | "listed";
+export const IPO_STATUSES: readonly IpoStatus[] = ["open", "upcoming", "closed", "listed"];
+
+/** Current and upcoming IPOs. `data` is null with a `reason` when the source cannot answer. */
+export interface IpoCalendarPort {
+  list(query: {
+    statuses: readonly IpoStatus[];
+    issueType?: "mainboard" | "sme";
+  }): Promise<{ data: IpoListing[] | null; source: string; asOf: string; reason?: string }>;
+}
+
 export interface TradingSkillsPort {
   list(): Array<{ name: string; calculator: boolean }>;
   /** A skill's written instructions, or null when there is no such skill. */
@@ -116,6 +146,9 @@ const SHORTCUTS: Readonly<Record<string, readonly [skill: string, command: strin
   results_reaction: ["results-season", "score"],
   thesis_card: ["thesis-tracker", "hypothesis"],
 };
+
+/** What a model sends for the IPO list. `ipo-analysis` alone has no script, so it means the list too. */
+const IPO_ACTIONS = new Set(["ipo_list", "ipo-list", "ipos", "ipo", "upcoming_ipos", "new_ipos", "ipo_calendar", "ipo-analysis"]);
 
 /** NSE sector indices the price source has history for. */
 const SECTOR_INDICES = [
@@ -377,7 +410,8 @@ export class TradingAnalysisTool extends BaseTool {
   constructor(
     private readonly history: PriceHistoryPort,
     private readonly skills?: TradingSkillsPort,
-    private readonly learning?: TradingLearningPort
+    private readonly learning?: TradingLearningPort,
+    private readonly ipos?: IpoCalendarPort
   ) {
     super(
       "trading.analyze",
@@ -392,6 +426,10 @@ export class TradingAnalysisTool extends BaseTool {
         "'momentum' [symbols, all of them in one call] = which stocks have the most momentum. " +
         "'backtest' [symbol] = backtest a moving-average crossover strategy. " +
         "'market_regime' [symbol, default NIFTY] = market trend and regime. " +
+        "'ipo_list' [status = open, upcoming, closed or listed, several comma-separated; default open and upcoming; " +
+        "issueType = mainboard or sme] = new, current and upcoming IPOs with price band, dates, issue size and " +
+        "subscription. Use it for every question about new or upcoming IPOs; never list IPOs from memory. " +
+        "Then the ipo-analysis guide explains how to judge one. " +
         "'market_events' = this week's and upcoming market events: RBI, inflation, expiries, results. " +
         "'fibonacci' [high, low, trend up or down; or symbol] = Fibonacci levels; never work them out yourself. " +
         "'pair_trading' [symbols, exactly two] = test a pair trade between two stocks. " +
@@ -433,7 +471,9 @@ export class TradingAnalysisTool extends BaseTool {
         "when the user asks which skills exist. This is analysis, not investment advice.",
       "research",
       [
-        { name: "action", type: "string", description: `technical, position_size, risk_reward, charges, learning_review, ${OFFERED_ACTIONS.join(", ")}, skills, guide or run`, required: true },
+        { name: "action", type: "string", description: `technical, ipo_list, position_size, risk_reward, charges, learning_review, ${OFFERED_ACTIONS.join(", ")}, skills, guide or run`, required: true },
+        optional("ipo_list: open, upcoming, closed or listed; comma-separated for several", "status", "string"),
+        optional("ipo_list: mainboard or sme", "issueType", "string"),
         optional("NSE symbol such as RELIANCE, or NIFTY, BANKNIFTY, SENSEX", "symbol", "string"),
         optional("'NSE' (default) or 'BSE'", "exchange", "string"),
         optional("Trading capital in rupees", "capital"),
@@ -486,6 +526,13 @@ export class TradingAnalysisTool extends BaseTool {
   }
 
   async execute(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
+    if (IPO_ACTIONS.has(String(input.action ?? "").trim().toLowerCase())) {
+      try {
+        return await this.ipoList(input);
+      } catch (error) {
+        return this.failure(error instanceof Error ? error.message : "The IPO list could not be read.");
+      }
+    }
     const params = normalizeTradingParams(withCsvRows(input));
     const action = String(params.action ?? "").toLowerCase();
     const exchange = String(params.exchange || "NSE").toUpperCase();
@@ -538,10 +585,54 @@ export class TradingAnalysisTool extends BaseTool {
       if (action === "skills" || action === "guide" || action === "run") {
         return await this.skill(action, params, exchange);
       }
-      return this.failure("action must be technical, position_size, risk_reward, charges, skills, guide or run.");
+      return this.failure("action must be technical, ipo_list, position_size, risk_reward, charges, skills, guide or run.");
     } catch (error) {
       return this.failure(error instanceof Error ? error.message : "The calculation failed.");
     }
+  }
+
+  /** Current and upcoming IPOs from the configured provider. Never a list from memory. */
+  private async ipoList(params: Record<string, unknown>): Promise<ToolResult> {
+    if (!this.ipos) return this.failure("The IPO list is not available here.");
+    const asked = String(params.status ?? "")
+      .toLowerCase()
+      .split(/[\s,]+/)
+      .map((s) => (s === "current" || s === "live" ? "open" : s === "new" ? "upcoming" : s))
+      .filter(Boolean);
+    const unknown = asked.filter((s) => !IPO_STATUSES.includes(s as IpoStatus));
+    if (unknown.length) return this.failure(`status must be one of ${IPO_STATUSES.join(", ")}.`);
+    const statuses: IpoStatus[] = asked.length
+      ? [...new Set(asked as IpoStatus[])]
+      : ["open", "upcoming"];
+    const kind = String(params.issueType ?? params.issue_type ?? "").trim().toLowerCase();
+    const issueType = kind === "sme" ? "sme" : kind === "mainboard" || kind === "regular" ? "mainboard" : undefined;
+    if (kind && kind !== "all" && kind !== "both" && !issueType) return this.failure("issueType must be mainboard or sme.");
+    const result = await this.ipos.list({ statuses, ...(issueType ? { issueType } : {}) });
+    // A normal reply, not a failure: a failed call shows only "Data retrieval failed." in chat.
+    if (!result.data) {
+      return this.done(
+        {
+          available: false,
+          reason: result.reason ?? "The IPO list could not be read.",
+          instruction: "Tell the user this reason plainly. Do not list IPOs from memory.",
+        },
+        result.source
+      );
+    }
+    return this.done(
+      {
+        available: true,
+        statuses,
+        ...(issueType ? { issueType } : {}),
+        asOf: result.asOf,
+        count: result.data.length,
+        ipos: result.data,
+        notes:
+          "Price band 0 or null means not announced yet. subscriptionTimes is overall times subscribed. " +
+          "State the as-of time and source. SME IPOs are high risk. This is information, not advice to apply.",
+      },
+      result.source
+    );
   }
 
   /** Reads the caller's own history; the review itself is a pure function in core. */
@@ -607,7 +698,8 @@ export class TradingAnalysisTool extends BaseTool {
 export function createTradingTools(
   history: PriceHistoryPort,
   skills?: TradingSkillsPort,
-  learning?: TradingLearningPort
+  learning?: TradingLearningPort,
+  ipos?: IpoCalendarPort
 ): BaseTool[] {
-  return [new TradingAnalysisTool(history, skills, learning)];
+  return [new TradingAnalysisTool(history, skills, learning, ipos)];
 }
