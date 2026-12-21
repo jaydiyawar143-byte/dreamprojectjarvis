@@ -8,8 +8,9 @@
 // belongs to PageHeader, inside the page's own measure.
 // ---------------------------------------------------------------------------
 
-import { Menu } from "lucide-react";
+import { Menu, Search } from "lucide-react";
 import { usePathname } from "next/navigation";
+import { OPEN_PALETTE_EVENT } from "@/components/command-palette";
 import { NAV_ITEMS, activeNavHref } from "./nav";
 
 export function DashboardTopbar({ onOpenNav }: { onOpenNav: () => void }) {
@@ -39,7 +40,19 @@ export function DashboardTopbar({ onOpenNav }: { onOpenNav: () => void }) {
         {section}
       </span>
 
-      <div className="ml-auto flex items-center gap-2">
+      <button
+        type="button"
+        onClick={() => window.dispatchEvent(new Event(OPEN_PALETTE_EVENT))}
+        aria-label="Search pages and chats"
+        data-testid="open-palette"
+        className="sys-focus ml-auto flex items-center gap-2 rounded-full border border-sys-line px-3 py-1.5 text-xs text-sys-dim transition-colors hover:border-sys-cyan/50 hover:text-white"
+      >
+        <Search size={13} aria-hidden="true" />
+        <span className="hidden sm:inline">Search</span>
+        <kbd className="hidden rounded border border-sys-line px-1 text-[10px] sm:inline">Ctrl K</kbd>
+      </button>
+
+      <div className="flex items-center gap-2">
         <span
           aria-hidden="true"
           className="h-1.5 w-1.5 rounded-full bg-sys-ok animate-sys-pulse"

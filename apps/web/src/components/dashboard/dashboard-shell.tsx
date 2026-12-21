@@ -46,6 +46,8 @@ import { usePathname } from "next/navigation";
 import { X } from "lucide-react";
 import { DashboardSidebar } from "./dashboard-sidebar";
 import { DashboardTopbar } from "./dashboard-topbar";
+import { useUiPrefs } from "@/lib/ui-prefs";
+import { CommandPalette } from "@/components/command-palette";
 import { SurfaceLayer } from "@/components/surfaces/surface-layer";
 
 export function DashboardShell({
@@ -62,6 +64,9 @@ export function DashboardShell({
   fullscreen?: boolean;
 }) {
   const [navOpen, setNavOpen] = useState(false);
+  const pinned = useUiPrefs((s) => s.sidebarPinned);
+  const hydrate = useUiPrefs((s) => s.hydrate);
+  useEffect(() => hydrate(), [hydrate]);
   const pathname = usePathname();
 
   const closeNav = useCallback(() => setNavOpen(false), []);
@@ -106,15 +111,16 @@ export function DashboardShell({
       <aside
         data-testid="sidebar-desktop"
         className="group hidden shrink-0 lg:block"
+        data-pinned={pinned ? "true" : undefined}
         aria-label="Primary"
       >
         <div
           data-testid="sidebar-rail"
-          className="fixed inset-y-0 left-0 z-40 w-16 transition-[width] duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:w-64 group-focus-within:w-64 motion-reduce:transition-none"
+          className={`fixed inset-y-0 left-0 z-40 ${pinned ? "w-64" : "w-16"} transition-[width] duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:w-64 group-focus-within:w-64 motion-reduce:transition-none`}
         >
           <DashboardSidebar collapsible />
         </div>
-        <div className="w-16" aria-hidden="true" />
+        <div className={pinned ? "w-64" : "w-16"} aria-hidden="true" />
       </aside>
 
       {/* Mobile / tablet drawer */}
@@ -154,6 +160,7 @@ export function DashboardShell({
         It renders nothing at all when no surface is open, which is most of the
         time.
       */}
+      <CommandPalette />
       <SurfaceLayer />
 
       {/* Content column */}

@@ -10,7 +10,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { ArrowUp, ChevronDown, Mic, ShieldAlert } from "lucide-react";
+import { ArrowUp, ChevronDown, MessageSquare, Mic, ShieldAlert } from "lucide-react";
 import { useTypeToCompose } from "@/hooks/use-type-to-compose";
 import { useChatStore } from "@/lib/chat-store";
 import { useVoiceStore } from "@/lib/voice/voice-store";
@@ -69,7 +69,15 @@ export function HomeView({ switcher }: { switcher?: ReactNode }) {
     query.addEventListener("change", update);
     return () => query.removeEventListener("change", update);
   }, []);
-  const showTranscript = wide && hasConversation;
+  const [transcriptHidden, setTranscriptHidden] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const showTranscript = wide && hasConversation && !transcriptHidden;
+  // Sending from here means the person wants to see the answer; a new
+  // conversation starts with the panel open again.
+  useEffect(() => {
+    if (sending || !hasConversation) setTranscriptHidden(false);
+  }, [sending, hasConversation]);
+
   const voiceState = useVoiceStore((s) => s.state);
   const voiceNotice = useVoiceStore((s) => s.notice);
   const voiceAvailable = useVoiceStore((s) => s.available);
@@ -141,7 +149,35 @@ export function HomeView({ switcher }: { switcher?: ReactNode }) {
       style={{ background: "radial-gradient(90% 70% at 42% 24%, #1c2b30 0%, #0c1317 55%, #080c0f 100%)" }}
     >
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col items-center px-4 pb-4 pt-3 sm:px-8">
-        <div className="flex w-full shrink-0 justify-end">{switcher}</div>
+        <div className="flex w-full shrink-0 items-center justify-end gap-2">
+          {/* Below 1180px there is no right rail, so the conversation opens as
+              a drawer from here instead. */}
+          {!wide && hasConversation && (
+            <button
+              type="button"
+              onClick={() => setDrawerOpen(true)}
+              data-testid="open-transcript-drawer"
+              className="sys-focus flex items-center gap-1.5 rounded-full border border-sys-line px-3 py-1.5 text-xs text-sys-text transition-colors hover:border-sys-cyan/50"
+            >
+              <MessageSquare size={13} aria-hidden="true" />
+              Conversation
+            </button>
+          )}
+          {switcher}
+        </div>
+        {!wide && drawerOpen && (
+          <div className="fixed inset-0 z-50" data-testid="transcript-drawer">
+            <button
+              type="button"
+              aria-label="Close conversation"
+              onClick={() => setDrawerOpen(false)}
+              className="absolute inset-0 h-full w-full cursor-default bg-black/60"
+            />
+            <div className="absolute inset-y-0 right-0 flex w-[min(92vw,26rem)] flex-col border-l border-sys-line bg-sys-deep shadow-2xl">
+              <TranscriptPanel onClose={() => setDrawerOpen(false)} />
+            </div>
+          </div>
+        )}
 
         {/* The Orb takes whatever height is left, so nothing below it is ever
             pushed off the screen. */}
@@ -301,7 +337,12 @@ export function HomeView({ switcher }: { switcher?: ReactNode }) {
         </motion.form>
       </div>
 
-      <TodayRail>{showTranscript ? <TranscriptPanel /> : null}</TodayRail>
+      <TodayRail
+        hasConversation={hasConversation}
+        onShowConversation={() => setTranscriptHidden(false)}
+      >
+        {showTranscript ? <TranscriptPanel onClose={() => setTranscriptHidden(true)} /> : null}
+      </TodayRail>
 
       <AnimatePresence>
         {voiceOpen && (

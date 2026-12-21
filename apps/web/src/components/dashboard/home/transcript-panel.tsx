@@ -3,12 +3,12 @@
 // The conversation, under the readings in the right rail. The Orb stays where
 // it is and the one place to type stays beneath it: this is for reading.
 
-import { SquarePen, ExternalLink } from "lucide-react";
+import { ExternalLink, SquarePen, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useChatStore } from "@/lib/chat-store";
 import { MessageList } from "@/components/message-list";
 
-export function TranscriptPanel() {
+export function TranscriptPanel({ onClose }: { onClose?: () => void }) {
   const router = useRouter();
   const messages = useChatStore((s) => s.messages);
   const loading = useChatStore((s) => s.loading);
@@ -24,9 +24,9 @@ export function TranscriptPanel() {
     <section
       data-testid="home-transcript"
       aria-label="Conversation transcript"
-      className="-mx-5 mt-1 flex min-h-[18rem] flex-1 flex-col border-t border-sys-line"
+      className="flex min-h-0 flex-1 flex-col border-t border-sys-line"
     >
-      <header className="flex h-11 shrink-0 items-center gap-1 px-5">
+      <header className="flex h-11 shrink-0 items-center gap-1 border-b border-sys-line/60 px-5">
         <h2 className="min-w-0 flex-1 truncate font-display text-sm font-medium text-sys-text">
           {title || "Conversation"}
         </h2>
@@ -48,6 +48,18 @@ export function TranscriptPanel() {
         >
           <ExternalLink size={15} aria-hidden="true" />
         </button>
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Hide conversation"
+            title="Hide (the chat is kept)"
+            data-testid="transcript-close"
+            className="sys-focus rounded-md p-1.5 text-sys-dim transition-colors hover:bg-white/[0.06] hover:text-white"
+          >
+            <X size={15} aria-hidden="true" />
+          </button>
+        )}
       </header>
       <MessageList
         messages={messages}
@@ -55,6 +67,7 @@ export function TranscriptPanel() {
         sending={sending}
         onRetry={retry}
         activeConversationId={activeConversationId}
+        compact
       />
     </section>
   );

@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ArrowDown } from "lucide-react";
 import type { ConversationMessage } from "@/lib/api";
 import { ToolExecutionCard } from "./tool-execution-card";
 import { InlineApprovalCard } from "./inline-approval-card";
@@ -15,13 +16,38 @@ interface Props {
   sending: boolean;
   onRetry?: () => void;
   activeConversationId?: string | null;
+  /** Narrow column (the home rail): tighter padding, wider bubbles. */
+  compact?: boolean;
 }
 
-export function MessageList({ messages, loading, sending, onRetry, activeConversationId }: Props) {
+export function MessageList({ messages, loading, sending, onRetry, activeConversationId, compact = false }: Props) {
   const bottomRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  // Follow new messages only while the reader is at the bottom. Someone who
+  // scrolled up to read should not be yanked down by an incoming reply.
+  const followRef = useRef(true);
+  const [away, setAway] = useState(false);
+
+  const onScroll = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+    followRef.current = atBottom;
+    setAway(!atBottom);
+  }, []);
+
+  const jumpToLatest = useCallback(() => {
+    followRef.current = true;
+    setAway(false);
+    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, []);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    const last = messages[messages.length - 1];
+    // Your own message always scrolls into view.
+    if (followRef.current || last?.role === "user") {
+      bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    }
   }, [messages, sending]);
 
   if (loading) {
@@ -37,8 +63,15 @@ export function MessageList({ messages, loading, sending, onRetry, activeConvers
     // so with `flex-1` alone this refused to shrink below its content, grew
     // past the viewport and put a scrollbar on the DOCUMENT — the overflow rule
     // never engaged. This is the internal scroll region for messages.
-    <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6">
-      <div className="max-w-3xl mx-auto space-y-6">
+    <div className="relative flex min-h-0 flex-1 flex-col">
+    <div
+      ref={scrollRef}
+      onScroll={onScroll}
+      className={`thin-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain ${
+        compact ? "px-5 py-4" : "px-4 py-6"
+      }`}
+    >
+      <div className={`${compact ? "" : "max-w-3xl mx-auto"} space-y-6`}>
         {messages.map((msg, idx) => {
           const meta = msg.metadata as Record<string, unknown> | undefined;
           const toolCalls = meta?.toolCalls as Array<{ id: string; name: string; arguments?: Record<string, unknown> }> | undefined;
@@ -53,7 +86,7 @@ export function MessageList({ messages, loading, sending, onRetry, activeConvers
           return (
             <div key={msg.id} className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"} group`}>
               <div
-                className={`max-w-[80%] rounded-2xl px-4 py-3 ${
+                className={`${compact ? "max-w-[92%]" : "max-w-[80%]"} rounded-2xl px-4 py-3 ${
                   msg.role === "user"
                     ? "bg-indigo-600 text-white"
                     : "bg-gray-800 text-gray-100"
@@ -124,6 +157,18 @@ export function MessageList({ messages, loading, sending, onRetry, activeConvers
         )}
         <div ref={bottomRef} />
       </div>
+    </div>
+    {away && (
+      <button
+        type="button"
+        onClick={jumpToLatest}
+        aria-label="Jump to latest message"
+        className="sys-focus absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-sys-line bg-sys-deep/90 px-3 py-1.5 text-xs text-sys-text shadow-lg backdrop-blur-md transition-colors hover:border-sys-cyan/50"
+      >
+        <ArrowDown size={12} aria-hidden="true" />
+        Latest
+      </button>
+    )}
     </div>
   );
 }
