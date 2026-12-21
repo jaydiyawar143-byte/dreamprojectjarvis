@@ -79,6 +79,8 @@ interface ChatState {
 
   /** The archived conversations, shown only when the user opens the archive. */
   archivedConversations: Conversation[];
+  /** False until the first list has come back, so the UI can show a skeleton rather than "No conversations". */
+  conversationsLoaded: boolean;
   loadArchived: () => Promise<void>;
   renameConversation: (id: string, title: string) => Promise<boolean>;
   archiveConversation: (id: string, archived: boolean) => Promise<boolean>;
@@ -113,9 +115,13 @@ export const useChatStore = create<ChatState>((set, get) => ({
   loadConversations: async () => {
     const res = await listConversations();
     if (res.success && res.data) {
-      set({ conversations: res.data });
+      set({ conversations: res.data, conversationsLoaded: true });
+    } else {
+      set({ conversationsLoaded: true });
     }
   },
+
+  conversationsLoaded: false,
 
   archivedConversations: [],
 

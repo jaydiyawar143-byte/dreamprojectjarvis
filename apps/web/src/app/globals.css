@@ -907,3 +907,10 @@ body > div:first-child {
 .group:hover .rail-scroll, .group:focus-within .rail-scroll { scrollbar-color: rgba(232,181,106,0.35) transparent; }
 .group:hover .rail-scroll::-webkit-scrollbar-thumb, .group:focus-within .rail-scroll::-webkit-scrollbar-thumb { background: rgba(232,181,106,0.35); }
 @media (prefers-reduced-motion: reduce) { .rail-scroll { scroll-behavior: auto; } }
+
+/* Thin gold scrollbar that is always visible, for message and list panes. */
+.thin-scroll { scrollbar-width: thin; scrollbar-color: rgba(232,181,106,0.3) transparent; }
+.thin-scroll::-webkit-scrollbar { width: 6px; }
+.thin-scroll::-webkit-scrollbar-track { background: transparent; }
+.thin-scroll::-webkit-scrollbar-thumb { background: rgba(232,181,106,0.28); border-radius: 9999px; }
+.thin-scroll::-webkit-scrollbar-thumb:hover { background: rgba(232,181,106,0.5); }

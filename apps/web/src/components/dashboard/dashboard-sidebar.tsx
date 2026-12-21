@@ -9,11 +9,14 @@
 // sidebar knowing a drawer exists.
 // ---------------------------------------------------------------------------
 
+import { useState } from "react";
 import Link from "next/link";
+import { motion, useReducedMotion } from "framer-motion";
 import { usePathname } from "next/navigation";
-import { LogOut, User } from "lucide-react";
+import { LogOut, Pin, PinOff, User } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
+import { useUiPrefs } from "@/lib/ui-prefs";
 import { NAV_GROUPS, activeNavHref } from "./nav";
 
 export function DashboardSidebar({
@@ -37,11 +40,24 @@ export function DashboardSidebar({
   const pathname = usePathname();
   const active = activeNavHref(pathname);
   const { user, logout } = useAuth();
+  const reduced = useReducedMotion();
+  const pinned = useUiPrefs((s) => s.sidebarPinned);
+  const setPinned = useUiPrefs((s) => s.setSidebarPinned);
+  // Pointer-driven only; keyboard users get the focus ring and the CSS reveal.
+  const [hovered, setHovered] = useState<string | null>(null);
+  const glide = !reduced && collapsible;
+  const flat = NAV_GROUPS.flatMap((g) => g.items.filter((i) => i.available).map((i) => i.href));
+  const hoveredIndex = hovered ? flat.indexOf(hovered) : -1;
+  const lift = (href: string) => {
+    if (!glide || hoveredIndex < 0) return 1;
+    const d = Math.abs(flat.indexOf(href) - hoveredIndex);
+    return d === 0 ? 1.22 : d === 1 ? 1.08 : 1;
+  };
 
   // Fades with the rail. `whitespace-nowrap` stops the text reflowing mid
   // transition, which otherwise reads as a jitter rather than a slide.
   const revealed = collapsible
-    ? "whitespace-nowrap -translate-x-2 opacity-0 transition-[opacity,transform] duration-200 ease-out group-hover:translate-x-0 group-hover:opacity-100 group-hover:delay-100 group-focus-within:translate-x-0 group-focus-within:opacity-100 motion-reduce:transition-none"
+    ? "whitespace-nowrap -translate-x-2 opacity-0 transition-[opacity,transform] duration-200 ease-out group-hover:translate-x-0 group-hover:opacity-100 group-hover:delay-100 group-focus-within:translate-x-0 group-focus-within:opacity-100 group-data-[pinned=true]:translate-x-0 group-data-[pinned=true]:opacity-100 motion-reduce:transition-none"
     : "";
 
   return (
@@ -74,6 +90,7 @@ export function DashboardSidebar({
             ? "rail-scroll overscroll-contain [mask-image:linear-gradient(to_bottom,transparent,black_14px,black_calc(100%-14px),transparent)]"
             : "no-scrollbar"
         )}>
+        <div onMouseLeave={() => setHovered(null)}>
         {NAV_GROUPS.map((group) => (
           <div key={group.title} className="mb-5 last:mb-0">
             <p
@@ -108,33 +125,50 @@ export function DashboardSidebar({
                 }
 
                 return (
-                  <li key={item.href}>
+                  <li key={item.href} onMouseEnter={() => setHovered(item.href)}>
                     <Link
                       href={item.href}
                       onClick={onNavigate}
+                      onFocus={() => setHovered(item.href)}
+                      onBlur={() => setHovered(null)}
                       aria-current={isActive ? "page" : undefined}
                       data-testid={`nav-${item.label.toLowerCase().replace(/\s+/g, "-")}`}
                       className={cn(
                         "sys-focus relative flex items-center gap-2.5 rounded-md px-3 py-2 text-sm transition-colors",
-                        isActive
-                          ? "bg-sys-cyan/[0.1] text-white shadow-[inset_0_0_0_1px_rgba(232,181,106,0.18)]"
-                          : "text-sys-text/75 hover:bg-white/[0.06] hover:text-white"
+                        isActive ? "text-white" : cn("text-sys-text/75 hover:text-white", !glide && "hover:bg-white/[0.06]")
                       )}
                     >
-                      {/* Active rail — the one place a coloured bar is earned,
-                          because it marks position rather than decorating. */}
-                      {isActive && (
-                        <span
+                      {/* One glass pill that GLIDES between rows as the cursor
+                          moves, rather than each row flashing its own. */}
+                      {glide && hovered === item.href && !isActive && (
+                        <motion.span
+                          layoutId="nav-hover-pill"
                           aria-hidden="true"
-                          className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-sys-cyan"
+                          className="absolute inset-0 rounded-md bg-white/[0.07] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)]"
+                          transition={{ type: "spring", stiffness: 520, damping: 38 }}
                         />
                       )}
-                      <Icon
-                        size={15}
-                        className={cn("shrink-0", isActive ? "text-sys-cyan" : "text-sys-dim")}
+                      {/* Where you are. Its bar and wash slide to the next page
+                          when you navigate, so position change is visible. */}
+                      {isActive && (
+                        <motion.span
+                          layoutId={glide ? "nav-active-wash" : undefined}
+                          aria-hidden="true"
+                          className="absolute inset-0 rounded-md bg-sys-cyan/[0.1] shadow-[inset_0_0_0_1px_rgba(232,181,106,0.18)]"
+                          transition={{ type: "spring", stiffness: 420, damping: 36 }}
+                        >
+                          <span className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-sys-cyan" />
+                        </motion.span>
+                      )}
+                      <motion.span
                         aria-hidden="true"
-                      />
-                      <span className={cn("truncate", revealed)}>{item.label}</span>
+                        className="relative flex shrink-0"
+                        animate={glide ? { scale: lift(item.href), y: hovered === item.href ? -1 : 0 } : undefined}
+                        transition={{ type: "spring", stiffness: 500, damping: 26 }}
+                      >
+                        <Icon size={15} className={cn(isActive ? "text-sys-cyan" : "text-sys-dim")} />
+                      </motion.span>
+                      <span className={cn("relative truncate", revealed)}>{item.label}</span>
                     </Link>
                   </li>
                 );
@@ -142,6 +176,7 @@ export function DashboardSidebar({
             </ul>
           </div>
         ))}
+        </div>
       </nav>
 
       {/* Operator */}
@@ -153,6 +188,25 @@ export function DashboardSidebar({
               {user?.name || user?.email || "Operator"}
             </span>
           </div>
+          {collapsible && (
+            <button
+              type="button"
+              onClick={() => setPinned(!pinned)}
+              aria-pressed={pinned}
+              aria-label={pinned ? "Unpin sidebar" : "Keep sidebar open"}
+              title={pinned ? "Unpin sidebar" : "Keep sidebar open"}
+              data-testid="sidebar-pin"
+              className={cn(
+                "sys-focus rounded p-1.5 transition-colors hover:bg-white/[0.04] hover:text-white",
+                pinned ? "text-sys-cyan" : "text-sys-dim",
+                // Out of the layout while the rail is narrow, so it cannot push
+                // the sign-out button off the edge.
+                "hidden group-hover:inline-flex group-focus-within:inline-flex group-data-[pinned=true]:inline-flex"
+              )}
+            >
+              {pinned ? <PinOff size={14} aria-hidden="true" /> : <Pin size={14} aria-hidden="true" />}
+            </button>
+          )}
           <button
             type="button"
             onClick={logout}
