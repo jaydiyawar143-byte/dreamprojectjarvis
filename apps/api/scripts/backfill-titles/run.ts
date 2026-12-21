@@ -12,10 +12,17 @@
 // text is never printed.
 // ---------------------------------------------------------------------------
 
-import { PrismaClient } from "@prisma/client";
-import { OpenAIAdapter } from "@jarvis/ai-openai";
-import { isOpenAIConfigured } from "@jarvis/config";
 import { generateConversationTitle, titleFromMessage } from "../../src/services/conversation-title.js";
+
+// DATABASE_URL is read HERE, before anything imports the Prisma client or
+// @jarvis/config — both load a .env file, which would otherwise satisfy the
+// explicit-target check below and could silently point at the development
+// database (the same guard as scripts/tenant-admin and
+// scripts/s7-memory-backfill). It is handed to the client explicitly.
+// PrismaClient comes from @jarvis/db, which re-exports it: @prisma/client is
+// that package's dependency, not the API's, so importing it here does not
+// type-check.
+const explicitDatabaseUrl = process.env.DATABASE_URL;
 
 const execute = process.argv.includes("--execute");
 const unknown = process.argv.slice(2).filter((a) => a !== "--execute");
@@ -23,15 +30,19 @@ if (unknown.length > 0) {
   console.error("Unknown option. Only --execute is accepted.");
   process.exit(2);
 }
-if (!process.env.DATABASE_URL) {
+if (!explicitDatabaseUrl) {
   console.error("DATABASE_URL must be set explicitly.");
   process.exit(2);
 }
 
+const { PrismaClient } = await import("@jarvis/db");
+const { OpenAIAdapter } = await import("@jarvis/ai-openai");
+const { isOpenAIConfigured } = await import("@jarvis/config");
+
 const model = execute && isOpenAIConfigured() ? new OpenAIAdapter() : null;
 if (execute && !model) console.warn("OPENAI_API_KEY is not set: titles will be the first line of each chat.");
 
-const prisma = new PrismaClient();
+const prisma = new PrismaClient({ datasources: { db: { url: explicitDatabaseUrl } } });
 
 try {
   const untitled = await prisma.conversation.findMany({
