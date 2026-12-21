@@ -122,6 +122,46 @@ describe("trading skills runner", () => {
     }
   }, 60000);
 
+  it.runIf(hasPython)("runs discipline, results and thesis checks, and asks for what is missing", async () => {
+    const tool = new TradingAnalysisTool({ daily: async () => ({ data: candles, source: "test" }) }, runner);
+    const text = (got: { data?: unknown }) => JSON.stringify(got.data);
+
+    // A message with no figures gets a question, as a normal reply.
+    for (const [params, ask] of [
+      [{ action: "discipline_check" }, /journal/i],
+      [{ action: "discipline_check", data: "date,symbol,side,entry,exit,stop,qty,charges\n2026-12-21,INFY,long,1500,1480,1480,10,20" }, /capital/i],
+      [{ action: "trade_gate" }, /entry/i],
+      [{ action: "results_reaction", symbol: "TCS" }, /results date/i],
+    ] as const) {
+      const got = await tool.execute({ ...params }, {} as never);
+      expect(got.success, `${params.action}: ${got.error}`).toBe(true);
+      expect(text(got), params.action).toMatch(ask);
+    }
+
+    const journal = [
+      "date,symbol,side,entry,exit,stop,qty,charges",
+      "2026-12-21,INFY,long,1500,1480,1480,10,20",
+      "2026-12-21,TCS,long,3400,3380,3380,5,20",
+      "2026-12-21,SBIN,long,800,790,790,20,20",
+    ].join("\n");
+    for (const params of [
+      { action: "discipline_check", data: journal, capital: 500000, asOf: "2026-12-21" },
+      { action: "discipline_review", data: journal },
+      { action: "trade_gate", entry: 1450, stop: 1410, target: 1550, quantity: 120, capital: 500000, minutesSinceLastLoss: 10 },
+      { action: "thesis_card", symbol: "HDFCBANK", winRate: 45, margin: 10 },
+    ]) {
+      const got = await tool.execute(params, {} as never);
+      expect(got.success, `${params.action}: ${got.error}`).toBe(true);
+      expect(text(got)).not.toMatch(/"error"/i);
+    }
+    const last = candles.at(-5)!.date;
+    const reaction = await tool.execute(
+      { action: "results_reaction", symbol: "TCS", date: last, timing: "post-market" },
+      {} as never
+    );
+    expect(reaction.success, reaction.error).toBe(true);
+  }, 60000);
+
   it.runIf(hasPython)("runs a calculator on fetched prices", async () => {
     const got = await runner.run({
       ...base,
