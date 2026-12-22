@@ -32,7 +32,7 @@ import type {
   OrchestrationDiagnostics,
 } from "@jarvis/core";
 import { integrationStateTargetOf, integrationStateUnavailableReason, type IntegrationId } from "@jarvis/core";
-import { JarvisError, decideSurface, classifyToolFailures, toClientErrorDetails, rankMemories, scoreMemoryRelevance, isMemoryRecallable, memorySubjectWords, memoryWordMatch, MEMORY_SIMILARITY_FLOOR } from "@jarvis/core";
+import { JarvisError, decideSurface, classifyToolFailures, toClientErrorDetails, rankMemories, scoreMemoryRelevance, isMemoryRecallable, memorySubjectWords, memoryWordMatch, memorySearchText, MEMORY_SIMILARITY_FLOOR } from "@jarvis/core";
 // P0 — the bounded turn. The turn has a deadline, the pre-model prelude has a
 // shorter one, and the caller may stop the turn with its own signal.
 import {
@@ -1025,11 +1025,12 @@ export class Orchestrator implements IOrchestrator {
   }
 
   private async recallMemories(
-    query: string,
+    userMessage: string,
     userId: string,
     projectId: string | null = null,
   ): Promise<MemoryRecallResult[]> {
     if (!this.memoryStore) return [];
+    const query = memorySearchText(userMessage);
 
     try {
       const isAvailable = await this.isMemoryAvailable();

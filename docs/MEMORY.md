@@ -557,6 +557,18 @@ The three numbers (15%, half, 0.10) were chosen by reasoning, not measured: the 
 
 Tests: `packages/core/test/memory-word-match.test.ts`, `packages/db/test/memory-word-recall-pg.integration.test.ts`, and the fallback case in `packages/agents/test/orchestrator-memory-recall-s7.test.ts`.
 
+### The user's name in Hindi and Hinglish
+
+Since 2026-12-22 "mera naam Sirish hai" and "मेरा नाम सिरीष है" are learned like "My name is …" (`packages/core/src/user-name.ts`, pure).
+
+- **Stated.** L1b accepts it as `STABLE_PERSONAL_FACT` only when it is the whole message, apart from "yaad rakhna". Every refusal is checked first, and a question, a denial or a remark ("mera naam sabko pata hai") is not a name.
+- **Stored.** The claim is written from the user's message, "User's name is …", so a model that changes the spelling or script cannot change the name. L3 still judges it.
+- **Asked.** A message that asks only for the name ("mera naam kya hai", "मेरा नाम बताओ") searches the memories as "What is my name?", the words the memory is stored in. The model still sees the user's own message.
+
+Only the name is covered. A Hinglish preference ("mujhe chai pasand hai") was already learned. Other personal facts ("main Balaghat mein rehta hoon"), and anything else in Devanagari, are still not.
+
+Tests: `packages/core/test/memory-user-name.test.ts`, `packages/memory/test/memory-hindi-name-pg.integration.test.ts`.
+
 ### Confidence levels
 
 The stored number is still L4's: a direct statement 0.70, an endorsement 0.55, +0.10 for each further conversation, never above 0.95. Phase 14 uses it and names it:

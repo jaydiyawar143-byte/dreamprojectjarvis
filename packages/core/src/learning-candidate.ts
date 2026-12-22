@@ -28,6 +28,8 @@
 // references it.
 // ---------------------------------------------------------------------------
 
+import { statedUserName } from "./user-name.js";
+
 /**
  * Whose words a candidate is grounded in. The CALLER establishes this from
  * provenance; the text is never used to guess it. Anything else is rejected.
@@ -348,6 +350,8 @@ function acceptanceRuleFor(text: string): LearningRule {
   if (AMBIGUOUS.test(statement)) return "AMBIGUOUS_PREFERENCE";
   if (HYPOTHETICAL.test(statement)) return "HYPOTHETICAL_STATEMENT";
   if (matchesAny(ONE_OFF_PATTERNS, statement)) return "ONE_OFF_CONTEXT";
+  // Hindi and Hinglish: "mera naam … hai", as the whole statement.
+  if (statedUserName(statement) !== null) return "STABLE_PERSONAL_FACT";
   const instruction = statement.replace(STANDING_PREFIX, "").replace(/^please\s+/i, "");
   if (!FIRST_PERSON.test(statement) && !IMPERATIVE.test(instruction)) return "GENERAL_STATEMENT";
 

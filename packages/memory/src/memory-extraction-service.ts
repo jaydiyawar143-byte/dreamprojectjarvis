@@ -34,6 +34,7 @@ import {
   resolveLearningEvidence,
   resolveUserProvenance,
   validateLearningCandidate,
+  statedUserName,
 } from "@jarvis/core";
 import { validateEmbeddingBatch } from "./embedding/embedding-validator.js";
 
@@ -211,6 +212,18 @@ export type MemoryCorrectionCheck = { ok: true; provenance: LearningProvenance }
 // makes them impossible, so they are treated as a failure, not a rejection.
 const VALIDATION_FAILURE_RULES: ReadonlySet<string> = new Set(["MALFORMED_INPUT", "PROVENANCE_MISSING"]);
 
+/**
+ * "mera naam सिरीष है" — the model may write the name in another script or
+ * spelling, which L3 rightly refuses as words the user never used. When the
+ * cited message states only the user's name, a claim about the name is written
+ * from the message itself. L3 still judges it.
+ */
+function inUsersOwnName(candidate: MemoryCandidate, userMessage: string | undefined): MemoryCandidate {
+  const name = userMessage === undefined ? null : statedUserName(userMessage);
+  if (name === null || !/\bna+me?\b|नाम/i.test(candidate.content)) return candidate;
+  return { ...candidate, content: `User's name is ${name}`, summary: undefined };
+}
+
 /** The model's citation fields for one raw candidate, still untrusted. */
 function citationOf(raw: unknown): ProvenanceCitation {
   if (typeof raw !== "object" || raw === null) return {};
@@ -273,6 +286,7 @@ EXTRACTION RULES:
 4. Do NOT store transient, ephemeral, or one-time information (greetings, acknowledgments, weather, time).
 5. Prefer explicit user statements over implied information.
 6. If nothing in the conversation is worth remembering, return an empty candidates array.
+7. The user may write in Hindi or Hinglish (e.g. "mera naam Amit hai"). Extract from it as from English, write the content in English, and keep every name exactly as the user wrote it.
 
 SOURCES:
 - Each message is labelled with an id and its speaker, e.g. "[M1] USER:" or "[M2] ASSISTANT (context only, never a source):".
@@ -636,7 +650,13 @@ export class MemoryExtractionService implements IMemoryExtractor {
         // The cited message itself, found with L2's own check: the one USER
         // message that the citation resolves to on its own.
         const cited = sources.find((s) => s.sourceType === "USER" && resolveUserProvenance(citation, [s]).accepted);
-        grounded.push({ candidate, provenance: resolution.provenance, citation, userMessage: cited?.statement, index });
+        grounded.push({
+          candidate: inUsersOwnName(candidate, cited?.statement),
+          provenance: resolution.provenance,
+          citation,
+          userMessage: cited?.statement,
+          index,
+        });
         return;
       }
       console.log(

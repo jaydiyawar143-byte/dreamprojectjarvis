@@ -379,6 +379,8 @@ const NEGATION_WORDS: ReadonlySet<string> = new Set([
   "not", "no", "never", "don't", "dont", "doesn't", "doesnt", "didn't", "didnt", "won't", "can't", "cannot",
   "isn't", "aren't", "wasn't", "weren't", "nahi", "nahin", "mat",
 ]);
+/** "Name" in Hindi, so that a claim about it is checked against the user's own word for it. */
+const NAME_WORDS: ReadonlySet<string> = new Set(["naam", "nam", "नाम"]);
 const PREFER = "<prefer>";
 const NOT = "<not>";
 
@@ -395,7 +397,7 @@ function words(text: string): string[] {
     .normalize("NFKC")
     .toLowerCase()
     .replace(/[‘’ʼ`]/g, "'")
-    .split(/[^\p{L}\p{N}']+/u)
+    .split(/[^\p{L}\p{M}\p{N}']+/u)
     .map((w) => w.replace(/^'+|'+$/g, ""))
     .filter(Boolean);
 }
@@ -405,6 +407,7 @@ function term(word: string): string | null {
   const base = word.endsWith("'s") ? word.slice(0, -2) : word;
   if (NEGATION_WORDS.has(word) || NEGATION_WORDS.has(base)) return NOT;
   if (PREFERENCE_WORDS.has(base)) return PREFER;
+  if (NAME_WORDS.has(base)) return "name";
   if (FRAMING.has(word) || FRAMING.has(base)) return null;
   return stem(base);
 }
