@@ -277,3 +277,16 @@ describe("word matching in the fallback scan", () => {
     expect(model.seenText()).not.toContain("User was born in Balaghat");
   });
 });
+
+describe("asking for the user's name in Hindi or Hinglish", () => {
+  it("searches the memories in the words the name is stored in, and shows the model the user's own message", async () => {
+    const store = new ScriptedStore(async () => []);
+    const { orchestrator, model } = build(store, 0.3);
+
+    await orchestrator.process(request("mera naam kya hai"), context());
+
+    expect(store.recallRequests[0]!.query).toBe("What is my name?");
+    expect(model.seenText()).toContain("mera naam kya hai");
+    expect(model.seenText()).not.toContain("What is my name?");
+  });
+});
