@@ -114,7 +114,7 @@ export interface MemoryRecallRequest {
   minImportance?: number;
   /**
    * S7 — minimum semantic (cosine) similarity, 0–1. Rows below it are not
-   * returned. The orchestrator passes its relevance threshold here; it is a
+   * returned, except a word match just below it (see memory-word-match.ts). The orchestrator passes its relevance threshold here; it is a
    * similarity floor, never an importance floor. Absent: no floor.
    */
   minSimilarity?: number;
@@ -134,6 +134,8 @@ export interface MemoryRecallResult {
   /** Phase 14 — the other two parts of `finalScore` (see memory-relevance.ts). */
   confidenceScore?: number;
   importanceScore?: number;
+  /** The share of the message's subject words the memory contains (see memory-word-match.ts). */
+  wordScore?: number;
 }
 
 // ---------------------------------------------------------------------------

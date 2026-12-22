@@ -32,7 +32,7 @@ import type {
   OrchestrationDiagnostics,
 } from "@jarvis/core";
 import { integrationStateTargetOf, integrationStateUnavailableReason, type IntegrationId } from "@jarvis/core";
-import { JarvisError, decideSurface, classifyToolFailures, toClientErrorDetails, rankMemories, scoreMemoryRelevance, MEMORY_SIMILARITY_FLOOR } from "@jarvis/core";
+import { JarvisError, decideSurface, classifyToolFailures, toClientErrorDetails, rankMemories, scoreMemoryRelevance, isMemoryRecallable, memorySubjectWords, memoryWordMatch, MEMORY_SIMILARITY_FLOOR } from "@jarvis/core";
 // P0 — the bounded turn. The turn has a deadline, the pre-model prelude has a
 // shorter one, and the caller may stop the turn with its own signal.
 import {
@@ -1083,6 +1083,7 @@ export class Orchestrator implements IOrchestrator {
       if (listResult.memories.length === 0) return [];
 
       const now = new Date();
+      const subjectWords = memorySubjectWords(query);
       const results: MemoryRecallResult[] = [];
       for (const memory of listResult.memories) {
         const embedding = (memory.metadata?.embedding as number[]) ?? null;
@@ -1098,8 +1099,9 @@ export class Orchestrator implements IOrchestrator {
           dot += queryEmbedding[i] * embedding[i];
         }
 
-        if (dot >= this.memoryConfig.relevanceThreshold) {
-          results.push(scoreMemoryRelevance(memory, dot, now));
+        const wordMatch = memoryWordMatch(subjectWords, memory.content);
+        if (isMemoryRecallable(dot, wordMatch, this.memoryConfig.relevanceThreshold)) {
+          results.push(scoreMemoryRelevance(memory, dot, now, undefined, wordMatch));
         }
       }
 

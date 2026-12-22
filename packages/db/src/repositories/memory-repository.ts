@@ -16,6 +16,10 @@ import {
   type MemoryScopeFilter,
   rankMemories,
   scoreMemoryRelevance,
+  isMemoryRecallable,
+  memorySubjectWords,
+  memoryWordMatch,
+  MEMORY_WORD_MATCH_FLOOR_RELIEF,
 } from "@jarvis/core";
 
 const SECRET_PATTERNS = [
@@ -408,9 +412,47 @@ export class PrismaMemoryRepository implements IMemoryStore {
 
   async recall(request: MemoryRecallRequest): Promise<MemoryRecallResult[]> {
     const limit = request.limit ?? 10;
-    const embStr = embeddingToSql(request.embedding);
+    const floor = request.minSimilarity ?? null;
+    const subjectWords = memorySubjectWords(request.query);
 
-    const params: unknown[] = [embStr, request.userId];
+    // Two bounded pools: the nearest rows, and the nearest rows that contain
+    // one of the message's subject words. The second is what finds a memory
+    // that names the thing asked about but is not among the nearest.
+    const [nearest, sharingWords] = await Promise.all([
+      this.recallPool(request, floor, Math.min(RECALL_POOL_MAX, Math.max(limit, limit * RECALL_POOL_FACTOR))),
+      subjectWords.length > 0
+        ? this.recallPool(request, floor === null ? null : floor - MEMORY_WORD_MATCH_FLOOR_RELIEF, RECALL_POOL_MAX, subjectWords)
+        : [],
+    ]);
+    const pool = new Map([...nearest, ...sharingWords].map((row) => [row.id, row]));
+
+    // Phase 14 — the floor decides WHICH rows may be used; the relevance score
+    // decides their order and which `limit` are returned. SQL only narrowed the
+    // rows: whether the words really match is decided here, by the one contract
+    // in core (memory-word-match.ts).
+    const now = new Date();
+    const scored: MemoryRecallResult[] = [];
+    for (const row of pool.values()) {
+      const semantic = Number(row.semanticScore) || 0;
+      const wordMatch = memoryWordMatch(subjectWords, row.content);
+      if (floor !== null && !isMemoryRecallable(semantic, wordMatch, floor)) continue;
+      scored.push(scoreMemoryRelevance(toMemoryRecord(row), semantic, now, undefined, wordMatch));
+    }
+    return rankMemories(scored, limit);
+  }
+
+  /**
+   * The rows nearest to the request's embedding, at most `poolSize`, that this
+   * user may see in this conversation. `words` keeps only rows containing one
+   * of them; they are letters and digits only, so none is a LIKE wildcard.
+   */
+  private async recallPool(
+    request: MemoryRecallRequest,
+    minSimilarity: number | null,
+    poolSize: number,
+    words?: readonly string[]
+  ): Promise<MemoryRowWithScore<"semanticScore">[]> {
+    const params: unknown[] = [embeddingToSql(request.embedding), request.userId];
     let paramIdx = 3;
 
     let typeClause = "";
@@ -428,9 +470,9 @@ export class PrismaMemoryRepository implements IMemoryStore {
 
     // S7 — a similarity floor, when the caller sets one.
     let similarityClause = "";
-    if (request.minSimilarity != null) {
+    if (minSimilarity !== null) {
       similarityClause = `AND (1 - (m."embedding" <=> $1::vector)) >= $${paramIdx++}`;
-      params.push(request.minSimilarity);
+      params.push(minSimilarity);
     }
 
     // Phase 14 — the conversation's project, beside the userId clause below.
@@ -440,14 +482,20 @@ export class PrismaMemoryRepository implements IMemoryStore {
       params.push(request.projectId);
     }
 
-    // Phase 14 — a bounded pool of the nearest rows, ranked below.
+    let wordsClause = "";
+    if (words) {
+      wordsClause = `AND m."content" ILIKE ANY($${paramIdx++}::text[])`;
+      params.push(words.map((word) => `%${word}%`));
+    }
+
+    // Phase 14 — a bounded pool of the nearest rows, ranked by recall().
     const limitPlaceholder = `$${paramIdx++}`;
-    params.push(Math.min(RECALL_POOL_MAX, Math.max(limit, limit * RECALL_POOL_FACTOR)));
+    params.push(poolSize);
 
     // S7 — explicit columns only (never the vector, which Prisma cannot
     // deserialize), expired rows excluded, and ties broken by id so the same
     // query always returns the same order.
-    const rows = await this.prisma.$queryRawUnsafe<MemoryRowWithScore<"semanticScore">[]>(
+    return this.prisma.$queryRawUnsafe<MemoryRowWithScore<"semanticScore">[]>(
       `SELECT ${MEMORY_COLUMNS}, 1 - (m."embedding" <=> $1::vector) AS "semanticScore"
        FROM "Memory" m
        WHERE m."userId" = $2
@@ -457,17 +505,10 @@ export class PrismaMemoryRepository implements IMemoryStore {
          ${typeClause}
          ${importanceClause}
          ${similarityClause}
+         ${wordsClause}
        ORDER BY m."embedding" <=> $1::vector, m."id"
        LIMIT ${limitPlaceholder}`,
       ...params
-    );
-
-    // Phase 14 — the similarity floor above decided WHICH rows may be used;
-    // the relevance score decides their order and which `limit` are returned.
-    const now = new Date();
-    return rankMemories(
-      rows.map((row) => scoreMemoryRelevance(toMemoryRecord(row), Number(row.semanticScore) || 0, now)),
-      limit
     );
   }
 

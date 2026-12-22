@@ -13,12 +13,18 @@
 //               the extraction model once gave it
 //   importance  the stored importance, 0–1
 //
+// A memory that says the message's own words is then raised part of the way
+// to 1 (memory-word-match.ts); one that shares none keeps the score above:
+//
+//   finalScore += (1 − finalScore) × 0.15 × wordMatch
+//
 // Every part is in [0, 1] and the weights sum to 1, so the score is in [0, 1].
 //
 // WHY THESE WEIGHTS. Relevance must decide, and the rest may only break ties:
 //   - the similarity FLOOR is applied to `semantic` alone, before any score is
 //     computed, so no amount of confidence or freshness can bring an
-//     irrelevant memory into a reply;
+//     irrelevant memory into a reply (only a word match relaxes it, by a
+//     fixed 0.10);
 //   - the three secondary parts together move the score by at most 0.30, so a
 //     memory that is more similar by 0.43 or more always ranks first;
 //   - between memories about equally similar to the question — the case
@@ -47,9 +53,13 @@ export const MEMORY_RELEVANCE_WEIGHTS: Readonly<MemoryRelevanceWeights> = Object
   importance: 0.1,
 });
 
+/** The most of the distance to a perfect score that matching every word can close. */
+export const MEMORY_WORD_MATCH_BOOST = 0.15;
+
 /**
  * The similarity floor: a memory less similar to the user's message than this
- * is not recalled at all, whatever its other signals. Applied before scoring.
+ * is not recalled, whatever its confidence, recency or importance. Applied
+ * before scoring. `isMemoryRecallable` holds the one bounded exception.
  *
  * Checked against a real embedding model by the opt-in evaluation
  * (packages/memory/test/memory-quality-eval-real-embeddings-p14.test.ts).
@@ -143,23 +153,27 @@ export function scoreMemoryRelevance<T extends Scored>(
   memory: T,
   semanticScore: number,
   now: Date,
-  weights: MemoryRelevanceWeights = MEMORY_RELEVANCE_WEIGHTS
+  weights: MemoryRelevanceWeights = MEMORY_RELEVANCE_WEIGHTS,
+  wordMatch = 0
 ): MemoryRecallResult & { memory: T & MemoryRecord } {
   const semantic = unit(semanticScore);
   const recencyScore = memoryRecency(memoryLastStatedAt(memory), now);
   const confidenceScore = effectiveMemoryConfidence(memory);
   const importanceScore = unit(memory.importance);
   const total = weights.semantic + weights.recency + weights.confidence + weights.importance;
-  const finalScore =
+  const base =
     total > 0
       ? (weights.semantic * semantic + weights.recency * recencyScore + weights.confidence * confidenceScore + weights.importance * importanceScore) / total
       : 0;
+  const wordScore = unit(wordMatch);
+  const finalScore = base + (1 - base) * MEMORY_WORD_MATCH_BOOST * wordScore;
   return {
     memory: memory as T & MemoryRecord,
     semanticScore: semantic,
     recencyScore,
     confidenceScore,
     importanceScore,
+    wordScore,
     finalScore: Math.min(1, Math.max(0, finalScore)),
   };
 }

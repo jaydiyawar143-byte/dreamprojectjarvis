@@ -254,3 +254,26 @@ describe("S7 memory recall contract — vector recall failure", () => {
     expect(userFacing).not.toContain("postgresql://");
   });
 });
+
+// ---------------------------------------------------------------------------
+// Word matching — the fallback applies the vector path's rule
+// ---------------------------------------------------------------------------
+
+describe("word matching in the fallback scan", () => {
+  it("recalls a memory just below the floor only when it names the subject", async () => {
+    const near = { embedding: [0.25, Math.sqrt(1 - 0.25 ** 2), 0, 0] };
+    const far = { embedding: [0.1, Math.sqrt(1 - 0.1 ** 2), 0, 0] };
+    const store = new ScriptedStore(async () => [], [
+      memoryRecord({ id: "named", content: "User lives in Balaghat", metadata: near }),
+      memoryRecord({ id: "unnamed", content: "User drinks tea", metadata: near }),
+      memoryRecord({ id: "too-far", content: "User was born in Balaghat", metadata: far }),
+    ]);
+    const { orchestrator, model } = build(store, 0.3);
+
+    await orchestrator.process(request("Tell me about Balaghat"), context());
+
+    expect(model.seenText()).toContain("User lives in Balaghat");
+    expect(model.seenText()).not.toContain("User drinks tea");
+    expect(model.seenText()).not.toContain("User was born in Balaghat");
+  });
+});
