@@ -1,4 +1,10 @@
 export { OpenAIAdapter } from "./openai-adapter.js";
+// Free/local brain fallback — NVIDIA/OpenRouter/Ollama behind the primary,
+// each present only when its environment variable is set.
+export {
+  createFreeBrainFallbackProviders,
+  type FreeBrainFallbackResult,
+} from "./free-brain-fallback.js";
 // R-21 — stands in for the adapter when the server has no OpenAI key.
 export { NotConfiguredAIProvider } from "./not-configured-provider.js";
 export { OpenAIEmbeddingProvider } from "./openai-embedding-provider.js";
