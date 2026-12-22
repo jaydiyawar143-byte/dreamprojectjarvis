@@ -17,7 +17,7 @@ const apiIndex = read("apps/api/src/index.ts");
 
 const hostPort = (service: string, inner: string) => {
   const from = compose.indexOf(`\n  ${service}:\n`);
-  return compose.slice(from).match(new RegExp(`- "(\\d+):${inner}"`))?.[1];
+  return compose.slice(from).match(new RegExp(`- "(?:127\\.0\\.0\\.1:)?(\\d+):${inner}"`))?.[1];
 };
 
 /** The upstream of the `handle` block whose matcher is `matcher` ("" = the catch-all). */
