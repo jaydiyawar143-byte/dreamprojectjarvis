@@ -37,7 +37,12 @@ import { createIpoCalendarPort } from "./providers/ipo-provider.js";
 import { createTradingSkillsRunner } from "./providers/trading-skills-runner.js";
 import { createTradingLearningPort } from "./providers/trading-learning-port.js";
 import { MapsUsageGuard, resolveMonthlyLimit, setMapsUsageGuard } from "./maps-usage-guard.js";
-import { OpenAIAdapter, OpenAIEmbeddingProvider, NotConfiguredAIProvider } from "@jarvis/ai-openai";
+import {
+  OpenAIAdapter,
+  OpenAIEmbeddingProvider,
+  NotConfiguredAIProvider,
+  createFreeBrainFallbackProviders,
+} from "@jarvis/ai-openai";
 import { isOpenAIConfigured } from "@jarvis/config";
 import {
   ToolExecutor,
@@ -1764,21 +1769,47 @@ export function getContainer(options?: {
   // refuses to start it.
   const openAIConfigured = isOpenAIConfigured();
   //
-  // R-30 — every agent gets the provider CHAIN, not the adapter. It holds one
-  // provider until a fallback is chosen (decision D-3). A provider that fails
-  // permanently is skipped for a cooldown and then probed; a request with no
-  // usable provider gets AI_PROVIDER_UNAVAILABLE, and no agent is taken out of
-  // service for it.
-  const adapter: IAIProvider = openAIConfigured
-    ? new FallbackAIProvider([new OpenAIAdapter()], {}, { onEvent: logProviderChainEvent })
-    : new NotConfiguredAIProvider();
+  // R-30 — every agent gets the provider CHAIN, not the adapter. A provider
+  // that fails permanently is skipped for a cooldown and then probed; a
+  // request with no usable provider gets AI_PROVIDER_UNAVAILABLE, and no
+  // agent is taken out of service for it.
+  //
+  // Free/local brain fallback: NVIDIA, OpenRouter and a local Ollama join
+  // the chain behind the primary, each only when its environment variable
+  // is set — nothing set, and the chain is the one provider it always was.
+  // With no OpenAI key at all (development only; production still refuses
+  // to start without one) a configured fallback answers on its own, while
+  // embeddings and memory stay off, as they have no free substitute here.
+  const freeBrain = createFreeBrainFallbackProviders();
+  for (const field of freeBrain.warnings) {
+    console.log(JSON.stringify({
+      level: "warn",
+      event: "ai_provider_fallback_skipped",
+      field,
+      reason: "value is not a usable URL",
+    }));
+  }
+  const chain: IAIProvider[] = [
+    ...(openAIConfigured ? [new OpenAIAdapter()] : []),
+    ...freeBrain.providers,
+  ];
+  const adapter: IAIProvider =
+    chain.length > 0
+      ? new FallbackAIProvider(chain, {}, { onEvent: logProviderChainEvent })
+      : new NotConfiguredAIProvider();
   // Self-knowledge can now name the model that will actually answer.
   providerRef.current = adapter;
-  if (!openAIConfigured) {
+  if (chain.length === 0) {
     console.log(JSON.stringify({
       level: "warn",
       event: "ai_provider_disabled",
       reason: "OPENAI_API_KEY is not set",
+    }));
+  } else if (freeBrain.providers.length > 0) {
+    console.log(JSON.stringify({
+      level: "info",
+      event: "ai_provider_chain_configured",
+      providers: chain.map((provider) => provider.id),
     }));
   }
 

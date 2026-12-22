@@ -33,8 +33,9 @@ const CONTEXT_LENGTH_MESSAGE =
  * R-29 — shown instead of the provider's text, which quotes part of the key.
  * The user cannot fix this; an administrator can.
  */
-const AUTH_FAILED_MESSAGE =
-  "The AI provider rejected this server's API key. An administrator needs to check the OpenAI API key and restart the API.";
+function authFailedMessage(providerName: string): string {
+  return `The AI provider rejected this server's API key. An administrator needs to check the ${providerName} API key and restart the API.`;
+}
 
 const ABORTED_MESSAGE = "Request was aborted";
 
@@ -98,7 +99,7 @@ function describeFailure(error: unknown, status: number, openaiType: string, raw
   };
 }
 
-export function classifyOpenAIError(error: unknown): ClassifiedOpenAIError {
+export function classifyOpenAIError(error: unknown, providerName = "OpenAI"): ClassifiedOpenAIError {
   const err = error as {
     status?: number;
     code?: string;
@@ -124,7 +125,7 @@ export function classifyOpenAIError(error: unknown): ClassifiedOpenAIError {
   }
 
   if (status === 401 || openaiType === "authentication_error") {
-    return result("AI_PROVIDER_AUTH_FAILED", false, AUTH_FAILED_MESSAGE);
+    return result("AI_PROVIDER_AUTH_FAILED", false, authFailedMessage(providerName));
   }
 
   if (status === 403 || openaiType === "permission_error") {
@@ -174,11 +175,11 @@ export function calculateRetryDelay(attempt: number): number {
   return computeRetryDelayMs(attempt, DEFAULT_RETRY_POLICY);
 }
 
-export function toJarvisError(error: unknown): JarvisError {
+export function toJarvisError(error: unknown, providerName = "OpenAI"): JarvisError {
   if (error instanceof RetryAbortedError) {
     return new JarvisError("INTERNAL_ERROR", ABORTED_MESSAGE, { aborted: true });
   }
-  const classified = classifyOpenAIError(error);
+  const classified = classifyOpenAIError(error, providerName);
   // Read by the agent to decide whether it stays in service (R-24, R-25) and by
   // the adapter's circuit breaker to decide what counts (R-27).
   const details = classified.aborted
@@ -207,6 +208,8 @@ export interface RetryOptions {
   sleep?: (ms: number, signal?: AbortSignal | null) => Promise<void>;
   now?: () => number;
   random?: () => number;
+  /** Names the provider in the fixed auth-failure message (R-29). */
+  providerName?: string;
 }
 
 /**
@@ -230,11 +233,11 @@ export async function executeWithRetry<T>(
       now: options.now,
       random: options.random,
       shouldRetry: (error) => ({
-        retry: classifyOpenAIError(error).retryable,
+        retry: classifyOpenAIError(error, options.providerName).retryable,
         retryAfterMs: parseRetryAfterMs((error as { headers?: unknown } | null)?.headers),
       }),
     });
   } catch (error) {
-    throw toJarvisError(error);
+    throw toJarvisError(error, options.providerName);
   }
 }

@@ -38,7 +38,14 @@ pnpm install
 cp .env.example .env
 # Fill in DATABASE_URL and JWT_SECRET (32+ characters). Add OPENAI_API_KEY for
 # chat, memory and document search: without it the API still starts, but chat
-# answers 503 AI_PROVIDER_NOT_CONFIGURED. Production refuses to start without it.
+# answers 503 AI_PROVIDER_NOT_CONFIGURED unless a free/local fallback below is
+# configured. Production refuses to start without it.
+#
+# Optional free/local brain fallback, tried behind OpenAI when it fails:
+# NVIDIA_API_KEY (free key from build.nvidia.com), OPENROUTER_API_KEY
+# (":free" models), or OLLAMA_MODEL with Ollama running locally
+# (`ollama pull llama3.1:8b`). Each is opt-in by its variable; see the
+# fallback block in .env.example for models, timeouts and tool switches.
 # Then create packages/db/.env containing the same DATABASE_URL.
 
 docker run -d --name jarvis-postgres \

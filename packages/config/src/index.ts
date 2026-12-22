@@ -249,6 +249,32 @@ const serverEnvSchema = baseEnvSchema.extend({
   ELEVENLABS_SPEED: z.string().optional(),
   VOICE_MAX_AUDIO_BYTES: z.string().optional(),
   VOICE_MAX_TTS_CHARS: z.string().optional(),
+
+  // Free/local brain fallback (NVIDIA / OpenRouter / Ollama). Plain optional
+  // strings for the same reason as voice above: a malformed optional value
+  // must not stop the API booting over a fallback. The provider factory in
+  // @jarvis/ai-openai parses and validates what it uses, skips a provider
+  // whose value is unusable, and keeps the keys on the adapter instance —
+  // nothing here can hand a key to a response. A provider exists only when
+  // its key (or, for Ollama, its model/URL) is set.
+  NVIDIA_API_KEY: z.string().optional(),
+  NVIDIA_MODEL: z.string().optional(),
+  NVIDIA_BASE_URL: z.string().optional(),
+  NVIDIA_TIMEOUT_MS: z.string().optional(),
+  NVIDIA_MAX_RETRIES: z.string().optional(),
+  NVIDIA_TOOLS: z.string().optional(),
+  OPENROUTER_API_KEY: z.string().optional(),
+  OPENROUTER_MODEL: z.string().optional(),
+  OPENROUTER_BASE_URL: z.string().optional(),
+  OPENROUTER_TIMEOUT_MS: z.string().optional(),
+  OPENROUTER_MAX_RETRIES: z.string().optional(),
+  OPENROUTER_TOOLS: z.string().optional(),
+  OLLAMA_API_KEY: z.string().optional(),
+  OLLAMA_MODEL: z.string().optional(),
+  OLLAMA_BASE_URL: z.string().optional(),
+  OLLAMA_TIMEOUT_MS: z.string().optional(),
+  OLLAMA_MAX_RETRIES: z.string().optional(),
+  OLLAMA_TOOLS: z.string().optional(),
 });
 
 export type BaseEnv = z.infer<typeof baseEnvSchema>;
