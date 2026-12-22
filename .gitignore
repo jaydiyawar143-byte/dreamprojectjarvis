@@ -51,3 +51,9 @@ coverage/
 # Misc
 *.tgz
 .cache/
+
+# Database dumps / backups — a committed dump is SEC-1; never again.
+backups/
+*.dump
+*.sql.gz
+.claude/skills/run-jarvis/backups/

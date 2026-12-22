@@ -23,7 +23,7 @@ const web = compose.slice(compose.indexOf("\n  web:\n"), compose.indexOf("\nvolu
 const apiEnv = (name: string): string | undefined => api.match(new RegExp(`^ +${name}: (.+)$`, "m"))?.[1]?.trim();
 
 /** The host port the api service publishes its in-container 3001 on. */
-const published = api.match(/- "(\d+):3001"/)?.[1];
+const published = api.match(/- "(?:127\.0\.0\.1:)?(\d+):3001"/)?.[1];
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -31,6 +31,8 @@ describe("docker-compose — the API's browser-facing URLs", () => {
   it("keeps 3001 inside the container and publishes it on the host", () => {
     expect(apiEnv("API_PORT")).toBe("3001");
     expect(published).toBe("3101");
+    // P0-2: published on loopback only, never all interfaces.
+    expect(api).toContain('- "127.0.0.1:3101:3001"');
     // The web bundle already calls the API on the published port.
     expect(web).toContain(`NEXT_PUBLIC_API_URL: http://localhost:${published}/api/v1`);
   });

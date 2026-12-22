@@ -9,7 +9,15 @@
 # The API applies migrations on start. That is safe to repeat: `migrate deploy`
 # is idempotent and applies only what the database has not seen.
 #
-# Secrets come from the repo-root .env via `env_file`. The three values below
+# Published ports bind to 127.0.0.1 only (P0-2 lockdown): Postgres, API and
+# web are reachable from this machine, not from the LAN. Remove the
+# 127.0.0.1: prefix only if LAN access is deliberately wanted.
+#
+# Secrets come from the repo-root .env via `env_file`. POSTGRES_PASSWORD is
+# interpolated from .env and compose fails fast if it is unset; it must match
+# the password the existing pgdata volume was initialized with (changing the
+# env value alone does not change the database password — rotate with
+# ALTER USER, then update .env). The three values below
 # each service's `env_file` are overrides that MUST differ inside a container:
 # `localhost` there means the container itself, not the host.
 #
@@ -29,10 +37,10 @@ services:
     container_name: jarvis-docker-postgres
     environment:
       POSTGRES_USER: jarvis
-      POSTGRES_PASSWORD: jarvis
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env (see .env.example)}
       POSTGRES_DB: jarvis
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     volumes:
       - jarvis-docker-pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -75,7 +83,7 @@ services:
       # `postgres` is the service name on the compose network. The host's
       # DATABASE_URL from .env points at 127.0.0.1 and would resolve to the
       # container itself.
-      DATABASE_URL: postgresql://jarvis:jarvis@postgres:5432/jarvis?schema=public
+      DATABASE_URL: postgresql://jarvis:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env (see .env.example)}@postgres:5432/jarvis?schema=public
       # The browser runs on the HOST, so the origin it sends is the published
       # web port, not the compose service name.
       CORS_ORIGIN: http://localhost:3100
@@ -116,7 +124,7 @@ services:
       - default
       - browser
     ports:
-      - "3101:3001"
+      - "127.0.0.1:3101:3001"
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3001/api/v1/health/live || exit 1"]
       interval: 10s
@@ -149,7 +157,7 @@ services:
       PORT: 3000
     command: ["pnpm", "--filter", "@jarvis/web", "exec", "next", "start", "--hostname", "0.0.0.0", "--port", "3000"]
     ports:
-      - "3100:3000"
+      - "127.0.0.1:3100:3000"
     healthcheck:
       # Phase 13 — the web app answers for itself, and only for itself: the
       # browser calls the API directly, so this server needs nothing behind it
