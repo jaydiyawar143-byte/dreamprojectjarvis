@@ -306,11 +306,12 @@ describe("Phase 15 routes — each endpoint is one tool call through the executo
     expect(executed[0]!.params).toEqual(row.params);
   });
 
-  it("covers every marketing tool except the one that publishes", () => {
+  it("covers every marketing tool except the one that publishes and the written guides", () => {
     // The publish tool is reached only through the publish flow, which names
     // an approval. No endpoint hands it to the executor directly.
     const reached = new Set(ROWS.map((row) => row.tool));
-    const expected = Object.values(T).filter((id) => id !== T.contentPublish);
+    // The guides are read by the agent while it writes; the page has no use for them.
+    const expected = Object.values(T).filter((id) => id !== T.contentPublish && id !== T.skillGuide);
 
     expect([...reached].sort()).toEqual([...expected].sort());
   });

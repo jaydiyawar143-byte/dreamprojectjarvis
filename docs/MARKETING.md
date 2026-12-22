@@ -83,6 +83,7 @@ skipped its check.
 | `marketing.research.list` | READ_ONLY | read | no | always |
 | `marketing.report.generate`, `.list`, `.get` | READ_ONLY | read | no | always |
 | `marketing.recommendations` | READ_ONLY | read | no | always |
+| `marketing.skill.guide` | READ_ONLY | read | no | always |
 | `marketing.campaign.create`, `.update` | LOW_IMPACT | read, write | no | always |
 | `marketing.content.plan`, `.update`, `.mark_published` | LOW_IMPACT | read, write | no | always |
 | `marketing.seo.audit`, `marketing.competitor.analyze` | READ_ONLY | read | no | only when page reads are switched on |
@@ -99,11 +100,20 @@ changes nothing outside JARVIS, and what it saves is a bounded record of what
 it read. A report is asked for as a question as often as an order, and a tool
 classed as a write would be refused on every such question.
 
+`marketing.skill.guide` returns one of the written guides in
+`apps/api/marketing-skills` (social, content-strategy, copywriting,
+copy-editing, ad-creative), vendored from an MIT-licensed repository and
+reviewed before copying; its README says what was left out. A guide is advice:
+it is sent with a note that its commands, file paths, products and example
+figures do not apply, and it saves and publishes nothing.
+
 ### Who may call them (`packages/agents/src/agent-policy.ts`)
 
-- **`marketing-agent`** — seventeen of the eighteen, plus the Meta **read**
+- **`marketing-agent`** — eighteen of the nineteen, plus the Meta **read**
   tools. No Meta write tool, no messaging, no automation, no memory deletion.
-- **General assistant** — the same, **except** the two publish tools.
+- **General assistant** — the same, **except** the two publish tools and `marketing.skill.guide` (its
+  allowlist already fills the model's tool budget, so content-writing requests
+  are routed to the marketing agent).
 - **No other agent** holds any marketing tool.
 - **No agent at all** holds `marketing.publish.resolve`. Whether an earlier post
   went out is something a person looks at a Page to know; the tool also refuses

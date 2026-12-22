@@ -166,6 +166,7 @@ export const MARKETING_TOOL_IDS = Object.freeze({
   reportList: "marketing.report.list",
   reportGet: "marketing.report.get",
   recommendations: "marketing.recommendations",
+  skillGuide: "marketing.skill.guide",
 } as const);
 
 export type MarketingToolId = (typeof MARKETING_TOOL_IDS)[keyof typeof MARKETING_TOOL_IDS];
@@ -235,12 +236,25 @@ export const MARKETING_DECISION_TOOL_IDS: readonly string[] = Object.freeze([
   MARKETING_TOOL_IDS.publishResolve,
 ]);
 
+/**
+ * Written guidance for social media, content and ad copy: the reviewed files in
+ * `apps/api/marketing-skills`. A read of a file that ships with JARVIS.
+ *
+ * A group of its own because only the marketing agent holds it: the general
+ * assistant's allowlist already fills the model's tool budget
+ * (`tool-budget-s8`), so a content-writing request is routed here instead.
+ */
+export const MARKETING_SKILL_TOOL_IDS: readonly string[] = Object.freeze([
+  MARKETING_TOOL_IDS.skillGuide,
+]);
+
 export const ALL_MARKETING_TOOL_IDS: readonly string[] = Object.freeze([
   ...MARKETING_READ_TOOL_IDS,
   ...MARKETING_WORKSPACE_TOOL_IDS,
   ...MARKETING_RESEARCH_TOOL_IDS,
   ...MARKETING_PUBLISH_TOOL_IDS,
   ...MARKETING_DECISION_TOOL_IDS,
+  ...MARKETING_SKILL_TOOL_IDS,
 ]);
 
 // ---------------------------------------------------------------------------

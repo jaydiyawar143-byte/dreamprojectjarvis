@@ -305,6 +305,7 @@ export function productionLikeTools(): ITool[] {
     read("marketing.report.list"),
     read("marketing.report.get"),
     read("marketing.recommendations"),
+    read("marketing.skill.guide"),
     // Proposals — the reads and the one own-store write an agent may hold.
     read("proposal.list"),
     read("proposal.get"),

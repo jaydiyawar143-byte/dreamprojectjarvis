@@ -229,6 +229,7 @@ const ALL_REGISTERED_TOOLS = [
   "marketing.report.list",
   "marketing.report.get",
   "marketing.recommendations",
+  "marketing.skill.guide",
   "marketing.seo.audit",
   "marketing.competitor.analyze",
   "marketing.publish.prepare",

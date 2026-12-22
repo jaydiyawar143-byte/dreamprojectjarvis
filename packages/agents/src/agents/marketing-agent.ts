@@ -32,7 +32,7 @@
 // because the tools are what it is computed from.
 // ---------------------------------------------------------------------------
 
-import { MARKETING_PUBLISH_TOOL_IDS, type AIToolDefinition } from "@jarvis/core";
+import { MARKETING_PUBLISH_TOOL_IDS, MARKETING_SKILL_TOOL_IDS, type AIToolDefinition } from "@jarvis/core";
 import { DomainAgent, type DomainAgentConfig } from "../domain-agent.js";
 import { AGENT_IDS, AGENT_POLICIES, isToolAllowed } from "../agent-policy.js";
 
@@ -62,6 +62,11 @@ const PUBLISHING_UNAVAILABLE = "Publishing from JARVIS is not available on this 
 export function publishingOffered(tools: readonly AIToolDefinition[] | undefined): boolean {
   const offered = tools ?? [];
   return MARKETING_PUBLISH_TOOL_IDS.every((id) => offered.some((definition) => isToolAllowed(definition.name, [id])));
+}
+
+/** Was the guides tool handed to this agent? Asked of the definitions, as above. */
+export function guidesOffered(tools: readonly AIToolDefinition[] | undefined): boolean {
+  return (tools ?? []).some((definition) => isToolAllowed(definition.name, MARKETING_SKILL_TOOL_IDS));
 }
 
 const INTRODUCTION_WITH_PUBLISHING =
@@ -94,6 +99,15 @@ const BEFORE_PUBLISHING = [
   "When asked to plan content or suggest ideas, write the plan in your reply: for each item a title, the channel, the copy, and a suggested date only if a schedule was asked for.",
   "Save items to the calendar ONLY when the user asks for them to be saved, added or put on the calendar. Then say they were saved as drafts and that nothing was published.",
   "Base copy on the campaign's brief and on what the user told you. Do not invent prices, offers, dates, statistics, testimonials or product claims — ask, or leave a clear placeholder such as [offer].",
+  "",
+];
+
+/** Said only when the guides tool was offered. */
+const WRITING_GUIDES = [
+  "=== WRITING GUIDES ===",
+  "Before you write or edit a social post, caption, reel or video script, carousel, content plan, ad copy or page copy, call the marketing guide tool ONCE with the skill that fits, then write. Ask for one of its references only when the task needs that detail.",
+  "A guide is general advice about craft, not data about this user. The rules above still win: never present a guide's figures as this user's results, and never use its example claims as real ones.",
+  "Do not describe the guide to the user. Give them the finished work.",
   "",
 ];
 
@@ -161,11 +175,12 @@ const AFTER_PUBLISHING = [
  * The agent's prompt for one deployment: the same throughout, except for what
  * it says about publishing — which is decided by the tools it was given.
  */
-export function marketingPrompt(options: { publishing: boolean; unavailableReason?: string | null }): string {
+export function marketingPrompt(options: { publishing: boolean; guides?: boolean; unavailableReason?: string | null }): string {
   const reason = options.unavailableReason?.trim() || PUBLISHING_UNAVAILABLE;
   return [
     options.publishing ? INTRODUCTION_WITH_PUBLISHING : INTRODUCTION_WITHOUT_PUBLISHING,
     ...BEFORE_PUBLISHING,
+    ...(options.guides ? WRITING_GUIDES : []),
     ...(options.publishing ? PUBLISHING_AVAILABLE : publishingUnavailable(reason)),
     ...AFTER_PUBLISHING,
   ].join("\n");
@@ -183,7 +198,7 @@ export class MarketingAgent extends DomainAgent {
         : "Campaign planning, the content calendar, page research and reporting",
       "marketing",
       [...AGENT_POLICIES[AGENT_IDS.marketing]!.allowedTools],
-      marketingPrompt({ publishing, unavailableReason: publishingUnavailableReason ?? null }),
+      marketingPrompt({ publishing, guides: guidesOffered(domain.tools), unavailableReason: publishingUnavailableReason ?? null }),
       { ...domain, temperature: domain.temperature ?? 0.4 }
     );
   }

@@ -333,6 +333,18 @@ const MARKETING_SIGNALS: RegExp[] = [
   /\b(post|posts|reel|reels)\s+(for|on)\s+(facebook|instagram|insta|linkedin|twitter|youtube|x)\b/i,
   /\bpost\s+ideas?\b/i,
 
+  // Writing content, in English or Hinglish. The marketing agent holds the
+  // written guides for these. "copy" counts only as a noun with its kind beside
+  // it: "copy this campaign" is not a request to write.
+  /\bcarousels?\b/i,
+  /\b(reels?|shorts|video|ad)\s+(scripts?|hooks?|ideas?|headlines?)\b/i,
+  /\bad\s+cop(y|ies)\b/i,
+  /\b(landing\s+page|sales\s+page|website|marketing|sales)\s+copy\b/i,
+  /\b(edit|polish|tighten|proofread|rewrite)\s+(this|my|our|the)\s+(\w+\s+)?copy\b/i,
+  /\bcopy\s+(ko\s+)?(edit|polish|rewrite|theek|improve)\b/i,
+  /\b(hooks?|headlines?|taglines?)\s+(likho|likh|banao|bana|do|suggest)\b/i,
+  /\b(facebook|instagram|insta|linkedin|twitter|youtube)\b[^.!?\n]{0,30}\b(posts?|reels?|stories|story)\s+(likho|likh|banao|bana)\b/i,
+
   // Campaign workspace.
   /\bcampaign\s+(workspace|brief|plan)\b/i,
   /\bmarketing\s+(workspace|plan|calendar|strategy|recommendations?|report|campaign)\b/i,
@@ -604,7 +616,7 @@ export function rankAgentCandidates(
     agentId: AGENT_IDS.marketing,
     domain: "marketing",
     confidence: namesASystem ? 0.8 : 0.9,
-    reason: "message asks about content planning, the content calendar, SEO, competitors, a marketing report or publishing",
+    reason: "message asks about content planning, writing content, the content calendar, SEO, competitors, a marketing report or publishing",
   };
   if (marketing && !namesASystem) candidates.push(marketingCandidate);
 
