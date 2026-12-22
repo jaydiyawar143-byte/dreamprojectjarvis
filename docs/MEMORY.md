@@ -36,8 +36,8 @@ KnowledgeRetrievalService    packages/memory/src/retrieval
 2. It calls `memoryStore.recall(...)` with `limit` = `maxMemories` (default 5) and `minSimilarity` = `relevanceThreshold` (default 0.3). The threshold is a **similarity floor**, not an importance floor. The repository:
    - reads only rows of that user whose `embedding` column is set and which have not expired (`expiresAt` null or in the future);
    - reads only what the conversation may see (Phase 14): personal memories, plus the memories of the conversation's own project — and with no project active, personal memories only;
-   - keeps rows whose cosine similarity (`1 - (embedding <=> query)`) is at least `minSimilarity`;
-   - takes a bounded pool of the nearest rows (four per memory asked for, 50 at most) and ranks it with the [relevance score](#the-relevance-score) (Phase 14), the `id` breaking a tie, so the same query always returns the same order;
+   - keeps rows whose cosine similarity (`1 - (embedding <=> query)`) is at least `minSimilarity` — or at most 0.10 below it, when the memory contains at least half of the message's subject words (see [Word matching](#word-matching));
+   - takes two bounded pools — the nearest rows (four per memory asked for, 50 at most), and the 50 nearest that contain one of the message's subject words — and ranks them together with the [relevance score](#the-relevance-score) (Phase 14), the `id` breaking a tie, so the same query always returns the same order;
    - selects explicit columns and never the vector itself — Prisma 5.22 cannot deserialize a `vector` column, and `SELECT m.*` made every vector recall throw before S7.
 3. **Fallback.** If vector recall returns nothing, or throws, the orchestrator lists the 50 newest unexpired memories the conversation may see and scores each one's `metadata.embedding` against the query, keeping scores of at least `relevanceThreshold` and ranking them with the same relevance score. A throw is logged first as `memory_recall_failed` (below). This is what still serves legacy rows that have an embedding only in metadata.
 
@@ -524,7 +524,8 @@ What L3 means by "project state" is unchanged: "the client prefers a formal tone
 ### The relevance score
 
 ```
-finalScore = 0.70 × semantic + 0.10 × recency + 0.10 × confidence + 0.10 × importance
+base       = 0.70 × semantic + 0.10 × recency + 0.10 × confidence + 0.10 × importance
+finalScore = base + (1 − base) × 0.15 × wordMatch
 ```
 
 | Part | What it is | Range |
@@ -533,14 +534,28 @@ finalScore = 0.70 × semantic + 0.10 × recency + 0.10 × confidence + 0.10 × i
 | recency | `0.5 ^ (whole days since the user last stated it ÷ 30)` | 0–1 |
 | confidence | the evidence-derived confidence (below); 0.50 at most for a memory with no evidence | 0–0.95 |
 | importance | the stored importance | 0–1 |
+| wordMatch | the share of the message's subject words the memory contains | 0–1 |
 
 Defined once, in `packages/core/src/memory-relevance.ts`, and used by the vector path and the fallback alike. The weights sum to 1, so the score is in [0, 1].
 
-- **The similarity floor comes first.** A memory below `MEMORY_SIMILARITY_FLOOR` (0.30) is not recalled whatever its other signals; the floor is applied to `semantic` alone, before scoring.
-- **Relevance decides.** The three secondary parts move the score by at most 0.30, so a memory more similar by 0.43 or more always ranks first.
+- **The similarity floor comes first.** A memory below `MEMORY_SIMILARITY_FLOOR` (0.30) is not recalled, whatever its confidence, recency or importance; the floor is applied before scoring, and only a word match relaxes it, by a fixed 0.10.
+- **Relevance decides.** The three secondary parts move the score by at most 0.30, so between memories with the same word match, one more similar by 0.43 or more always ranks first.
 - **The rest breaks ties** between memories about equally similar to the question — the case cosine cannot order, and the one that matters after a preference changed.
 
 The weights are the ones the evaluation supports: on its ranked cases the shipped weights are right every time, cosine alone is right half the time, and removing any one part, or weighting the secondary parts more heavily, each fails exactly one case (see [Quality evaluation](#quality-evaluation)).
+
+### Word matching
+
+Similarity compares meanings, and is weak on names and codes. Since 2026-12-22 recall also looks at the words themselves (`packages/core/src/memory-word-match.ts`, pure), in the vector path and the fallback alike.
+
+- **Subject words** are the message's words without grammar and shared framing ("the", "hai", "user", "prefer"), in English and Hinglish: distinct, 12 at most, a plural counted as its singular.
+- **The match** is the share of them the memory contains as whole words. It closes at most 15% of the distance between the score and 1; a memory that shares no word keeps exactly its old score.
+- **Below the floor**, a memory is recalled only if it matches at least half the subject words and is at most 0.10 below the floor. One less similar than that is never recalled, whatever it says.
+- **Nothing else changes.** The same table, user, project and expiry filters apply. No memory is copied, so forgetting is still one delete, and no extra model or embedding call is made.
+
+The three numbers (15%, half, 0.10) were chosen by reasoning, not measured: the opt-in real-embedding evaluation has not been run with them. Matching is by spelling, so "Balaghat" does not match "बालाघाट", and a misspelt name matches nothing.
+
+Tests: `packages/core/test/memory-word-match.test.ts`, `packages/db/test/memory-word-recall-pg.integration.test.ts`, and the fallback case in `packages/agents/test/orchestrator-memory-recall-s7.test.ts`.
 
 ### Confidence levels
 

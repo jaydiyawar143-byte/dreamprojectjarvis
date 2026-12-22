@@ -238,6 +238,7 @@ export * from "./memory-management.js";
 // and confidence levels, the correction contract's names, the retention
 // policy, and projects with the owner's view of a memory.
 export * from "./memory-relevance.js";
+export * from "./memory-word-match.js";
 export * from "./memory-correction.js";
 export * from "./memory-retention.js";
 export * from "./memory-detail.js";
