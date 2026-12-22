@@ -226,6 +226,7 @@ import {
   createMarketingDecisionTools,
   createMarketingPublishTools,
   createMarketingResearchTools,
+  createMarketingSkillTools,
   createMarketingWorkspaceTools,
   type ContentPublisher,
   type MarketingPort,
@@ -235,6 +236,7 @@ import { MarketingService, PAGE_RESEARCH_OFF } from "./marketing/marketing-servi
 // service, held by the `proposal.*` tools as their port.
 import { createProposalPageTools, createProposalTools, type ProposalPort } from "@jarvis/tools";
 import { ProposalService } from "./proposals/proposal-service.js";
+import { createMarketingSkillsReader } from "./marketing/marketing-skills.js";
 import { googleAdsReportSource } from "./marketing/google-ads-source.js";
 import { MarketingPublishFlow } from "./marketing/publish-flow.js";
 import { AtomicRateLimiter, RATE_LIMIT_NAMESPACES } from "./rate-limiter.js";
@@ -1923,6 +1925,7 @@ export function getContainer(options?: {
   const marketingPort: MarketingPort = marketingService;
 
   for (const tool of createMarketingWorkspaceTools(marketingPort)) toolRegistry.register(tool);
+  for (const tool of createMarketingSkillTools(createMarketingSkillsReader())) toolRegistry.register(tool);
   if (pageReader) {
     for (const tool of createMarketingResearchTools(marketingPort)) toolRegistry.register(tool);
     // Reliability Fix 01 — real public web research. The search provider reads

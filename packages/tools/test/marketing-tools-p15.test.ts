@@ -32,6 +32,7 @@ import {
   createMarketingPublishTools,
   createMarketingResearchTools,
   createMarketingWorkspaceTools,
+  createMarketingSkillTools,
   isPublishParams,
   type MarketingCallContext,
   type MarketingPort,
@@ -203,6 +204,7 @@ function setup(overrides: Partial<MarketingPort> = {}) {
     ...createMarketingResearchTools(port),
     ...createMarketingPublishTools(port, journal, approvals),
     ...createMarketingDecisionTools(port),
+    ...createMarketingSkillTools({ list: () => [], guide: () => null }),
   ];
   const byId = (id: string) => {
     const tool = tools.find((t) => t.id === id);
@@ -229,7 +231,7 @@ function approve(approvals: MemoryApprovalConsumer, params: Record<string, unkno
 describe("what each marketing tool is", () => {
   const { tools, byId } = setup();
 
-  it("registers exactly the eighteen tool ids, once each", () => {
+  it("registers exactly the nineteen tool ids, once each", () => {
     expect(tools.map((t) => t.id).sort()).toEqual([...ALL_MARKETING_TOOL_IDS].sort());
   });
 

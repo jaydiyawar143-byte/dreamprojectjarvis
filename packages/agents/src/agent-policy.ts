@@ -25,6 +25,7 @@ import {
   PROPOSAL_WORKSPACE_TOOL_IDS,
   MARKETING_READ_TOOL_IDS,
   MARKETING_RESEARCH_TOOL_IDS,
+  MARKETING_SKILL_TOOL_IDS,
   MARKETING_WORKSPACE_TOOL_IDS,
   MCP_MANIFEST,
   mcpReadToolIds,
@@ -378,6 +379,11 @@ export const MARKETING_RESEARCH_TOOLS: readonly string[] = MARKETING_RESEARCH_TO
  */
 export const WEB_RESEARCH_TOOLS: readonly string[] = WEB_RESEARCH_TOOL_IDS;
 export const MARKETING_PUBLISH_TOOLS: readonly string[] = MARKETING_PUBLISH_TOOL_IDS;
+/**
+ * The written social, content and ad copy guides. READ_ONLY. Marketing agent
+ * only: the general assistant has no room left in the model's tool budget.
+ */
+export const MARKETING_SKILL_TOOLS: readonly string[] = MARKETING_SKILL_TOOL_IDS;
 
 /**
  * Proposals — client proposals. The reads and the one own-store write
@@ -674,6 +680,7 @@ const MARKETING_POLICY = policy({
     ...MARKETING_RESEARCH_TOOLS,
     ...WEB_RESEARCH_TOOLS,
     ...MARKETING_PUBLISH_TOOLS,
+    ...MARKETING_SKILL_TOOLS,
     ...PROPOSAL_TOOLS,
     ...META_READ_TOOLS,
     ...INTEGRATION_READ_TOOLS,

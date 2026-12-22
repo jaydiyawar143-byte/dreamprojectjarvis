@@ -13,6 +13,7 @@ import {
   MARKETING_DECISION_TOOL_IDS,
   MARKETING_PUBLISH_TOOL_IDS,
   MARKETING_READ_TOOL_IDS,
+  MARKETING_SKILL_TOOL_IDS,
   MARKETING_RESEARCH_TOOL_IDS,
   MARKETING_TOOL_IDS,
   PUBLISH_LOOK_ONLY_CODES,
@@ -72,6 +73,7 @@ describe("tool ids", () => {
       ...MARKETING_RESEARCH_TOOL_IDS,
       ...MARKETING_PUBLISH_TOOL_IDS,
       ...MARKETING_DECISION_TOOL_IDS,
+      ...MARKETING_SKILL_TOOL_IDS,
     ];
     expect(new Set(grouped).size).toBe(grouped.length);
     expect([...grouped].sort()).toEqual(Object.values(MARKETING_TOOL_IDS).sort());

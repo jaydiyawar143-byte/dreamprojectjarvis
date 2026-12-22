@@ -79,7 +79,8 @@ describe("the MCP grant", () => {
       "communication-agent": 13,
       "browser-agent": 15,
       "location-agent": 20,
-      "marketing-agent": 36 + 3,
+      // Plus `marketing.skill.guide`, the written guides, marketing agent only.
+      "marketing-agent": 36 + 3 + 1,
       // Phase 19.7 — new: the two desktop tools, the 4 capability tools and
       // self.describe. It holds nothing that reads the outside world.
       "desktop-agent": 7,

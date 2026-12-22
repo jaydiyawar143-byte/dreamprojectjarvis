@@ -32,7 +32,7 @@
 // because the tools are what it is computed from.
 // ---------------------------------------------------------------------------
 
-import { MARKETING_PUBLISH_TOOL_IDS, type AIToolDefinition } from "@jarvis/core";
+import { MARKETING_PUBLISH_TOOL_IDS, MARKETING_SKILL_TOOL_IDS, type AIToolDefinition } from "@jarvis/core";
 import { DomainAgent, type DomainAgentConfig } from "../domain-agent.js";
 import { AGENT_IDS, AGENT_POLICIES, isToolAllowed } from "../agent-policy.js";
 
@@ -62,6 +62,11 @@ const PUBLISHING_UNAVAILABLE = "Publishing from JARVIS is not available on this 
 export function publishingOffered(tools: readonly AIToolDefinition[] | undefined): boolean {
   const offered = tools ?? [];
   return MARKETING_PUBLISH_TOOL_IDS.every((id) => offered.some((definition) => isToolAllowed(definition.name, [id])));
+}
+
+/** Was the guides tool handed to this agent? Asked of the definitions, as above. */
+export function guidesOffered(tools: readonly AIToolDefinition[] | undefined): boolean {
+  return (tools ?? []).some((definition) => isToolAllowed(definition.name, MARKETING_SKILL_TOOL_IDS));
 }
 
 const INTRODUCTION_WITH_PUBLISHING =
@@ -94,6 +99,29 @@ const BEFORE_PUBLISHING = [
   "When asked to plan content or suggest ideas, write the plan in your reply: for each item a title, the channel, the copy, and a suggested date only if a schedule was asked for.",
   "Save items to the calendar ONLY when the user asks for them to be saved, added or put on the calendar. Then say they were saved as drafts and that nothing was published.",
   "Base copy on the campaign's brief and on what the user told you. Do not invent prices, offers, dates, statistics, testimonials or product claims — ask, or leave a clear placeholder such as [offer].",
+  "",
+];
+
+/**
+ * The question comes before the writing. The router sends the answer back here
+ * by finding "topic" and a question mark in it (`answersATopicQuestion`), so
+ * the prompt asks for that word in every language.
+ */
+const ASK_THE_TOPIC_FIRST = [
+  "=== KNOW THE TOPIC BEFORE YOU WRITE ===",
+  "Before you write posts, captions, a script, a carousel, a content plan, ad copy or page copy, you need its topic: the business, product, offer or subject it is about. 'Instagram ke liye 5 post likho' names a channel and a number, not a topic.",
+  "The topic counts as given when it is in this message, earlier in this conversation, or in the campaign or item the user pointed to. Then write; do not ask for it again.",
+  "When it is not given, do not write anything yet and call no tool. Reply with ONE short message that asks which topic it should be about, who it is for, and what tone they want. Use the word 'topic' and a question mark, whatever the language. If <user_memories> say what their business is, offer two or three topics that fit it as suggestions, and still let the user choose.",
+  "Only the topic is required. When the user gives it without an audience or a tone, choose sensible ones, write, and say in one line what you chose. If they tell you to pick the topic yourself, pick one, say which, and write. Never ask a second round of questions.",
+  "",
+];
+
+/** Said only when the guides tool was offered. */
+const WRITING_GUIDES = [
+  "=== WRITING GUIDES ===",
+  "Once you know the topic, and before you write or edit a social post, caption, reel or video script, carousel, content plan, ad copy or page copy, call the marketing guide tool ONCE with the skill that fits, then write. Ask for one of its references only when the task needs that detail.",
+  "A guide is general advice about craft, not data about this user. The rules above still win: never present a guide's figures as this user's results, and never use its example claims as real ones.",
+  "Do not describe the guide to the user. Give them the finished work.",
   "",
 ];
 
@@ -161,11 +189,13 @@ const AFTER_PUBLISHING = [
  * The agent's prompt for one deployment: the same throughout, except for what
  * it says about publishing — which is decided by the tools it was given.
  */
-export function marketingPrompt(options: { publishing: boolean; unavailableReason?: string | null }): string {
+export function marketingPrompt(options: { publishing: boolean; guides?: boolean; unavailableReason?: string | null }): string {
   const reason = options.unavailableReason?.trim() || PUBLISHING_UNAVAILABLE;
   return [
     options.publishing ? INTRODUCTION_WITH_PUBLISHING : INTRODUCTION_WITHOUT_PUBLISHING,
     ...BEFORE_PUBLISHING,
+    ...ASK_THE_TOPIC_FIRST,
+    ...(options.guides ? WRITING_GUIDES : []),
     ...(options.publishing ? PUBLISHING_AVAILABLE : publishingUnavailable(reason)),
     ...AFTER_PUBLISHING,
   ].join("\n");
@@ -183,7 +213,7 @@ export class MarketingAgent extends DomainAgent {
         : "Campaign planning, the content calendar, page research and reporting",
       "marketing",
       [...AGENT_POLICIES[AGENT_IDS.marketing]!.allowedTools],
-      marketingPrompt({ publishing, unavailableReason: publishingUnavailableReason ?? null }),
+      marketingPrompt({ publishing, guides: guidesOffered(domain.tools), unavailableReason: publishingUnavailableReason ?? null }),
       { ...domain, temperature: domain.temperature ?? 0.4 }
     );
   }

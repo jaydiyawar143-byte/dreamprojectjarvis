@@ -282,6 +282,7 @@ export const SKILL_CATALOG: readonly SkillDefinition[] = [
     prefixes: ["marketing."],
     phrases: [
       { requires: "marketing.content.plan", text: "plan social content and save it to your content calendar" },
+      { requires: "marketing.skill.guide", text: "write social posts, reel scripts, carousels and ad copy from a proven guide" },
       { requires: "marketing.content.list", text: "show what is on your content calendar" },
       { requires: "marketing.campaign.create", text: "set up a campaign workspace" },
       { requires: "marketing.report.generate", text: "generate a performance or client report from your real numbers" },

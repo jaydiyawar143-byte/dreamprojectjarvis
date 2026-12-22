@@ -240,6 +240,7 @@ const LABEL_OVERRIDES: Record<string, string> = {
   "marketing.report.list": "List saved reports",
   "marketing.report.get": "Open a saved report",
   "marketing.recommendations": "Recommend what to do next in a workspace",
+  "marketing.skill.guide": "Use the social media, content and ad copy guides",
 };
 
 export function groupForToolId(toolId: string): {
