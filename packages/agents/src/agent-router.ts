@@ -417,6 +417,30 @@ function matches(signals: RegExp[], text: string): boolean {
   return signals.some((re) => re.test(text));
 }
 
+/** Words of a new request, as opposed to an answer. "Tum batao" hands the choice back, so it is an answer. */
+const NEW_REQUEST_SIGNALS: RegExp[] = [
+  /\?/,
+  /\b(show|open|send|pause|resume|check|remind|search|find|what|how|why|when)\b/i,
+  /\b(dikhao|dikha|kholo|bhejo|roko|dhundo|kitn[aei]|kais[aei]|kyu|kyun|kab|mausam|weather|reminder)\b/i,
+  /(?<!\b(?:tum|aap|tumhi|khud|hi)\s)\bbatao\b/i,
+];
+
+/**
+ * Is this the user's answer to the Marketing Agent asking what to write about?
+ *
+ * "Real estate, first-time buyers, friendly" carries no marketing signal, and
+ * "Facebook ads tips for dentists" carries another agent's, so without this the
+ * answer would leave the agent that asked. It holds only for the turn right
+ * after the question, and only when the message before it asked for content.
+ */
+function answersATopicQuestion(text: string, history?: ConversationMessage[]): boolean {
+  const last = history?.at(-1);
+  if (last?.role !== "assistant" || !/\btopics?\b/i.test(last.content) || !last.content.includes("?")) return false;
+  if (!text.trim() || matches(NEW_REQUEST_SIGNALS, text)) return false;
+  const asked = history!.filter((m) => m.role === "user").at(-1);
+  return asked !== undefined && matches(MARKETING_SIGNALS, withoutLinks(asked.content));
+}
+
 // ---------------------------------------------------------------------------
 // Meta Ads heuristic — carried over verbatim from Sprint 2.4
 // ---------------------------------------------------------------------------
@@ -564,6 +588,23 @@ export function rankAgentCandidates(
         domain: "general",
         confidence: 0.9,
         reason: "message asks to create, list or change JARVIS's own work tasks",
+      },
+    ];
+  }
+
+  if (answersATopicQuestion(text, history)) {
+    return [
+      {
+        agentId: AGENT_IDS.marketing,
+        domain: "marketing",
+        confidence: 0.9,
+        reason: "message answers the marketing agent's question about what to write",
+      },
+      {
+        agentId: AGENT_IDS.general,
+        domain: "general",
+        confidence: 0.2,
+        reason: "fallback when no specialized agent is available",
       },
     ];
   }

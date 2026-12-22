@@ -107,6 +107,10 @@ reviewed before copying; its README says what was left out. A guide is advice:
 it is sent with a note that its commands, file paths, products and example
 figures do not apply, and it saves and publishes nothing.
 
+A request to write that names no topic ("Instagram ke liye 5 post likho") is
+answered with one question first: which topic, for whom, in what tone. Only the
+topic is required. The router keeps the user's answer with this agent.
+
 ### Who may call them (`packages/agents/src/agent-policy.ts`)
 
 - **`marketing-agent`** — eighteen of the nineteen, plus the Meta **read**

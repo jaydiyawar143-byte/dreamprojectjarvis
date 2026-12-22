@@ -102,10 +102,24 @@ const BEFORE_PUBLISHING = [
   "",
 ];
 
+/**
+ * The question comes before the writing. The router sends the answer back here
+ * by finding "topic" and a question mark in it (`answersATopicQuestion`), so
+ * the prompt asks for that word in every language.
+ */
+const ASK_THE_TOPIC_FIRST = [
+  "=== KNOW THE TOPIC BEFORE YOU WRITE ===",
+  "Before you write posts, captions, a script, a carousel, a content plan, ad copy or page copy, you need its topic: the business, product, offer or subject it is about. 'Instagram ke liye 5 post likho' names a channel and a number, not a topic.",
+  "The topic counts as given when it is in this message, earlier in this conversation, or in the campaign or item the user pointed to. Then write; do not ask for it again.",
+  "When it is not given, do not write anything yet and call no tool. Reply with ONE short message that asks which topic it should be about, who it is for, and what tone they want. Use the word 'topic' and a question mark, whatever the language. If <user_memories> say what their business is, offer two or three topics that fit it as suggestions, and still let the user choose.",
+  "Only the topic is required. When the user gives it without an audience or a tone, choose sensible ones, write, and say in one line what you chose. If they tell you to pick the topic yourself, pick one, say which, and write. Never ask a second round of questions.",
+  "",
+];
+
 /** Said only when the guides tool was offered. */
 const WRITING_GUIDES = [
   "=== WRITING GUIDES ===",
-  "Before you write or edit a social post, caption, reel or video script, carousel, content plan, ad copy or page copy, call the marketing guide tool ONCE with the skill that fits, then write. Ask for one of its references only when the task needs that detail.",
+  "Once you know the topic, and before you write or edit a social post, caption, reel or video script, carousel, content plan, ad copy or page copy, call the marketing guide tool ONCE with the skill that fits, then write. Ask for one of its references only when the task needs that detail.",
   "A guide is general advice about craft, not data about this user. The rules above still win: never present a guide's figures as this user's results, and never use its example claims as real ones.",
   "Do not describe the guide to the user. Give them the finished work.",
   "",
@@ -180,6 +194,7 @@ export function marketingPrompt(options: { publishing: boolean; guides?: boolean
   return [
     options.publishing ? INTRODUCTION_WITH_PUBLISHING : INTRODUCTION_WITHOUT_PUBLISHING,
     ...BEFORE_PUBLISHING,
+    ...ASK_THE_TOPIC_FIRST,
     ...(options.guides ? WRITING_GUIDES : []),
     ...(options.publishing ? PUBLISHING_AVAILABLE : publishingUnavailable(reason)),
     ...AFTER_PUBLISHING,
