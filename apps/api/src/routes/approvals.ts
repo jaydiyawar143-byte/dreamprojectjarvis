@@ -65,6 +65,9 @@ function publicApproval(approval: Approval, readerIs: "requester" | "approver") 
   const independent = needsIndependentApproval(approval);
   return {
     ...clientApproval(approval),
+    // The web app names an approval `approvalId`, as the detail route does.
+    // Without it the Approvals page posted to `/approvals/undefined/approve`.
+    approvalId: approval.id,
     needsIndependentApproval: independent,
     // The requester of an Organization's write never approves it; an approver
     // may decide it while it waits. The store enforces both regardless.
