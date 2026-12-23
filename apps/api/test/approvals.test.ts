@@ -1000,3 +1000,13 @@ describe("Google write approvals on the Approvals page", () => {
     expect(ctx.store.rows.get(a.id)!.status).toBe("pending");
   });
 });
+
+// The Approvals page builds its Approve/Reject address from `approvalId`.
+describe("approval list rows", () => {
+  it("name each approval by the id the decision routes take", async () => {
+    const a = seedPending(ctx.store);
+    const list = await call(ctx.router, "GET", "/approvals", tokenA);
+    expect(list.status).toBe(200);
+    expect(list.body.data[0].approvalId).toBe(a.id);
+  });
+});
