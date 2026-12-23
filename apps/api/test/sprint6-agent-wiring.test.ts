@@ -149,6 +149,9 @@ const ALL_REGISTERED_TOOLS = [
   "drive.getFileMetadata",
   "calendar.listUpcomingEvents",
   "calendar.getEvent",
+  // GA4 reads, registered with the other Google reads.
+  "analytics.listProperties",
+  "analytics.runReport",
   // Phase 13 — write PLANNING tools. Registered whenever writes are possible.
   // There is no corresponding execute tool, by design: execution happens only
   // when a human approves the row a plan created.
