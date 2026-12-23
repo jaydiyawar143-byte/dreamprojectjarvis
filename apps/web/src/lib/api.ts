@@ -225,8 +225,21 @@ function asApiResponse<T>(value: unknown): ApiResponse<T> | null {
   if (candidate.success) return value as ApiResponse<T>;
 
   const error = candidate.error as { code?: unknown; message?: unknown } | undefined;
-  if (typeof error?.code !== "string" || typeof error?.message !== "string") return null;
-  return value as ApiResponse<T>;
+  if (typeof error?.code === "string" && typeof error?.message === "string") {
+    return value as ApiResponse<T>;
+  }
+
+  // The Workspace routes answer 403/409/503 with their own task envelope
+  // (`status` and `message`, no `error`). Rejecting it here hid the state the
+  // panels render their "Connect Google" button from.
+  const task = value as { status?: unknown; message?: unknown };
+  if (typeof task.status !== "string" || typeof task.message !== "string") return null;
+  return {
+    success: false,
+    error: { code: task.status.toUpperCase(), message: task.message },
+    data: value as T,
+    timestamp: new Date().toISOString(),
+  };
 }
 
 /**
