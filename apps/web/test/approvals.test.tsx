@@ -103,6 +103,16 @@ describe("ApprovalCard states (31–35)", () => {
     expect(screen.queryByTestId("approve-button")).toBeNull();
   });
 
+  it("shows an approval that already ran as used, not as a conflict", () => {
+    render(
+      <ApprovalCard
+        approval={makeApproval({ status: "consumed", expiresAt: new Date(Date.now() - 1000).toISOString() })}
+      />
+    );
+    expect(screen.getByTestId("approval-card").dataset.state).toBe("used");
+    expect(screen.queryByTestId("approve-button")).toBeNull();
+  });
+
   it("34. expired approval shows expired state and offers no actions", async () => {
     render(
       <ApprovalCard

@@ -141,6 +141,23 @@ const CONTENT_CALENDAR_SIGNALS =
   /(\bcontent\s+calendar\b|\b(post|posts|caption|captions|reel|reels|story|stories|content|draft|drafts)\b[^.!?]{0,40}\b(re)?schedule\b|\b(re)?schedule\b[^.!?]{0,40}\b(post|posts|caption|captions|reel|reels|story|stories|content|draft|drafts)\b|\bcalendar\s+(mein|me|par|pe)\b)/i;
 
 /**
+ * Putting something in the Google calendar, or changing it — "kal 11 baje
+ * event banao", "schedule a meeting tomorrow at 4 pm".
+ *
+ * The time belongs to the EVENT, not to when JARVIS should act. Read as a
+ * schedule it parked the request until that hour, so the meeting's approval
+ * card appeared when the meeting started. The turn goes to the assistant, which
+ * prepares the card now; nothing is written until a person approves it.
+ */
+const CALENDAR_WRITE_SIGNALS = (() => {
+  const noun = "(?:events?|meetings?|appointments?)";
+  const verb =
+    "(?:banao|bana\\s+d[oe]|lagao|laga\\s+d[oe]|rakho|rakh\\s+d[oe]|hatao|hata\\s+d[oe]|create|add|schedule|reschedule|book|set\\s*up|set|cancel|delete|move)";
+  const gap = "[^.!?]{0,60}?";
+  return new RegExp(`\\b${noun}\\b${gap}\\b${verb}\\b|\\b${verb}\\b${gap}\\b${noun}\\b`, "i");
+})();
+
+/**
  * A turn ABOUT the conversation — "summarize our conversation", "check what I
  * asked earlier", "analyze the current conversation and identify the latest
  * test".
@@ -297,6 +314,9 @@ export function detectWorkRequest(message: string, now: Date = new Date()): Work
   //     schedule check on purpose: the time in "schedule the post for
   //     tomorrow at 10" belongs to the post.
   if (CONTENT_CALENDAR_SIGNALS.test(trimmed)) return { type: "NONE" };
+
+  // 2a-ii. The same for a calendar event: its time is not a time to run at.
+  if (CALENDAR_WRITE_SIGNALS.test(trimmed)) return { type: "NONE" };
 
   // 2b. A turn about the conversation belongs to the one component that can
   //     see the conversation. Before PLAN_ONLY on purpose: "summarize our
