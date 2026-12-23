@@ -190,14 +190,15 @@ export const SKILL_CATALOG: readonly SkillDefinition[] = [
   },
   {
     id: "workspace",
-    title: "Email, files and calendar",
+    title: "Email, files, calendar and analytics",
     summary: "Read across your Google Workspace and prepare changes for you to approve.",
-    prefixes: ["gmail.", "drive.", "calendar.", "google.plan."],
+    prefixes: ["gmail.", "drive.", "calendar.", "analytics.", "google.plan."],
     phrases: [
       { requires: "gmail.listUnread", text: "go through your unread mail" },
       { requires: "gmail.search", text: "search your inbox" },
       { requires: "calendar.listUpcomingEvents", text: "tell you what is coming up on your calendar" },
       { requires: "drive.searchFiles", text: "find a file in Drive" },
+      { requires: "analytics.runReport", text: "show which pages of your website get traffic" },
       { requires: "google.plan.gmail.createDraft", text: "draft an email for you to approve before it sends" },
       { requires: "google.plan.calendar.createEvent", text: "prepare a calendar event for your approval" },
     ],

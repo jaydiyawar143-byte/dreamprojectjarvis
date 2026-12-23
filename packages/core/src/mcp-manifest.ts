@@ -49,7 +49,7 @@ export const MCP_LIMITS = Object.freeze({
   servers: 4,
   toolsPerServer: 16,
   /** Every MCP tool joins the general assistant's list, which the model provider caps. */
-  toolsTotal: 31,
+  toolsTotal: 29,
   parametersPerTool: 16,
   descriptionLength: 1024,
   /** Canonical JSON bytes, per schema. */

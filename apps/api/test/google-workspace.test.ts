@@ -924,7 +924,7 @@ describe("no write action exists", () => {
     // without first appearing here.
     for (const action of GOOGLE_TASK_ACTIONS) {
       expect(action).toMatch(
-        /^(gmail\.(listUnread|search|getMessage|getThread)|drive\.(searchFiles|listRecentFiles|getFileMetadata)|calendar\.(listUpcomingEvents|getEvent))$/
+        /^(gmail\.(listUnread|search|getMessage|getThread)|drive\.(searchFiles|listRecentFiles|getFileMetadata)|calendar\.(listUpcomingEvents|getEvent)|analytics\.(listProperties|runReport))$/
       );
     }
   });

@@ -33,7 +33,7 @@ export default function WorkspacePage() {
   const [notice, setNotice] = useState<string | null>(null);
 
   /**
-   * Starts consent, including the three Workspace services.
+   * Starts consent, including the Workspace services and Analytics.
    *
    * The scope set is decided by the SERVER from the service names — this page
    * never composes a consent URL, so it cannot request more access than the
@@ -42,7 +42,7 @@ export default function WorkspacePage() {
    */
   const connect = useCallback(async () => {
     setNotice(null);
-    const result = await connectIntegration("google", ["gmail", "drive", "calendar"]);
+    const result = await connectIntegration("google", ["gmail", "drive", "calendar", "analytics"]);
 
     if (result.success && result.data?.authUrl) {
       window.location.href = result.data.authUrl;
@@ -59,7 +59,7 @@ export default function WorkspacePage() {
     <PageContainer className="flex h-full min-h-0 flex-col">
       <PageHeader
         title="Google Workspace"
-        description="Read-only access to Gmail, Drive and Calendar. JARVIS can answer questions about all three; nothing here can send, modify or delete anything."
+        description="Read-only access to Gmail, Drive, Calendar and Analytics. JARVIS can answer questions about all four; nothing here can send, modify or delete anything."
       />
 
       {notice && (

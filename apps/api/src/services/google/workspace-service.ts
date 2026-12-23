@@ -45,6 +45,7 @@ import {
 } from "@jarvis/core";
 import {
   GmailService,
+  GoogleAnalyticsService,
   GoogleCalendarService,
   GoogleDriveService,
   resolveAccess,
@@ -91,6 +92,7 @@ export interface GoogleWorkspaceDeps {
   gmail?: GmailService;
   drive?: GoogleDriveService;
   calendar?: GoogleCalendarService;
+  analytics?: GoogleAnalyticsService;
   now?: () => Date;
 }
 
@@ -154,11 +156,13 @@ export class GoogleWorkspaceTaskService {
   private readonly gmail: GmailService;
   private readonly drive: GoogleDriveService;
   private readonly calendar: GoogleCalendarService;
+  private readonly analytics: GoogleAnalyticsService;
 
   constructor(private readonly deps: GoogleWorkspaceDeps) {
     this.gmail = deps.gmail ?? new GmailService();
     this.drive = deps.drive ?? new GoogleDriveService();
     this.calendar = deps.calendar ?? new GoogleCalendarService();
+    this.analytics = deps.analytics ?? new GoogleAnalyticsService();
   }
 
   /**
@@ -364,6 +368,20 @@ export class GoogleWorkspaceTaskService {
           stringParam(params, "calendarId") || "primary",
           signal
         );
+
+      case "analytics.listProperties":
+        return this.analytics.listProperties(accessToken, signal);
+
+      case "analytics.runReport":
+        return this.analytics.runReport(
+          accessToken,
+          {
+            propertyId: stringParam(params, "propertyId"),
+            report: stringParam(params, "report") || "pages",
+            days: intParam(params, "days", 7, 365),
+          },
+          signal
+        );
     }
   }
 
@@ -390,6 +408,10 @@ export class GoogleWorkspaceTaskService {
         return count === 0 ? "No events in that window." : `${count} upcoming event(s).`;
       case "calendar.getEvent":
         return "Event retrieved.";
+      case "analytics.listProperties":
+        return count === 0 ? "No Analytics properties on this account." : `${count} Analytics property(ies).`;
+      case "analytics.runReport":
+        return count === 0 ? "No data in that period." : `${count} report row(s).`;
     }
   }
 
@@ -397,7 +419,7 @@ export class GoogleWorkspaceTaskService {
   private countOf(body: unknown): number {
     if (body && typeof body === "object") {
       const record = body as Record<string, unknown>;
-      for (const key of ["messages", "files", "events"]) {
+      for (const key of ["messages", "files", "events", "properties", "rows"]) {
         if (Array.isArray(record[key])) return (record[key] as unknown[]).length;
       }
     }

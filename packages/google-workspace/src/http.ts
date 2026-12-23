@@ -117,7 +117,7 @@ export async function callGoogle<T>(options: GoogleCallOptions): Promise<GoogleC
 }
 
 /** Maps an HTTP status and error body onto the task status union. */
-function classifyFailure<T>(httpStatus: number, body: unknown): GoogleCallOutcome<T> {
+export function classifyFailure<T>(httpStatus: number, body: unknown): GoogleCallOutcome<T> {
   const error = (body as { error?: { message?: string; errors?: Array<{ reason?: string }> } })
     ?.error;
   const reasons = new Set((error?.errors ?? []).map((e) => e.reason).filter(Boolean));

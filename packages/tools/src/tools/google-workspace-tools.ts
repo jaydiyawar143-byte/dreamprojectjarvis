@@ -437,6 +437,62 @@ export class GetCalendarEventTool extends GoogleTaskTool {
 }
 
 // ---------------------------------------------------------------------------
+// Analytics
+// ---------------------------------------------------------------------------
+
+export class ListAnalyticsPropertiesTool extends GoogleTaskTool {
+  constructor(port: GoogleWorkspaceTaskPort) {
+    super(
+      port,
+      "analytics.listProperties",
+      "List Google Analytics properties",
+      [
+        "Lists the Google Analytics 4 properties (websites and apps) the connected account can see, with their numeric ids.",
+        "USE THIS before analytics.runReport when you do not have a property id. If there is more than one, ask the user which website they mean.",
+      ].join(" "),
+      []
+    );
+  }
+
+  async execute(_params: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
+    return this.run("analytics.listProperties", {}, context);
+  }
+}
+
+export class RunAnalyticsReportTool extends GoogleTaskTool {
+  constructor(port: GoogleWorkspaceTaskPort) {
+    super(
+      port,
+      "analytics.runReport",
+      "Read a Google Analytics report",
+      [
+        "Reads one Google Analytics 4 report for a website.",
+        "report 'pages' = which pages get traffic; 'events' = how often each event such as scroll, click or a button event fired; 'sources' = where visitors came from.",
+        "USE THIS for 'aaj website pe kitna traffic aaya', 'kaunsa page sabse zyada dekha gaya', 'traffic kahan se aa raha hai'.",
+        "For 'aaj' / 'today' pass days 1. Obtain the property id from analytics.listProperties, never guess it.",
+      ].join(" "),
+      [
+        { name: "propertyId", type: "string", description: "Numeric GA4 property id.", required: true },
+        { name: "report", type: "string", description: "pages, events or sources. Default pages.", required: false },
+        { name: "days", type: "number", description: "Days including today. Default 7, maximum 365.", required: false },
+      ]
+    );
+  }
+
+  async execute(params: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
+    const propertyId = typeof params.propertyId === "string" ? params.propertyId.trim() : "";
+    if (!propertyId) {
+      return this.failure("I need the property id. List your Analytics properties first.");
+    }
+    return this.run(
+      "analytics.runReport",
+      { propertyId, report: params.report, days: params.days },
+      context
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
 
 export function createGoogleWorkspaceTools(port: GoogleWorkspaceTaskPort): BaseTool[] {
   return [
@@ -449,6 +505,8 @@ export function createGoogleWorkspaceTools(port: GoogleWorkspaceTaskPort): BaseT
     new GetDriveFileMetadataTool(port),
     new ListUpcomingCalendarEventsTool(port),
     new GetCalendarEventTool(port),
+    new ListAnalyticsPropertiesTool(port),
+    new RunAnalyticsReportTool(port),
   ];
 }
 
@@ -463,4 +521,6 @@ export const GOOGLE_WORKSPACE_TOOL_IDS = [
   "drive.getFileMetadata",
   "calendar.listUpcomingEvents",
   "calendar.getEvent",
+  "analytics.listProperties",
+  "analytics.runReport",
 ] as const;

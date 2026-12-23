@@ -149,6 +149,9 @@ const ALL_REGISTERED_TOOLS = [
   "drive.getFileMetadata",
   "calendar.listUpcomingEvents",
   "calendar.getEvent",
+  // GA4 reads, registered with the other Google reads.
+  "analytics.listProperties",
+  "analytics.runReport",
   // Phase 13 — write PLANNING tools. Registered whenever writes are possible.
   // There is no corresponding execute tool, by design: execution happens only
   // when a human approves the row a plan created.
@@ -407,7 +410,7 @@ describe("Sprint 6 — per-agent tool definition filtering", () => {
     // Phase 12 added the Workspace reads to this agent, since anything naming
     // Google may route here. They are separated out so the Ads-specific
     // assertion still means what it did.
-    const workspacePrefixes = ["gmail-", "drive-", "calendar-", "google-plan-"];
+    const workspacePrefixes = ["gmail-", "drive-", "calendar-", "analytics-", "google-plan-"];
     const adsOnly = actingOnly(defs).filter(
       (n) => !workspacePrefixes.some((p) => n.startsWith(p))
     );
