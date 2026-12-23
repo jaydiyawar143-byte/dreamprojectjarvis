@@ -69,12 +69,12 @@ describe("free-brain fallback — opt-in by environment", () => {
   });
 
   it("enables NVIDIA from its key alone, with the free endpoint and model", async () => {
-    createSpy.mockResolvedValue(okResponse("nvidia/llama-3.3-nemotron-super-49b-v1"));
+    createSpy.mockResolvedValue(okResponse("nvidia/nemotron-3-ultra-550b-a55b"));
     const { providers } = createFreeBrainFallbackProviders({ NVIDIA_API_KEY: "nvapi-test" });
 
     expect(providers).toHaveLength(1);
     expect(providers[0]!.id).toBe("nvidia");
-    expect(providers[0]!.defaultModel).toBe("nvidia/llama-3.3-nemotron-super-49b-v1");
+    expect(providers[0]!.defaultModel).toBe("nvidia/nemotron-3-ultra-550b-a55b");
     expect(constructorSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         apiKey: "nvapi-test",
@@ -90,7 +90,7 @@ describe("free-brain fallback — opt-in by environment", () => {
     expect(response.message.content).toBe("hi");
     expect(response.usage).toEqual({ promptTokens: 3, completionTokens: 1, totalTokens: 4 });
     const params = createSpy.mock.calls[0]![0] as Record<string, unknown>;
-    expect(params.model).toBe("nvidia/llama-3.3-nemotron-super-49b-v1");
+    expect(params.model).toBe("nvidia/nemotron-3-ultra-550b-a55b");
     expect(params.tools).toHaveLength(1);
   });
 

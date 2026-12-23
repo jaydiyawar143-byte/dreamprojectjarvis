@@ -391,11 +391,20 @@ export function checkProductionConfig(
   // R-21 — every conversation goes through OpenAI. Development may run without
   // the key and answers chat with AI_PROVIDER_NOT_CONFIGURED; production must
   // refuse to start instead, by name, before anything is wired.
+  // A hosted deployment where every user brings their own key may run with
+  // none of its own. It must say so, and must be able to store those keys.
   if (!isOpenAIConfigured(env)) {
-    problems.push({
-      field: "OPENAI_API_KEY",
-      problem: "is required in production",
-    });
+    if (env.JARVIS_USER_AI_KEYS !== "true") {
+      problems.push({
+        field: "OPENAI_API_KEY",
+        problem: "is required in production",
+      });
+    } else if (!env.JARVIS_ENCRYPTION_KEY?.trim()) {
+      problems.push({
+        field: "JARVIS_ENCRYPTION_KEY",
+        problem: "is required when users bring their own AI keys",
+      });
+    }
   } else if (PUBLISHED_OPENAI_KEYS.includes(env.OPENAI_API_KEY!.trim())) {
     problems.push({
       field: "OPENAI_API_KEY",

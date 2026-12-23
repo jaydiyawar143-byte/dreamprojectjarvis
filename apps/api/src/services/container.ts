@@ -44,6 +44,7 @@ import {
   createFreeBrainFallbackProviders,
 } from "@jarvis/ai-openai";
 import { isOpenAIConfigured } from "@jarvis/config";
+import { AIKeyService, UserAIProvider } from "./ai-keys/ai-key-service.js";
 import {
   ToolExecutor,
   exposeToolExecutionId,
@@ -240,7 +241,7 @@ import { createMarketingSkillsReader } from "./marketing/marketing-skills.js";
 import { googleAdsReportSource } from "./marketing/google-ads-source.js";
 import { MarketingPublishFlow } from "./marketing/publish-flow.js";
 import { AtomicRateLimiter, RATE_LIMIT_NAMESPACES } from "./rate-limiter.js";
-import { buildIntegrationCommandService } from "./integrations/build.js";
+import { buildAIKeyStore, buildIntegrationCommandService } from "./integrations/build.js";
 import {
   DeploymentN8nConnectionProvider,
   N8nDiscoveryService,
@@ -279,6 +280,8 @@ import { libraryInstanceKey, n8nEntryIdOfRef, AUTOMATION_LIBRARY_PROVIDER, type 
 import { AutomationLibraryService, LIBRARY_SYNC_BUDGETS } from "./automation-library/library-service.js";
 
 export interface Container {
+  /** Users' own AI keys. Null without JARVIS_ENCRYPTION_KEY. */
+  aiKeys: AIKeyService | null;
   tokenService: TokenService;
   authService: AuthManager;
   orchestrator: IOrchestrator;
@@ -1795,10 +1798,15 @@ export function getContainer(options?: {
     ...(openAIConfigured ? [new OpenAIAdapter()] : []),
     ...freeBrain.providers,
   ];
-  const adapter: IAIProvider =
+  const serverAdapter: IAIProvider =
     chain.length > 0
       ? new FallbackAIProvider(chain, {}, { onEvent: logProviderChainEvent })
       : new NotConfiguredAIProvider();
+  // A user's own key, saved from the dashboard, is used for their requests
+  // instead of the deployment's provider.
+  const aiKeyStore = buildAIKeyStore(prisma);
+  const aiKeys = aiKeyStore ? new AIKeyService(aiKeyStore, chain.length > 0) : null;
+  const adapter: IAIProvider = aiKeys ? new UserAIProvider(serverAdapter, aiKeys) : serverAdapter;
   // Self-knowledge can now name the model that will actually answer.
   providerRef.current = adapter;
   if (chain.length === 0) {
@@ -2891,7 +2899,8 @@ export function getContainer(options?: {
     memoryStore,
     embeddingProvider,
     memoryExtractor,
-    titleProvider: openAIConfigured ? adapter : null,
+    aiKeys,
+    titleProvider: openAIConfigured || aiKeys ? adapter : null,
     // S7.2 L5 — the chat route's memory commands read it through a narrow port.
     memoryManagement,
     // Phase 14 — projects, the correction check and the retention sweep.

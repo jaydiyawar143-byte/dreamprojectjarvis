@@ -1,5 +1,6 @@
 import type { Request, Response, NextFunction } from "express";
 import type { AuthContext, ITokenService } from "@jarvis/core";
+import { runAsUser } from "../services/ai-keys/request-user.js";
 
 export interface AuthenticatedRequest extends Request {
   auth?: AuthContext;
@@ -53,6 +54,7 @@ export function createAuthMiddleware(tokenService: ITokenService) {
       email: payload.email,
     };
 
-    next();
+    // The rest of this request runs as this user (their own AI key).
+    runAsUser(payload.userId, () => next());
   };
 }

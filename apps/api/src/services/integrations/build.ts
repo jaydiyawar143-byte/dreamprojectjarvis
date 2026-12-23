@@ -50,6 +50,7 @@ import {
   type TestBudgetPort,
 } from "./command-service.js";
 import { createConfirmationService } from "./confirmations.js";
+import type { AIKeyStore, UserAIKey } from "../ai-keys/ai-key-service.js";
 
 export interface BuildInput {
   prisma: PrismaClient;
@@ -218,4 +219,29 @@ export function buildIntegrationCommandService(
     ...(input.executor ? { executor: input.executor } : {}),
     ...(input.mcp ? { mcp: input.mcp } : {}),
   });
+}
+
+/**
+ * Each user's own AI key, sealed here like every other stored secret. Null
+ * without an encryption key: there is no plaintext fallback.
+ */
+export function buildAIKeyStore(prisma: PrismaClient): AIKeyStore | null {
+  if (!process.env.JARVIS_ENCRYPTION_KEY) return null;
+  const encryption = EncryptionService.fromEnv();
+  const repo = new PrismaCredentialRepository(prisma);
+  const PROVIDER = "ai-brain";
+  return {
+    async read(userId) {
+      const envelope = await repo.get(userId, PROVIDER);
+      // A row that will not decrypt throws: it must not read as "no key",
+      // which would move the user onto the deployment's account.
+      return envelope ? (JSON.parse(encryption.decrypt(envelope)) as UserAIKey) : null;
+    },
+    async write(userId, value) {
+      await repo.put(userId, PROVIDER, encryption.encrypt(JSON.stringify(value)));
+    },
+    async remove(userId) {
+      await repo.remove(userId, PROVIDER);
+    },
+  };
 }
