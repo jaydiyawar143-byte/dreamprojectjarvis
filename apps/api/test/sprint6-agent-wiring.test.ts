@@ -410,7 +410,7 @@ describe("Sprint 6 — per-agent tool definition filtering", () => {
     // Phase 12 added the Workspace reads to this agent, since anything naming
     // Google may route here. They are separated out so the Ads-specific
     // assertion still means what it did.
-    const workspacePrefixes = ["gmail-", "drive-", "calendar-", "google-plan-"];
+    const workspacePrefixes = ["gmail-", "drive-", "calendar-", "analytics-", "google-plan-"];
     const adsOnly = actingOnly(defs).filter(
       (n) => !workspacePrefixes.some((p) => n.startsWith(p))
     );
