@@ -23,7 +23,7 @@ export const AI_KEY_PROVIDERS = {
   nvidia: {
     name: "NVIDIA",
     baseURL: "https://integrate.api.nvidia.com/v1",
-    defaultModel: "nvidia/llama-3.3-nemotron-super-49b-v1",
+    defaultModel: "nvidia/nemotron-3-ultra-550b-a55b",
   },
   openai: {
     name: "OpenAI",

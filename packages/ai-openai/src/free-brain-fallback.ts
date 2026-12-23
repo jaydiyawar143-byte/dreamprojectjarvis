@@ -31,7 +31,7 @@ export interface FreeBrainFallbackResult {
 }
 
 const NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1";
-const NVIDIA_DEFAULT_MODEL = "nvidia/llama-3.3-nemotron-super-49b-v1";
+const NVIDIA_DEFAULT_MODEL = "nvidia/nemotron-3-ultra-550b-a55b";
 const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 const OPENROUTER_DEFAULT_MODEL = "meta-llama/llama-3.3-70b-instruct:free";
 const OLLAMA_BASE_URL = "http://localhost:11434/v1";
