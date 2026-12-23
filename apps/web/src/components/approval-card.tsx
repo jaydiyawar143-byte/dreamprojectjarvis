@@ -46,6 +46,7 @@ export type ApprovalUiState =
   | "approved"
   | "rejected"
   | "conflict"
+  | "used"
   | "expired"
   | "error";
 
@@ -111,10 +112,10 @@ export function ApprovalCard({
   const effectiveStatus: ApprovalUiState =
     ui !== "idle"
       ? ui
-      : approval.status === "expired" || new Date(approval.expiresAt) <= new Date()
-        ? "expired"
-        : approval.status === "consumed"
-          ? "conflict"
+      : approval.status === "consumed"
+        ? "used"
+        : approval.status === "expired" || new Date(approval.expiresAt) <= new Date()
+          ? "expired"
           : approval.status === "rejected"
             ? "rejected"
             : approval.status === "approved"
@@ -161,6 +162,7 @@ export function ApprovalCard({
     effectiveStatus === "approved" ||
     effectiveStatus === "rejected" ||
     effectiveStatus === "conflict" ||
+    effectiveStatus === "used" ||
     effectiveStatus === "expired";
 
   return (

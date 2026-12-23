@@ -59,7 +59,7 @@ export default function WorkspacePage() {
     <PageContainer className="flex h-full min-h-0 flex-col">
       <PageHeader
         title="Google Workspace"
-        description="Read-only access to Gmail, Drive, Calendar and Analytics. JARVIS can answer questions about all four; nothing here can send, modify or delete anything."
+        description="Gmail, Drive, Calendar and Analytics. This page only reads. A change you ask JARVIS for, such as a new event or a draft, waits for your approval before it happens."
       />
 
       {notice && (
