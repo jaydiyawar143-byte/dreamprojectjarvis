@@ -36,7 +36,7 @@ single service instance and asserting both arms arrive there.
 
 | ID | Name | Configured by | Connection test |
 |---|---|---|---|
-| `google` | Google (Ads, Gmail, Drive, Calendar, YouTube, Sheets, Docs) | OAuth consent (stored Ads fields are reference only — see below) | Reads the stored connection and its expiry |
+| `google` | Google (Ads, Gmail, Drive, Calendar, Analytics, YouTube, Sheets, Docs) | OAuth consent (stored Ads fields are reference only — see below) | Reads the stored connection and its expiry |
 | `google-maps` | Google Maps Platform | Server environment | Real geocode through the usage guard |
 | `meta` | Meta Ads | The server's environment. Credentials saved through the form are stored and testable, but **not used by the tools** | `GET /me/adaccounts` via Graph API |
 | `whatsapp` | WhatsApp Business Cloud API | Server environment | Reads the phone number's own metadata |
@@ -224,6 +224,7 @@ may grant fewer than were asked for.
 |---|---|---|---|
 | Ads | `auth/adwords` | — (Google publishes one scope; read-only enforced on our side) | **Yes** |
 | Gmail | `auth/gmail.readonly` | `auth/gmail.send` | Not yet |
+| Analytics | `auth/analytics.readonly` (needs the Analytics Admin and Data APIs enabled) | none | GA4 property list and reports |
 | Drive | `auth/drive.readonly` | `auth/drive.file` | Not yet |
 | Calendar | `auth/calendar.readonly` | `auth/calendar.events` | Not yet |
 | YouTube | `auth/youtube.readonly`, `auth/yt-analytics.readonly` | `auth/youtube.upload` | Not yet |

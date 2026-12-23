@@ -21,7 +21,7 @@
 // ---------------------------------------------------------------------------
 
 /** Which provider answered. Always reported, never inferred by the caller. */
-export type GoogleTaskSource = "gmail" | "drive" | "calendar";
+export type GoogleTaskSource = "gmail" | "drive" | "calendar" | "analytics";
 
 /**
  * The outcome of a task, as a closed set.
@@ -227,6 +227,8 @@ export const GOOGLE_TASK_ACTIONS = [
   "drive.getFileMetadata",
   "calendar.listUpcomingEvents",
   "calendar.getEvent",
+  "analytics.listProperties",
+  "analytics.runReport",
 ] as const;
 
 export type GoogleTaskAction = (typeof GOOGLE_TASK_ACTIONS)[number];
@@ -236,7 +238,7 @@ export function isGoogleTaskAction(value: unknown): value is GoogleTaskAction {
 }
 
 /** Which Google service each action needs a granted scope for. */
-export const ACTION_SERVICE: Record<GoogleTaskAction, "gmail" | "drive" | "calendar"> = {
+export const ACTION_SERVICE: Record<GoogleTaskAction, "gmail" | "drive" | "calendar" | "analytics"> = {
   "gmail.listUnread": "gmail",
   "gmail.search": "gmail",
   "gmail.getMessage": "gmail",
@@ -246,4 +248,6 @@ export const ACTION_SERVICE: Record<GoogleTaskAction, "gmail" | "drive" | "calen
   "drive.getFileMetadata": "drive",
   "calendar.listUpcomingEvents": "calendar",
   "calendar.getEvent": "calendar",
+  "analytics.listProperties": "analytics",
+  "analytics.runReport": "analytics",
 };

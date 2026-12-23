@@ -134,7 +134,7 @@ export interface CapabilityView {
    * does. Lets a reader keep Gmail, Drive, Calendar and Ads apart instead of
    * folding them into one "Google" line.
    */
-  service?: "gmail" | "drive" | "calendar" | "ads";
+  service?: "gmail" | "drive" | "calendar" | "analytics" | "ads";
 
   /**
    * Why it is not usable, in plain English. Null when it IS usable.

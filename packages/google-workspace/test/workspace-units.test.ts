@@ -10,7 +10,7 @@
 // ---------------------------------------------------------------------------
 
 import { describe, it, expect, vi } from "vitest";
-import { buildSearchQuery, buildUrl, callGoogle } from "../src/index.js";
+import { buildSearchQuery, buildUrl, callGoogle, GoogleAnalyticsService } from "../src/index.js";
 
 // ---------------------------------------------------------------------------
 
@@ -280,5 +280,41 @@ describe("callGoogle error classification", () => {
 
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.status).toBe("provider_error");
+  });
+});
+
+// ---------------------------------------------------------------------------
+
+describe("GoogleAnalyticsService", () => {
+  const reply = (body: unknown, status = 200) =>
+    vi.fn(async () => new Response(JSON.stringify(body), { status }));
+
+  it("asks for one fixed report and names each value", async () => {
+    const fetchImpl = reply({ rows: [{ dimensionValues: [{ value: "/pricing" }], metricValues: [{ value: "12" }, { value: "7" }] }] });
+    const service = new GoogleAnalyticsService({ fetchImpl });
+
+    const result = await service.runReport("token", { propertyId: "123", report: "pages", days: 1 });
+
+    expect(result).toMatchObject({ ok: true, body: { rows: [{ pagePath: "/pricing", screenPageViews: "12", activeUsers: "7" }] } });
+    const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("https://analyticsdata.googleapis.com/v1beta/properties/123:runReport");
+    expect(JSON.parse(String(init.body)).dateRanges).toEqual([{ startDate: "today", endDate: "today" }]);
+  });
+
+  it("sends nothing for a property id that is not a number, or an unknown report", async () => {
+    const fetchImpl = reply({});
+    const service = new GoogleAnalyticsService({ fetchImpl });
+
+    expect((await service.runReport("token", { propertyId: "1/../2", report: "pages", days: 7 })).ok).toBe(false);
+    expect((await service.runReport("token", { propertyId: "1", report: "toString", days: 7 })).ok).toBe(false);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("reports a revoked grant as needing re-authorization", async () => {
+    const service = new GoogleAnalyticsService({ fetchImpl: reply({}, 401) });
+
+    const result = await service.runReport("token", { propertyId: "1", report: "events", days: 7 });
+
+    expect(result).toMatchObject({ ok: false, status: "needs_reauth" });
   });
 });

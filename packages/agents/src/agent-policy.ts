@@ -159,6 +159,8 @@ export const GOOGLE_WORKSPACE_TOOLS = [
   "drive.getFileMetadata",
   "calendar.listUpcomingEvents",
   "calendar.getEvent",
+  "analytics.listProperties",
+  "analytics.runReport",
 ] as const;
 
 /**
@@ -528,6 +530,9 @@ const ANALYTICS_POLICY = policy({
   allowedTools: [
     ...META_READ_TOOLS,
     ...GOOGLE_READ_TOOLS,
+    // GA4 reads: "analytics" and "trend" questions route here.
+    "analytics.listProperties",
+    "analytics.runReport",
     ...ANALYSIS_TOOLS,
     ...INTEGRATION_READ_TOOLS,
     ...CAPABILITY_TOOLS,

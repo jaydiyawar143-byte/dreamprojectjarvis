@@ -37,6 +37,7 @@ export type GoogleServiceId =
   | "gmail"
   | "drive"
   | "calendar"
+  | "analytics"
   | "youtube"
   | "sheets"
   | "docs";
@@ -160,6 +161,14 @@ export const GOOGLE_SERVICES: readonly GoogleServiceSpec[] = [
     description: "Read events and availability.",
     readScopes: ["https://www.googleapis.com/auth/calendar.readonly"],
     writeScopes: ["https://www.googleapis.com/auth/calendar.events"],
+    implemented: true,
+  },
+  {
+    id: "analytics",
+    label: "Google Analytics",
+    description: "Read GA4 traffic, page and event reports.",
+    readScopes: ["https://www.googleapis.com/auth/analytics.readonly"],
+    writeScopes: [],
     implemented: true,
   },
   {

@@ -67,11 +67,12 @@ describe("the MCP grant", () => {
       // Phase 1F/1G — plus `tasks.create` and `tasks.update`, the to-do writes, general assistant only.
       // Proposals — plus proposal.list, proposal.get and proposal.create.
       // Plus `trading.analyze` and Reliability Fix 01's `web.research`.
-      "conversational-assistant": 74 + 15 + 2 + 1 + 3 + 1 + 1 + MCP_READ_TOOLS.length,
+      // GA4 — the two Analytics reads: general, Google Ads and analytics agents.
+      "conversational-assistant": 74 + 15 + 2 + 1 + 3 + 1 + 1 + 2 + MCP_READ_TOOLS.length,
       "meta-ads-agent": 27,
-      "google-ads-agent": 40,
+      "google-ads-agent": 40 + 2,
       "knowledge-agent": 5,
-      "analytics-agent": 22,
+      "analytics-agent": 22 + 2,
       // Phase 18.2 — plus the three workflow library tools; 18.3B inspect and propose;
       // 18.4 match and the four draft tools.
       // n8n B.3 — plus the eight workflow access tools.

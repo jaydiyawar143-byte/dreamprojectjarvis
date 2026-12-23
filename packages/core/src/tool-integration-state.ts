@@ -80,6 +80,8 @@ export const INTEGRATION_STATE_GATED_TOOLS: Readonly<Record<string, IntegrationI
   "drive.getFileMetadata": "google",
   "calendar.listUpcomingEvents": "google",
   "calendar.getEvent": "google",
+  "analytics.listProperties": "google",
+  "analytics.runReport": "google",
   "google.plan.gmail.createDraft": "google",
   "google.plan.gmail.updateDraft": "google",
   "google.plan.gmail.sendDraft": "google",

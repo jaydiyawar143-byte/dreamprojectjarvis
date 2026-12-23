@@ -75,7 +75,7 @@ export interface AccessDeps {
  */
 export async function resolveAccess(
   userId: string,
-  service: "gmail" | "drive" | "calendar",
+  service: "gmail" | "drive" | "calendar" | "analytics",
   deps: AccessDeps,
   /**
    * Which scopes to require, overriding the service's READ scopes.

@@ -204,7 +204,7 @@ function permissionGap(
  */
 function googleServiceGap(
   integration: IntegrationView | undefined,
-  service: "gmail" | "drive" | "calendar" | "ads",
+  service: "gmail" | "drive" | "calendar" | "analytics" | "ads",
   /**
    * Which access level the capability needs.
    *

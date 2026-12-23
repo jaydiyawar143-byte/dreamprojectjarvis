@@ -233,6 +233,8 @@ describe("Sprint 6.1 — agent architecture", () => {
             t.startsWith("gmail.") ||
             t.startsWith("drive.") ||
             t.startsWith("calendar.") ||
+            // GA4 reads are Google reads too.
+            t.startsWith("analytics.") ||
             t.startsWith("integration.") ||
             t.startsWith("capabilities.") ||
             t === "self.describe"

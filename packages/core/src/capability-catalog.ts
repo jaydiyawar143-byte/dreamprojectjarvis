@@ -26,7 +26,7 @@ export interface CapabilityMetadata {
   /** The integration whose connection gates it, or null when nothing does. */
   integration: string | null;
   /** The Google sub-service whose granted scope additionally gates it. */
-  googleService?: "gmail" | "drive" | "calendar" | "ads";
+  googleService?: "gmail" | "drive" | "calendar" | "analytics" | "ads";
 }
 
 /**
@@ -50,7 +50,7 @@ const PREFIX_RULES: Array<{
    * capability report has to gate on the granted scope for the specific
    * service, not on the integration as a whole.
    */
-  googleService?: "gmail" | "drive" | "calendar" | "ads";
+  googleService?: "gmail" | "drive" | "calendar" | "analytics" | "ads";
 }> = [
   { prefix: "integration.", group: "system", integration: null },
   // S8.4 — reviewed MCP tools: ungated reads, filed with JARVIS's own system tools.
@@ -66,6 +66,7 @@ const PREFIX_RULES: Array<{
   { prefix: "gmail.", group: "google", integration: "google", googleService: "gmail" },
   { prefix: "drive.", group: "google", integration: "google", googleService: "drive" },
   { prefix: "calendar.", group: "google", integration: "google", googleService: "calendar" },
+  { prefix: "analytics.", group: "google", integration: "google", googleService: "analytics" },
   { prefix: "meta.", group: "advertising", integration: "meta" },
   { prefix: "google.", group: "google", integration: "google", googleService: "ads" },
   { prefix: "maps.", group: "maps", integration: "google-maps" },
@@ -207,6 +208,8 @@ const LABEL_OVERRIDES: Record<string, string> = {
   "drive.getFileMetadata": "Get Drive file details",
   "calendar.listUpcomingEvents": "List upcoming calendar events",
   "calendar.getEvent": "Get calendar event details",
+  "analytics.listProperties": "List Google Analytics properties",
+  "analytics.runReport": "Read a Google Analytics report",
   // Phase 13 — every label says PREPARE or REQUEST, never the bare verb. A
   // capability list reading "Send an email" would imply JARVIS can send one on
   // request; it cannot, and the label is where that is first communicated.
@@ -246,7 +249,7 @@ const LABEL_OVERRIDES: Record<string, string> = {
 export function groupForToolId(toolId: string): {
   group: CapabilityGroup;
   integration: string | null;
-  googleService?: "gmail" | "drive" | "calendar" | "ads";
+  googleService?: "gmail" | "drive" | "calendar" | "analytics" | "ads";
 } {
   const match = [...PREFIX_RULES]
     .sort((a, b) => b.prefix.length - a.prefix.length)

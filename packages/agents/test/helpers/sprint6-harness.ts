@@ -235,6 +235,8 @@ export function productionLikeTools(): ITool[] {
     read("drive.getFileMetadata"),
     read("calendar.listUpcomingEvents"),
     read("calendar.getEvent"),
+    read("analytics.listProperties"),
+    read("analytics.runReport"),
     // Phase 13 — write PLANNING. LOW_IMPACT and unapproved at the tool layer,
     // because planning writes nothing outside JARVIS: it creates a pending
     // approval row and stops. Execution is not a tool at all.

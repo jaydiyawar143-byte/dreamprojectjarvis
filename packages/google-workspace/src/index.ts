@@ -23,6 +23,13 @@ export {
   type DriveServiceDeps,
 } from "./drive.js";
 export { GoogleCalendarService, type CalendarServiceDeps } from "./calendar.js";
+export {
+  GoogleAnalyticsService,
+  type AnalyticsProperty,
+  type AnalyticsReport,
+  type AnalyticsReportKind,
+  type AnalyticsServiceDeps,
+} from "./analytics.js";
 
 // ---------------------------------------------------------------------------
 // Phase 13 — approval-gated WRITES.
