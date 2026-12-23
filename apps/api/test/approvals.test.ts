@@ -376,6 +376,8 @@ function seedPending(
   overrides?: Partial<Pick<Approval, "userId" | "toolId">> & {
     params?: Record<string, unknown>;
     ttlMs?: number;
+    /** For a row whose hash is not simply that of its params. */
+    paramsHash?: string;
   }
 ): Approval {
   const params =
@@ -393,7 +395,7 @@ function seedPending(
     toolId: overrides?.toolId ?? "meta.campaign.create",
     action: "execute",
     params,
-    paramsHash: computeParamsHash(params),
+    paramsHash: overrides?.paramsHash ?? computeParamsHash(params),
     expiresAt: new Date(
       Date.now() + (overrides?.ttlMs ?? APPROVAL_TTL_MS)
     ).toISOString(),
@@ -967,5 +969,34 @@ describe("Phase 19.6 — desktop approvals on the Approvals page", () => {
     const r = await call(draining.router, "POST", `/${a.id}/approve`, tok);
     expect(r.status).toBe(503);
     expect(draining.store.rows.get(a.id)!.status).toBe("pending");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Google writes: the stored params are the reviewed plan, and no registry tool
+// carries the action id. They must still be approvable — and only intact.
+// ---------------------------------------------------------------------------
+describe("Google write approvals on the Approvals page", () => {
+  const params = { summary: "Jarvis Test", start: "2026-12-24T11:00:00+05:30" };
+  const paramsHash = computeParamsHash({ __action: "calendar.createEvent", ...params });
+  const plan = { action: "calendar.createEvent", params, payloadHash: paramsHash };
+
+  it("approves an intact calendar plan", async () => {
+    const a = seedPending(ctx.store, { toolId: "calendar.createEvent", params: plan, paramsHash });
+    const r = await call(ctx.router, "POST", `/${a.id}/approve`, tokenA);
+    expect(r.status).toBe(200);
+    expect(ctx.store.rows.get(a.id)!.status).toBe("approved");
+  });
+
+  it("refuses a plan whose parameters changed after it was hashed", async () => {
+    const a = seedPending(ctx.store, {
+      toolId: "calendar.createEvent",
+      params: { ...plan, params: { ...params, summary: "Something else" } },
+      paramsHash,
+    });
+    const r = await call(ctx.router, "POST", `/${a.id}/approve`, tokenA);
+    expect(r.status).toBe(409);
+    expect(r.body.error.code).toBe("APPROVAL_PARAMS_MISMATCH");
+    expect(ctx.store.rows.get(a.id)!.status).toBe("pending");
   });
 });

@@ -34,6 +34,7 @@ import {
 } from "../services/rate-limiter.js";
 import {
   computeParamsHash,
+  isGoogleWriteAction,
   isDesktopCommandAction,
   needsIndependentApproval,
   parseComputerControlRequest,
@@ -93,6 +94,15 @@ function fail(
 /** cuid-ish shape guard: rejects malformed ids without leaking existence. */
 function isValidApprovalId(id: unknown): id is string {
   return typeof id === "string" && /^[a-zA-Z0-9_-]{8,64}$/.test(id);
+}
+
+/** The parameters inside a Google write's stored plan, or null if it is not that action's plan. */
+function googlePlanParams(approval: Approval): Record<string, unknown> | null {
+  const { action, params } = approval.params;
+  if (action !== approval.toolId) return null;
+  return params && typeof params === "object" && !Array.isArray(params)
+    ? (params as Record<string, unknown>)
+    : null;
 }
 
 export function createApprovalsRouter(container: Container): Router {
@@ -369,7 +379,13 @@ export function createApprovalsRouter(container: Container): Router {
     }
 
     // Integrity: stored hash must match a recomputation over durable params.
-    const recomputed = computeParamsHash(approval.params);
+    // A Google write stores its whole reviewed plan as `params` and hashes the
+    // action with the plan's own parameters — the hash execution consumes.
+    const googleWrite = isGoogleWriteAction(approval.toolId);
+    const planned = googleWrite ? googlePlanParams(approval) : null;
+    const recomputed = googleWrite
+      ? planned && computeParamsHash({ __action: approval.toolId, ...planned })
+      : computeParamsHash(approval.params);
     if (!approval.paramsHash || approval.paramsHash !== recomputed) {
       await auditAttempt("rejected", {
         toolId: approval.toolId,
@@ -385,9 +401,11 @@ export function createApprovalsRouter(container: Container): Router {
     // asks for those), so every desktop approval is held to the desktop contract.
     const desktop = isDesktopCommandAction(approval.toolId);
     const tool = desktop ? undefined : container.toolRegistry.get(approval.toolId);
+    // A Google write has no registry tool under its action id either (the model
+    // only ever gets the `google.plan.*` planners); its plan was checked above.
     const valid = desktop
       ? parseComputerControlRequest({ ...approval.params, action: approval.toolId }).ok
-      : !!tool && tool.validate(approval.params);
+      : googleWrite || (!!tool && tool.validate(approval.params));
     if (!valid) {
       await auditAttempt("rejected", {
         toolId: approval.toolId,
