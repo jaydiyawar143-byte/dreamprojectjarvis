@@ -3042,10 +3042,12 @@ export interface CalendarListResult {
 async function workspaceRequest<T>(path: string): Promise<GoogleTaskResult<T>> {
   const raw = await request<GoogleTaskResult<T>>(path);
 
-  // `request` wraps in its own ApiResponse. When the HTTP layer itself failed
-  // (no network), synthesise a provider_error so callers have one shape.
-  if (raw.success && raw.data) return raw.data;
+  // A readable 2xx body IS the task envelope: `request` returns it unwrapped.
+  // Taking `.data` from it would hand the panels the payload with no status.
+  if ("status" in raw) return raw as unknown as GoogleTaskResult<T>;
 
+  // Otherwise the envelope is under `data` (a non-2xx), or the HTTP layer itself
+  // failed, and a provider_error is synthesised so callers have one shape.
   const body = (raw as { data?: GoogleTaskResult<T> }).data;
   if (body && typeof body === "object" && "status" in body) return body;
 

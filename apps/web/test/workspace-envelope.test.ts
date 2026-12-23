@@ -14,4 +14,11 @@ describe("Workspace task envelope on a non-2xx", () => {
 
     await expect(listUnreadGmail()).resolves.toEqual(body);
   });
+
+  it("keeps the status and payload of a successful read", async () => {
+    const body = { success: true, source: "gmail", status: "ok", data: { messages: [] } };
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(body), { status: 200 })));
+
+    await expect(listUnreadGmail()).resolves.toEqual(body);
+  });
 });
