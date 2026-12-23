@@ -11,11 +11,13 @@
 
 import type { ReactNode } from "react";
 import { RequireAuth } from "@/components/require-auth";
+import { AISetupRedirect } from "@/components/ai-setup-redirect";
 import { DashboardShell } from "@/components/dashboard/dashboard-shell";
 
 export default function DashboardLayout({ children }: { children: ReactNode }) {
   return (
     <RequireAuth>
+      <AISetupRedirect />
       <DashboardShell fullscreen>{children}</DashboardShell>
     </RequireAuth>
   );

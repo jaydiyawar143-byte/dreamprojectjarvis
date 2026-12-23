@@ -37,6 +37,7 @@ import {
 } from "@jarvis/google-ads";
 import { resolveAccess } from "@jarvis/google-workspace";
 import { createAuthMiddleware } from "./middleware/auth.js";
+import { createAiKeyRouter } from "./routes/ai-key.js";
 import { IntegrationHealthService } from "./services/health/health-service.js";
 import { checkGoogleHealth } from "./services/health/google-health-check.js";
 import { createWhatsAppRouter } from "./routes/whatsapp.js";
@@ -290,6 +291,7 @@ app.use(
 }
 
 app.use("/api/v1/auth", createAuthRouter(container.authService, container.tokenService));
+app.use("/api/v1/ai-key", createAiKeyRouter(container));
 app.use("/api/v1/chat", createChatRouter({ ...container, log: operationalLog }));
 app.use("/api/v1/conversations", createConversationsRouter(container));
 // Core V1 — the first persistent work primitive. Records work; runs none.

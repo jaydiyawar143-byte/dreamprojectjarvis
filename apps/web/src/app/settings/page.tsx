@@ -52,6 +52,12 @@ export default function SettingsPage() {
       />
 
       <div className="grid gap-4">
+        <Panel title="AI key" description="The model JARVIS answers you with">
+          <Link href="/setup" className="text-sm text-sys-text underline">
+            Add or change your NVIDIA / OpenAI key
+          </Link>
+        </Panel>
+
         <Panel title="Profile" description="Read from your session">
           {user ? (
             <>

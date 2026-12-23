@@ -3734,3 +3734,27 @@ export function listProposals(): Promise<ApiResponse<{ proposals: ProposalSummar
 export function getProposal(id: string): Promise<ApiResponse<{ proposal: ProposalDetail }>> {
   return request(`/proposals/${encodeURIComponent(id)}`);
 }
+
+// The user's own AI key (the Setup page). The key is sent once and never read back.
+export interface AIKeyStatus {
+  configured: boolean;
+  provider: "nvidia" | "openai" | null;
+  model: string | null;
+  serverProvider: boolean;
+}
+
+export async function getAIKeyStatus(): Promise<ApiResponse<AIKeyStatus>> {
+  return request("/ai-key");
+}
+
+export async function saveAIKey(input: {
+  provider: "nvidia" | "openai";
+  apiKey: string;
+  model?: string;
+}): Promise<ApiResponse<AIKeyStatus>> {
+  return request("/ai-key", { method: "PUT", body: JSON.stringify(input) });
+}
+
+export async function removeAIKey(): Promise<ApiResponse<AIKeyStatus>> {
+  return request("/ai-key", { method: "DELETE" });
+}
