@@ -466,20 +466,30 @@ export class RunAnalyticsReportTool extends GoogleTaskTool {
       "analytics.runReport",
       "Read a Google Analytics report",
       [
-        "Reads one Google Analytics 4 report for a website.",
-        "report 'pages' = which pages get traffic; 'events' = how often each event such as scroll, click or a button event fired; 'sources' = where visitors came from.",
-        "USE THIS for 'aaj website pe kitna traffic aaya', 'kaunsa page sabse zyada dekha gaya', 'traffic kahan se aa raha hai'.",
-        "For 'aaj' / 'today' pass days 1. Obtain the property id from analytics.listProperties, never guess it.",
+        "Reads Google Analytics 4 traffic.",
+        "report 'summary' = total visits, users and page views compared with the period before, for one client by name or for all of them. No property id is needed.",
+        "USE 'summary' for 'XYZ client ka traffic', 'aaj website pe kitna traffic aaya', 'sab clients ka traffic batao', 'traffic badha ya ghata': pass the client's or website's name as 'client' as the user said it, and leave it out for all.",
+        "If availableNames comes back, the name matched nothing: show those names and ask which one. Mention anything listed in 'failed' or 'omitted'.",
+        "The other reports are for ONE website and need propertyId from analytics.listProperties, never guessed: 'pages' = which pages get traffic; 'events' = how often each event such as scroll or click fired; 'sources' = where visitors came from.",
+        "For 'aaj' / 'today' pass days 1.",
       ].join(" "),
       [
-        { name: "propertyId", type: "string", description: "Numeric GA4 property id.", required: true },
-        { name: "report", type: "string", description: "pages, events or sources. Default pages.", required: false },
-        { name: "days", type: "number", description: "Days including today. Default 7, maximum 365.", required: false },
+        { name: "report", type: "string", description: "summary, pages, events or sources. Default pages.", required: false },
+        { name: "client", type: "string", description: "For summary: client or website name. Omit for all.", required: false },
+        { name: "propertyId", type: "string", description: "Numeric GA4 property id. Not used by summary.", required: false },
+        { name: "days", type: "number", description: "Days including today. Default 7, maximum 365 (180 for summary).", required: false },
       ]
     );
   }
 
   async execute(params: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
+    if (params.report === "summary") {
+      return this.run(
+        "analytics.runReport",
+        { report: "summary", client: params.client, days: params.days },
+        context
+      );
+    }
     const propertyId = typeof params.propertyId === "string" ? params.propertyId.trim() : "";
     if (!propertyId) {
       return this.failure("I need the property id. List your Analytics properties first.");

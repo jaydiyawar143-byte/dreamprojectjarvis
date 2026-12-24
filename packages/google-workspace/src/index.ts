@@ -28,6 +28,9 @@ export {
   type AnalyticsProperty,
   type AnalyticsReport,
   type AnalyticsReportKind,
+  type ClientTraffic,
+  type TrafficSummary,
+  type TrafficTotals,
   type AnalyticsServiceDeps,
 } from "./analytics.js";
 

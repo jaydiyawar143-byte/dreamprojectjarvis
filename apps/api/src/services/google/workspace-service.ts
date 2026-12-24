@@ -373,6 +373,15 @@ export class GoogleWorkspaceTaskService {
         return this.analytics.listProperties(accessToken, signal);
 
       case "analytics.runReport":
+        // 'summary' is found by client name, not by property id. It shares the
+        // action (and so the tool) to stay inside the model's tool budget.
+        if (stringParam(params, "report") === "summary") {
+          return this.analytics.trafficSummary(
+            accessToken,
+            { client: stringParam(params, "client"), days: intParam(params, "days", 7, 180) },
+            signal
+          );
+        }
         return this.analytics.runReport(
           accessToken,
           {
@@ -411,6 +420,9 @@ export class GoogleWorkspaceTaskService {
       case "analytics.listProperties":
         return count === 0 ? "No Analytics properties on this account." : `${count} Analytics property(ies).`;
       case "analytics.runReport":
+        if (body && typeof body === "object" && "clients" in body) {
+          return count === 0 ? "No property matched that name." : `Traffic for ${count} property(ies).`;
+        }
         return count === 0 ? "No data in that period." : `${count} report row(s).`;
     }
   }
@@ -419,7 +431,7 @@ export class GoogleWorkspaceTaskService {
   private countOf(body: unknown): number {
     if (body && typeof body === "object") {
       const record = body as Record<string, unknown>;
-      for (const key of ["messages", "files", "events", "properties", "rows"]) {
+      for (const key of ["messages", "files", "events", "properties", "rows", "clients"]) {
         if (Array.isArray(record[key])) return (record[key] as unknown[]).length;
       }
     }

@@ -318,3 +318,66 @@ describe("GoogleAnalyticsService", () => {
     expect(result).toMatchObject({ ok: false, status: "needs_reauth" });
   });
 });
+
+describe("GoogleAnalyticsService.trafficSummary", () => {
+  const accounts = {
+    accountSummaries: [
+      {
+        displayName: "Digital One Box",
+        propertySummaries: [
+          { property: "properties/1", displayName: "digitalonebox.com" },
+          { property: "properties/2", displayName: "New Singh Motors" },
+        ],
+      },
+    ],
+  };
+  const report = {
+    rows: [
+      { dimensionValues: [{ value: "date_range_0" }], metricValues: [{ value: "12" }, { value: "9" }, { value: "30" }] },
+    ],
+  };
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+  const google = (onReport: (url: string) => Response = () => json(report)) =>
+    vi.fn(async (url: string | URL | Request) =>
+      String(url).includes("accountSummaries") ? json(accounts) : onReport(String(url))
+    );
+
+  it("finds a client by a spoken name, and a missing period counts as zero", async () => {
+    const fetchImpl = google();
+    const outcome = await new GoogleAnalyticsService({ fetchImpl }).trafficSummary("t", {
+      client: "Digital One Box",
+      days: 1,
+    });
+    expect(outcome.ok && outcome.body.clients).toEqual([
+      {
+        propertyId: "1",
+        name: "digitalonebox.com",
+        accountName: "Digital One Box",
+        current: { sessions: 12, users: 9, pageViews: 30 },
+        previous: { sessions: 0, users: 0, pageViews: 0 },
+      },
+    ]);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it("covers every property when no name is given, and lists the ones that failed", async () => {
+    const fetchImpl = google((url) => (url.includes("/2:") ? json({}, 500) : json(report)));
+    const outcome = await new GoogleAnalyticsService({ fetchImpl }).trafficSummary("t", { days: 7 });
+    expect(outcome.ok && outcome.body.clients.map((c) => c.propertyId)).toEqual(["1"]);
+    expect(outcome.ok && outcome.body.failed.map((f) => f.name)).toEqual(["New Singh Motors"]);
+  });
+
+  it("offers the available names when nothing matches", async () => {
+    const outcome = await new GoogleAnalyticsService({ fetchImpl: google() }).trafficSummary("t", {
+      client: "Acme",
+      days: 7,
+    });
+    expect(outcome.ok && outcome.body.availableNames).toEqual(["digitalonebox.com", "New Singh Motors"]);
+  });
+
+  it("reports the failure itself when no property can be read", async () => {
+    const fetchImpl = google(() => json({}, 401));
+    const outcome = await new GoogleAnalyticsService({ fetchImpl }).trafficSummary("t", { days: 7 });
+    expect(outcome.ok).toBe(false);
+  });
+});
