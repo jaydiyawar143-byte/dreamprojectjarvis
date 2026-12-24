@@ -100,6 +100,19 @@ describe("ProposalService proposals", () => {
     expect((await svc.create("u1", { package: "Growth" })).ok).toBe(false);
   });
 
+  it("takes a service's own currencies, and says which rates are still to be set", async () => {
+    const s = stores();
+    const svc = new ProposalService({ settings: s.settings, store: s.store, sealer });
+    const r = await svc.create("u1", { client: "Memex", services: [{ id: "tgads", price: 500, currency: "TON" }, { id: "airdrop" }], months: 1 });
+    expect(r.ok && r.value.total).toBe("500 TON");
+    expect(r.ok && r.value.rateToBeConfirmed).toEqual(["Airdrop & Refer-and-Earn Campaign"]);
+    expect(r.ok && r.value.services.find((x) => x.id === "airdrop")!.amount).toBe("To be confirmed");
+    expect(r.ok && r.value.builderState.sel).toEqual({ tgads: { price: 500, cur: "TON" }, airdrop: {} });
+    expect(r.ok && r.value.builderState._v4).toBe(1);
+    const bad = await svc.create("u1", { client: "Memex", services: [{ id: "airdrop", currency: "INR" }] });
+    expect(!bad.ok && bad.message).toContain("USD");
+  });
+
   it("white-label proposals carry no company reference prefix", async () => {
     const s = stores();
     const svc = new ProposalService({ settings: s.settings, store: s.store, sealer });

@@ -31,7 +31,11 @@ export const PROPOSAL_PAGE_TOOL_IDS: readonly string[] = Object.freeze([PROPOSAL
 /** Writes to JARVIS's own store. Nothing is sent anywhere. */
 export const PROPOSAL_WORKSPACE_TOOL_IDS: readonly string[] = Object.freeze([PROPOSAL_TOOL_IDS.create]);
 
-export type ProposalCurrency = "INR" | "USD";
+export type ProposalCurrency = "INR" | "USD" | "TON" | "USDS";
+/** The order totals are shown in. */
+export const PROPOSAL_CURRENCIES: readonly ProposalCurrency[] = Object.freeze(["INR", "USD", "TON", "USDS"]);
+/** Shown in place of an amount whose rate the owner has not set. Never "Included", never zero. */
+export const PROPOSAL_RATE_UNSET = "To be confirmed";
 export type ProposalBilling = "month" | "year" | "once";
 export type ProposalContentKey = "static" | "carousel" | "reels" | "graphics" | "blogs";
 export type ProposalBrand = "dob" | "callvexo" | "leadvexo";
@@ -53,8 +57,14 @@ export interface ProposalCatalogEntry {
   name: string;
   price: number;
   currency: ProposalCurrency;
+  /** The currencies a proposal may price this service in. Absent: only `currency`. */
+  currencies?: ProposalCurrency[];
+  /** The owner sets this rate: at zero it is "To be confirmed", not free. */
+  rateRequired?: boolean;
   billing: ProposalBilling;
   unit?: string;
+  /** The rate is for this many units (1,000 followers); `qty` counts single units. */
+  per?: number;
   defaultQty?: number;
   perLanguage?: boolean;
   content?: Record<ProposalContentKey, number>;
@@ -220,6 +230,90 @@ export const PROPOSAL_CATALOG: readonly ProposalCatalogEntry[] = Object.freeze([
     ]
   },
   {
+    "id": "bFbP",
+    "category": "Social media & content",
+    "name": "Facebook Page Boost",
+    "price": 0,
+    "currency": "INR",
+    "currencies": [
+      "INR",
+      "USD"
+    ],
+    "rateRequired": true,
+    "billing": "once",
+    "unit": "follower",
+    "per": 1000,
+    "defaultQty": 1000,
+    "deliverables": [
+      "Follower boost for the Facebook Page",
+      "Starting count noted before the work begins",
+      "Final count shared on completion"
+    ]
+  },
+  {
+    "id": "bFbA",
+    "category": "Social media & content",
+    "name": "Facebook Account Boost",
+    "price": 0,
+    "currency": "INR",
+    "currencies": [
+      "INR",
+      "USD"
+    ],
+    "rateRequired": true,
+    "billing": "once",
+    "unit": "follower",
+    "per": 1000,
+    "defaultQty": 1000,
+    "deliverables": [
+      "Follower boost for the Facebook account (profile)",
+      "Starting count noted before the work begins",
+      "Final count shared on completion"
+    ]
+  },
+  {
+    "id": "bIg",
+    "category": "Social media & content",
+    "name": "Instagram Boost",
+    "price": 0,
+    "currency": "INR",
+    "currencies": [
+      "INR",
+      "USD"
+    ],
+    "rateRequired": true,
+    "billing": "once",
+    "unit": "follower",
+    "per": 1000,
+    "defaultQty": 1000,
+    "deliverables": [
+      "Follower boost for the Instagram account",
+      "Starting count noted before the work begins",
+      "Final count shared on completion"
+    ]
+  },
+  {
+    "id": "bYt",
+    "category": "Social media & content",
+    "name": "YouTube Boost",
+    "price": 0,
+    "currency": "INR",
+    "currencies": [
+      "INR",
+      "USD"
+    ],
+    "rateRequired": true,
+    "billing": "once",
+    "unit": "subscriber",
+    "per": 1000,
+    "defaultQty": 1000,
+    "deliverables": [
+      "Subscriber boost for the YouTube channel",
+      "Starting count noted before the work begins",
+      "Final count shared on completion"
+    ]
+  },
+  {
     "id": "meta10",
     "category": "Ads & lead generation",
     "name": "Meta Ads Management",
@@ -332,7 +426,7 @@ export const PROPOSAL_CATALOG: readonly ProposalCatalogEntry[] = Object.freeze([
   },
   {
     "id": "tg",
-    "category": "Community & events",
+    "category": "Telegram Marketing",
     "name": "Telegram Marketing & Community Management",
     "price": 400,
     "currency": "USD",
@@ -351,7 +445,7 @@ export const PROPOSAL_CATALOG: readonly ProposalCatalogEntry[] = Object.freeze([
   },
   {
     "id": "tgmod",
-    "category": "Community & events",
+    "category": "Telegram Marketing",
     "name": "Dedicated Telegram Moderator",
     "price": 15,
     "currency": "USD",
@@ -361,6 +455,113 @@ export const PROPOSAL_CATALOG: readonly ProposalCatalogEntry[] = Object.freeze([
     "deliverables": [
       "One dedicated moderator, 8–12 hours a day",
       "Member support and spam control"
+    ]
+  },
+  {
+    "id": "tgads",
+    "category": "Telegram Marketing",
+    "name": "Telegram Ads Management",
+    "price": 0,
+    "currency": "USD",
+    "currencies": [
+      "TON",
+      "USDS",
+      "USD"
+    ],
+    "rateRequired": true,
+    "billing": "month",
+    "billedAtActuals": [
+      "Telegram ad spend – as per approved budget, paid by client"
+    ],
+    "deliverables": [
+      "Telegram Ads campaign setup",
+      "Channel, topic and audience targeting",
+      "Ad copy as per Telegram ad guidelines",
+      "Campaign monitoring and optimisation",
+      "Performance report"
+    ]
+  },
+  {
+    "id": "tgSub",
+    "category": "Telegram Marketing",
+    "name": "Telegram Channel Subscribers",
+    "price": 0,
+    "currency": "USD",
+    "currencies": [
+      "INR",
+      "USD"
+    ],
+    "rateRequired": true,
+    "billing": "once",
+    "unit": "subscriber",
+    "per": 1000,
+    "defaultQty": 1000,
+    "deliverables": [
+      "Subscriber boost for the Telegram channel",
+      "Starting count noted before the work begins",
+      "Final count shared on completion"
+    ]
+  },
+  {
+    "id": "tgMem",
+    "category": "Telegram Marketing",
+    "name": "Telegram Group Members",
+    "price": 0,
+    "currency": "USD",
+    "currencies": [
+      "INR",
+      "USD"
+    ],
+    "rateRequired": true,
+    "billing": "once",
+    "unit": "member",
+    "per": 1000,
+    "defaultQty": 1000,
+    "deliverables": [
+      "Member boost for the Telegram group",
+      "Starting count noted before the work begins",
+      "Final count shared on completion"
+    ]
+  },
+  {
+    "id": "tgReact",
+    "category": "Telegram Marketing",
+    "name": "Telegram Post Reactions",
+    "price": 0,
+    "currency": "USD",
+    "currencies": [
+      "INR",
+      "USD"
+    ],
+    "rateRequired": true,
+    "billing": "once",
+    "unit": "reaction",
+    "per": 1000,
+    "defaultQty": 1000,
+    "deliverables": [
+      "Reactions on selected Telegram posts",
+      "Post links confirmed before the work begins",
+      "Final count shared on completion"
+    ]
+  },
+  {
+    "id": "tgRose",
+    "category": "Telegram Marketing",
+    "name": "Telegram Rose Bot Setup",
+    "price": 0,
+    "currency": "USD",
+    "currencies": [
+      "INR",
+      "USD"
+    ],
+    "rateRequired": true,
+    "billing": "once",
+    "deliverables": [
+      "Rose Bot added to the group with the required admin rights",
+      "Welcome message and group rules",
+      "Anti-spam, anti-flood and link controls",
+      "Filters and saved notes for common questions",
+      "Warning, mute and ban settings"
     ]
   },
   {
@@ -503,8 +704,9 @@ export const PROPOSAL_CATALOG: readonly ProposalCatalogEntry[] = Object.freeze([
     "id": "airdrop",
     "category": "Community & events",
     "name": "Airdrop & Refer-and-Earn Campaign",
-    "price": 25000,
-    "currency": "INR",
+    "price": 0,
+    "currency": "USD",
+    "rateRequired": true,
     "billing": "once",
     "billedAtActuals": [
       "Token rewards, gas fees and wallet development – excluded"
@@ -852,6 +1054,8 @@ export const PROPOSAL_DEFAULT_TERMS: readonly string[] = Object.freeze([
 
 export interface ProposalRateOverride {
   price?: number;
+  /** The currency `price` is in, for a service with a choice or a non-INR default. */
+  cur?: ProposalCurrency;
   qty?: number;
   name?: string;
   bill?: ProposalBilling;
@@ -995,10 +1199,16 @@ export function parseProposalSettings(input: unknown): ProposalSettingsParse {
       if (!known.has(id)) continue; // a service that no longer exists is let go
       if (!isRecord(raw)) return { ok: false, reason: `Rate for ${id} is not valid.` };
       const o: ProposalRateOverride = {};
+      const entry = PROPOSAL_CATALOG.find((s) => s.id === id)!;
+      if (raw.cur !== undefined) {
+        if (!proposalCurrenciesOf(entry).includes(raw.cur as ProposalCurrency)) return { ok: false, reason: `Currency for ${id} is not valid.` };
+        o.cur = raw.cur as ProposalCurrency;
+      }
       if (raw.price !== undefined) {
         const p = amount(raw.price);
         if (p === null) return { ok: false, reason: `Price for ${id} is not valid.` };
-        o.price = p;
+        // Saved while this service was priced in rupees: that figure is not a dollar rate.
+        if (!(id === "airdrop" && raw.cur === undefined)) o.price = p;
       }
       if (raw.qty !== undefined) {
         const q = amount(raw.qty);
@@ -1092,6 +1302,11 @@ export function parseProposalSettings(input: unknown): ProposalSettingsParse {
   return { ok: true, value: { rates, extra, pay, co, team, social } };
 }
 
+/** The currencies a proposal may price a service in. */
+export function proposalCurrenciesOf(s: ProposalCatalogEntry): readonly ProposalCurrency[] {
+  return s.currencies ?? [s.currency];
+}
+
 /** The catalogue with this owner's rate, name, billing and deliverable overrides applied. */
 export function resolveProposalCatalog(settings: ProposalSettings): ProposalCatalogEntry[] {
   return PROPOSAL_CATALOG.map((s) => {
@@ -1099,6 +1314,7 @@ export function resolveProposalCatalog(settings: ProposalSettings): ProposalCata
     return {
       ...s,
       ...(o.price !== undefined ? { price: o.price } : {}),
+      ...(o.cur ? { currency: o.cur } : {}),
       ...(o.qty !== undefined ? { defaultQty: o.qty } : {}),
       ...(o.name ? { name: o.name } : {}),
       ...(o.bill ? { billing: o.bill } : {}),
@@ -1117,6 +1333,8 @@ export interface ProposalPricingItem {
   languages?: number;
   /** A negotiated price for this proposal only. */
   price?: number;
+  /** One of the service's own currencies. Without a price, another currency leaves the rate unset. */
+  currency?: ProposalCurrency;
   content?: Partial<Record<ProposalContentKey, number>>;
 }
 
@@ -1135,6 +1353,9 @@ export interface ProposalQuoteLine {
   currency: ProposalCurrency;
   billing: ProposalBilling;
   unit?: string;
+  per?: number;
+  /** No rate is set: the amount is unknown, and in no total. */
+  rateUnset?: boolean;
   unitPrice: number;
   qty: number;
   languages: number;
@@ -1171,17 +1392,20 @@ export interface ProposalQuote {
   totals: ProposalCurrencyTotals[];
   billedAtActuals: string[];
   unknownServices: string[];
+  /** Names of the services whose rate is not set. */
+  rateUnset: string[];
 }
 
 /** Rounds a marked-up price to a figure that reads well. */
 export function proposalMarkupRound(value: number, currency: ProposalCurrency): number {
-  if (currency === "USD") return value >= 10 ? Math.round(value) : Math.round(value * 100) / 100;
+  if (currency !== "INR") return value >= 10 ? Math.round(value) : Math.round(value * 100) / 100;
   if (value >= 1000) return Math.round(value / 100) * 100;
   if (value >= 100) return Math.round(value / 10) * 10;
   return Math.round(value);
 }
 
 export function formatProposalMoney(value: number, currency: ProposalCurrency): string {
+  if (currency === "TON" || currency === "USDS") return `${value.toLocaleString("en-US", { maximumFractionDigits: 2 })} ${currency}`;
   if (currency === "USD") return "$" + value.toLocaleString("en-US", { maximumFractionDigits: 2 });
   return "\u20b9" + Math.round(value).toLocaleString("en-IN");
 }
@@ -1206,7 +1430,10 @@ export function priceProposal(input: ProposalPricingInput, settings: ProposalSet
     }
     if (seen.has(s.id)) continue;
     seen.add(s.id);
-    const base = item.price !== undefined && Number.isFinite(item.price) && item.price >= 0 ? item.price : s.price;
+    const currency = item.currency && proposalCurrenciesOf(s).includes(item.currency) ? item.currency : s.currency;
+    // A rate is in one currency: it never carries over to another.
+    const ownRate = currency === s.currency ? s.price : 0;
+    const base = item.price !== undefined && Number.isFinite(item.price) && item.price >= 0 ? item.price : ownRate;
     let extra = 0;
     let content: Record<ProposalContentKey, number> | undefined;
     if (s.content) {
@@ -1217,10 +1444,11 @@ export function priceProposal(input: ProposalPricingInput, settings: ProposalSet
         extra += Math.max(0, content[k] - (s.content[k] ?? 0)) * (settings.extra[k] ?? 0);
       }
     }
-    const unitPrice = mk ? proposalMarkupRound((base + extra) * (1 + mk), s.currency) : base + extra;
+    const unitPrice = mk ? proposalMarkupRound((base + extra) * (1 + mk), currency) : base + extra;
     const qty = s.unit ? Math.max(1, Math.round(item.qty ?? s.defaultQty ?? 1)) : 1;
     const languages = s.perLanguage ? Math.min(30, Math.max(1, Math.round(item.languages ?? 1))) : 1;
-    const amountValue = unitPrice * qty * languages;
+    const amountValue = (unitPrice * qty * languages) / (s.per ?? 1);
+    const rateUnset = s.rateRequired === true && unitPrice === 0;
     const deliverables = s.deliverables.flatMap((line) => {
       if (line !== "{QTY}" || !content) return line === "{QTY}" ? [] : [line];
       const parts = PROPOSAL_CONTENT_KEYS.filter((k) => content![k] > 0).map((k) => `${content![k]} ${PROPOSAL_CONTENT_LABELS[k]}`);
@@ -1231,9 +1459,11 @@ export function priceProposal(input: ProposalPricingInput, settings: ProposalSet
     lines.push({
       id: s.id,
       name: s.name,
-      currency: s.currency,
+      currency,
       billing: s.billing,
       ...(s.unit ? { unit: s.unit } : {}),
+      ...(s.per ? { per: s.per } : {}),
+      ...(rateUnset ? { rateUnset } : {}),
       unitPrice,
       qty,
       languages,
@@ -1246,7 +1476,7 @@ export function priceProposal(input: ProposalPricingInput, settings: ProposalSet
     });
   }
 
-  const currencies = [...new Set(lines.map((l) => l.currency))].sort((a) => (a === "INR" ? -1 : 1));
+  const currencies = [...new Set(lines.filter((l) => !l.rateUnset).map((l) => l.currency))].sort((a, b) => PROPOSAL_CURRENCIES.indexOf(a) - PROPOSAL_CURRENCIES.indexOf(b));
   const totals = currencies.map((currency): ProposalCurrencyTotals => {
     const rs = lines.filter((l) => l.currency === currency);
     const sum = (b: ProposalBilling) => rs.filter((l) => l.billing === b).reduce((a, l) => a + l.amount, 0);
@@ -1273,7 +1503,7 @@ export function priceProposal(input: ProposalPricingInput, settings: ProposalSet
   });
 
   const billedAtActuals = [...new Set(lines.flatMap((l) => catalog.get(l.id)?.billedAtActuals ?? []))];
-  return { lines, months, discountPct, gstPct, markupPct, totals, billedAtActuals, unknownServices };
+  return { lines, months, discountPct, gstPct, markupPct, totals, billedAtActuals, unknownServices, rateUnset: lines.filter((l) => l.rateUnset).map((l) => l.name) };
 }
 
 /** Totals as one readable figure, e.g. "\u20b92,92,640 + $1,200". */
@@ -1305,6 +1535,8 @@ export interface ProposalView extends ProposalSummaryView {
   yearly: string | null;
   services: { id: string; name: string; amount: string }[];
   billedAtActuals: string[];
+  /** Services whose rate the owner has still to set. They are in no total. */
+  rateToBeConfirmed: string[];
   /**
    * The Proposals page's builder state for this proposal: opening it there
    * renders the same document, ready to download as PDF or Word. No payment

@@ -170,6 +170,7 @@ textarea{min-height:70px;resize:vertical}
 .pk{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:12px}
 .pk button{min-height:44px;border-radius:10px;border:1px solid var(--line);background:transparent;font-weight:600;font-size:14px}
 .pk button:hover{border-color:var(--pink)}
+.grp{font-weight:700;font-size:14px;margin:14px 0 4px}.grp small{display:block;font-weight:400;font-size:12px;color:var(--mute)}
 details.cat{border-top:1px solid var(--line);padding:6px 0}
 details.cat summary{min-height:40px;display:flex;align-items:center;justify-content:space-between;font-weight:700;cursor:pointer;list-style:none}
 details.cat summary::after{content:"+";font-size:20px;color:var(--mute)}
@@ -392,8 +393,8 @@ const QK=[['static','Static'],['carousel','Carousel'],['reels','Reels'],['graphi
 const QLBL={static:'static graphics',carousel:'carousel posts',reels:'reels',graphics:'story designs',blogs:'blogs'};
 const XDEF={static:300,carousel:500,reels:600,graphics:300,blogs:500};
 
-const CATS=['Social media & content','Ads & lead generation','Community & events','CallVexo / LeadVexo','Website & development','Video marketing'];
-const CAT_ORDER=[0,5,1,2,3,4];
+const CATS=['Social media & content','Ads & lead generation','Community & events','CallVexo / LeadVexo','Website & development','Video marketing','Telegram Marketing'];
+const CAT_ORDER=[0,5,1,6,2,3,4];
 const DEF=[
  {c:0,id:'smm20',smm:{static:12,carousel:2,reels:6,graphics:0,blogs:0},name:'Basic Social Media Marketing Package',price:20000,bill:'month',del:['Platforms: Instagram, Facebook, YouTube','Professional account creation and setup on all platforms','{QTY}','Content creation, caption writing and hashtag research','Posting and scheduling throughout the month','1 content calendar at the start of the month','1 monthly performance report at the end of the month']},
  {c:0,id:'smmC',smm:{static:12,carousel:2,reels:6,graphics:0,blogs:4},name:'Crypto Marketing Package',price:50000,bill:'month',del:['Platforms: Instagram, Facebook, X (Twitter), Telegram (group and channel), Medium','Professional account creation and setup on all platforms','{QTY}','Blogs published on Medium and shared across platforms','Content creation, caption writing and hashtag research','Posting and scheduling throughout the month','1 content calendar at the start of the month','1 monthly performance report at the end of the month']},
@@ -405,6 +406,11 @@ const DEF=[
  {c:0,id:'emailS',name:'Email Marketing Setup',price:5000,bill:'once',del:['Email subscription setup','Newsletter template design']},
  {c:0,id:'emailM',name:'Newsletter Management + Tool',price:5000,bill:'month',note:'₹5,000–₹8,000 per month depending on volume',del:['Weekly or biweekly updates','Roadmap and milestone announcements','Campaign emails','Subscriber management and analytics']},
 
+ {c:0,g:'Social Media Boost',id:'bFbP',name:'Facebook Page Boost',price:0,cur:'INR',curs:['INR','USD'],tbd:1,bill:'once',unit:'follower',per:1000,qty:1000,del:['Follower boost for the Facebook Page','Starting count noted before the work begins','Final count shared on completion']},
+ {c:0,g:'Social Media Boost',id:'bFbA',name:'Facebook Account Boost',price:0,cur:'INR',curs:['INR','USD'],tbd:1,bill:'once',unit:'follower',per:1000,qty:1000,del:['Follower boost for the Facebook account (profile)','Starting count noted before the work begins','Final count shared on completion']},
+ {c:0,g:'Social Media Boost',id:'bIg',name:'Instagram Boost',price:0,cur:'INR',curs:['INR','USD'],tbd:1,bill:'once',unit:'follower',per:1000,qty:1000,del:['Follower boost for the Instagram account','Starting count noted before the work begins','Final count shared on completion']},
+ {c:0,g:'Social Media Boost',id:'bYt',name:'YouTube Boost',price:0,cur:'INR',curs:['INR','USD'],tbd:1,bill:'once',unit:'subscriber',per:1000,qty:1000,del:['Subscriber boost for the YouTube channel','Starting count noted before the work begins','Final count shared on completion']},
+
  {c:1,id:'meta10',name:'Meta Ads Management',price:10000,bill:'month',del:['Facebook and Instagram ad campaign setup','2 campaigns: WhatsApp campaign and retargeting campaign','Audience targeting and research','Campaign monitoring and optimisation','Lead generation campaign management','Ad performance analysis and reporting'],act:['Meta ad spend – as per approved budget, paid by client']},
  {c:1,id:'meta15',name:'Meta Ads Management & Setup (International)',price:15000,bill:'month',del:['Review of Business Manager, ad account, Page assets and eligibility','Campaign structure, audience research and objectives','Ad copy and creative recommendations','Campaign setup and tracking where available','Delivery monitoring and optimisation','Monthly advertising performance summary'],act:['Meta ad spend – as per approved budget, paid by client']},
  {c:1,id:'paid',name:'Paid Awareness Campaign Management',price:0,bill:'month',note:'Included in monthly retainer',del:['Brand introduction and teaser campaigns','Audience and creative testing (days 1–7)','Optimisation (days 8–15) and scaling of best performers','Platforms: Meta, Google, X, YouTube placements subject to approval','Suggested ad budget ₹3,000–₹5,000 per day'],act:['Advertising budget – ₹3,000–₹5,000 per day suggested']},
@@ -412,8 +418,13 @@ const DEF=[
  {c:1,id:'wa',name:'WhatsApp Marketing',price:10000,bill:'month',del:['Broadcast campaigns using the Digital One Box database','Client data cleaned, de-duplicated and segmented','Flow: teaser → countdown → launch → invite → follow-up','Message templates and creatives in required languages','Delivery and response report after every campaign'],act:['WhatsApp Business API message charges – as per Meta rates']},
  {c:1,id:'gads',name:'Google Ads Management',price:10000,bill:'month',s:1,del:['Search campaign setup and keyword research','Ad copy and landing page suggestions','Conversion tracking','Weekly optimisation and report'],act:['Google ad spend – paid by client']},
 
- {c:2,id:'tg',name:'Telegram Marketing & Community Management',price:400,cur:'USD',bill:'month',del:['Team of 10 moderators and shillers','Daily monitoring and replies using approved FAQs','Welcome messages, announcements and official links','Spam, scam and suspicious-link moderation','Approved promotional outreach to relevant communities','Welcome / goodbye automation and pinned rules'],act:['Paid Telegram placements, admin fees, giveaways – with prior approval']},
- {c:2,id:'tgmod',name:'Dedicated Telegram Moderator',price:15,cur:'USD',bill:'once',unit:'week',qty:4,del:['One dedicated moderator, 8–12 hours a day','Member support and spam control']},
+ {c:6,id:'tg',name:'Telegram Marketing & Community Management',price:400,cur:'USD',bill:'month',del:['Team of 10 moderators and shillers','Daily monitoring and replies using approved FAQs','Welcome messages, announcements and official links','Spam, scam and suspicious-link moderation','Approved promotional outreach to relevant communities','Welcome / goodbye automation and pinned rules'],act:['Paid Telegram placements, admin fees, giveaways – with prior approval']},
+ {c:6,id:'tgmod',name:'Dedicated Telegram Moderator',price:15,cur:'USD',bill:'once',unit:'week',qty:4,del:['One dedicated moderator, 8–12 hours a day','Member support and spam control']},
+ {c:6,id:'tgads',name:'Telegram Ads Management',price:0,cur:'USD',curs:['TON','USDS','USD'],tbd:1,bill:'month',del:['Telegram Ads campaign setup','Channel, topic and audience targeting','Ad copy as per Telegram ad guidelines','Campaign monitoring and optimisation','Performance report'],act:['Telegram ad spend – as per approved budget, paid by client']},
+ {c:6,g:'Social Media Boost',id:'tgSub',name:'Telegram Channel Subscribers',price:0,cur:'USD',curs:['INR','USD'],tbd:1,bill:'once',unit:'subscriber',per:1000,qty:1000,del:['Subscriber boost for the Telegram channel','Starting count noted before the work begins','Final count shared on completion']},
+ {c:6,g:'Social Media Boost',id:'tgMem',name:'Telegram Group Members',price:0,cur:'USD',curs:['INR','USD'],tbd:1,bill:'once',unit:'member',per:1000,qty:1000,del:['Member boost for the Telegram group','Starting count noted before the work begins','Final count shared on completion']},
+ {c:6,g:'Social Media Boost',id:'tgReact',name:'Telegram Post Reactions',price:0,cur:'USD',curs:['INR','USD'],tbd:1,bill:'once',unit:'reaction',per:1000,qty:1000,del:['Reactions on selected Telegram posts','Post links confirmed before the work begins','Final count shared on completion']},
+ {c:6,g:'Social Media Boost',id:'tgRose',name:'Telegram Rose Bot Setup',price:0,cur:'USD',curs:['INR','USD'],tbd:1,bill:'once',del:['Rose Bot added to the group with the required admin rights','Welcome message and group rules','Anti-spam, anti-flood and link controls','Filters and saved notes for common questions','Warning, mute and ban settings']},
  {c:2,id:'zoom1',name:'Zoom Session Hosting (Hindi or English)',price:15000,bill:'once',unit:'session',qty:1,del:['Professional host, 45–60 minute session','Session script and run-sheet approved before the event','Welcome, presentation flow and speaker handovers','Audience Q&A, chat moderation and time management','Zoom setup: links, waiting room, screen share, recording','Post-session summary with attendance and key questions'],act:['Zoom Webinar licence above 100 participants – at actuals']},
  {c:2,id:'zoom2',name:'Zoom Session Hosting – Bilingual (Hindi + English)',price:20000,bill:'once',unit:'session',qty:1,del:['Bilingual professional host, 45–60 minutes','Script, run-sheet, Q&A and moderation','Recording and post-session summary']},
  {c:2,id:'zoom4',name:'Zoom Hosting Monthly Pack (4 sessions)',price:50000,bill:'month',del:['4 hosted sessions per month (Hindi or English)','Scripts approved in advance and rehearsal before the first session','Fixed glossary of key terms for the host','Q&A, moderation and post-session summaries']},
@@ -422,7 +433,7 @@ const DEF=[
  {c:5,id:'fp30',name:'Foreign Presenter Short Video (15–30 sec)',price:30,cur:'USD',bill:'once',unit:'video',qty:5,note:'$30–$60 per video',del:['Genuine presenters with verified identity and usage permission','Brand introduction and community storytelling','Professional mobile-camera recording']},
  {c:5,id:'fp90',name:'Foreign Presenter Explainer (60–90 sec)',price:100,cur:'USD',bill:'once',unit:'video',qty:2,note:'$100–$150 per video',del:['Project introduction explainer by an international presenter','Script provided by us, recorded and delivered edit-ready']},
  {c:5,id:'aivid',name:'Multi-language AI Video',price:800,bill:'once',unit:'minute',qty:3,ml:1,note:'₹800 per started minute, per language',del:['Script adaptation and storyboard approval','Modern AI animation with motion graphics','AI voiceover, subtitles and on-screen text','Native-language review for spelling and pronunciation','Two revision rounds at script and final stage']},
- {c:2,id:'airdrop',name:'Airdrop & Refer-and-Earn Campaign',price:25000,bill:'once',del:['Airdrop strategy and landing page / platform','User registration and referral tracking','Telegram, X and YouTube engagement tasks','Eligibility and anti-bot verification','Reward distribution coordination and reporting'],act:['Token rewards, gas fees and wallet development – excluded']},
+ {c:2,id:'airdrop',name:'Airdrop & Refer-and-Earn Campaign',price:0,cur:'USD',tbd:1,bill:'once',del:['Airdrop strategy and landing page / platform','User registration and referral tracking','Telegram, X and YouTube engagement tasks','Eligibility and anti-bot verification','Reward distribution coordination and reporting'],act:['Token rewards, gas fees and wallet development – excluded']},
 
  {c:5,id:'vShort',name:'Short Video / Reel (up to 30 sec)',price:600,bill:'once',unit:'video',qty:8,ml:1,del:['Hook-first script and concept','Editing with motion graphics, captions and music','Vertical 9:16 format for Reels, Shorts and WhatsApp Status','Two revision rounds']},
  {c:5,id:'vLong',name:'Promo / Intro Video (up to 1 min)',price:800,bill:'once',unit:'video',qty:4,ml:1,del:['Script built for curiosity and sharing','Modern motion-graphics / AI animation with brand visuals','Voiceover, subtitles and on-screen text','Vertical 9:16; square 1:1 cut on request']},
@@ -493,7 +504,9 @@ const onames=()=>st.opt.names&&st.opt.names.length===3?st.opt.names.map((n,i)=>S
 
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const money=(n,cur)=>cur==='USD'?'$'+(+n).toLocaleString('en-US',{maximumFractionDigits:2}):'₹'+Math.round(n).toLocaleString('en-IN');
+const CURL={INR:'₹ INR',USD:'$ USD',TON:'TON',USDS:'USDS'},CURO=['INR','USD','TON','USDS'];
+const TBC='To be confirmed';
+const money=(n,cur)=>cur==='TON'||cur==='USDS'?(+n).toLocaleString('en-US',{maximumFractionDigits:2})+' '+cur:cur==='USD'?'$'+(+n).toLocaleString('en-US',{maximumFractionDigits:2}):'₹'+Math.round(n).toLocaleString('en-IN');
 const store={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
 const clone=o=>JSON.parse(JSON.stringify(o??{}));
 const toast=m=>{const t=$('#toast');t.textContent=m;t.classList.add('show');clearTimeout(toast.h);toast.h=setTimeout(()=>t.classList.remove('show'),2800)};
@@ -505,7 +518,8 @@ const digits=v=>{let d=String(v||'').replace(/\D/g,'');if(d.length===10)d='91'+d
 const SOC0={dob:{website:'https://digitalonebox.com',instagram:'https://www.instagram.com/digitalonebox',linkedin:'https://www.linkedin.com/company/digitalonebox/',whatsapp:'https://wa.me/917223927732'},callvexo:{},leadvexo:{}};
 const TEAM0=[{name:'Surendra Nagpure',phone:''},{name:'Rakesh Nagpure',phone:''},{name:'Dhruv Shukla',phone:''}];
 const CFG0={rates:{},extra:{...XDEF},pay:{accName:'',bank:'',accNo:'',ifsc:'',upi:'',gstin:'',wa:'917223927732'},co:{address:'Balaghat, Madhya Pradesh, India'},team:TEAM0,social:SOC0};
-const mergeCfg=c=>({rates:{...(c&&c.rates)},extra:{...XDEF,...(c&&c.extra)},pay:{...CFG0.pay,...(c&&c.pay)},co:{...CFG0.co,...(c&&c.co)},
+const usdRates=r=>{r={...r};if(r.airdrop&&r.airdrop.cur!=='USD'){const{price,...o}=r.airdrop;r.airdrop=o}return r};
+const mergeCfg=c=>({rates:usdRates(c&&c.rates),extra:{...XDEF,...(c&&c.extra)},pay:{...CFG0.pay,...(c&&c.pay)},co:{...CFG0.co,...(c&&c.co)},
   team:Array.isArray(c&&c.team)&&c.team.length?c.team.map(t=>({name:String(t.name||''),phone:String(t.phone||'')})):clone(TEAM0),
   social:{dob:{...SOC0.dob,...(c&&c.social&&c.social.dob)},callvexo:{...(c&&c.social&&c.social.callvexo)},leadvexo:{...(c&&c.social&&c.social.leadvexo)}}});
 let cfg=mergeCfg(store.get('pb_cfg',null)||{rates:store.get('pb_rates',{})});
@@ -529,6 +543,8 @@ function fix(s){
   s._v2=1;
   if(!s._v3&&!s.secs.includes('rc'))s.secs=[...s.secs,'rc'];
   s._v3=1;
+  if(!s._v4)for(const o of [s.sel,...((s.opt&&s.opt.sels)||[])])if(o&&o.airdrop)delete o.airdrop.price;
+  s._v4=1;
   if(!Array.isArray(s.rc))s.rc=[...RC_DEF];
   if(!Array.isArray(s.terms))s.terms=b.terms;
   if(!s.opt||!Array.isArray(s.opt.sels))s.opt=b.opt;
@@ -536,7 +552,7 @@ function fix(s){
   if(!Array.isArray(s.creators))s.creators=b.creators;
   s.wl={...b.wl,...(s.wl||{})};s.mk=Math.max(0,+s.mk||0);
   if(!IND[s.cInd]&&s.cInd!==CUSTOM)s.cInd='Real Estate';
-  const clean=o=>{for(const old of ['smm50','smm24'])if(o[old]){if(!o.smmC)o.smmC={...o[old],smm:undefined};delete o[old]}for(const id of Object.keys(o))if(!svc(id))delete o[id];else{if(!svc(id).unit)delete o[id].qty;if(!svc(id).ml)delete o[id].lang}return o};
+  const clean=o=>{for(const old of ['smm50','smm24'])if(o[old]){if(!o.smmC)o.smmC={...o[old],smm:undefined};delete o[old]}for(const id of Object.keys(o))if(!svc(id))delete o[id];else{if(!svc(id).unit)delete o[id].qty;if(!svc(id).ml)delete o[id].lang;if(o[id].cur&&!(svc(id).curs||[]).includes(o[id].cur))delete o[id].cur}return o};
   clean(s.sel);s.opt.sels.forEach(clean);
   return s;
 }
@@ -600,7 +616,7 @@ const wlText=t=>String(t).replace(/using the Digital One Box database/g,'using o
   .replace(/CallVexo\s*–\s*AI Calling & Lead Management/g,'AI Calling & Lead Management System').replace(/LeadVexo\s*–\s*Annual Subscription/g,'Lead Generation Platform – Annual Subscription')
   .replace(/\(CallVexo, LeadVexo\)/g,'').replace(/LeadVexo platform/g,'lead generation platform').replace(/CallVexo/g,'AI Calling System').replace(/LeadVexo/g,'Lead Generation Platform');
 const wlDeep=o=>typeof o==='string'?wlText(o):Array.isArray(o)?o.map(wlDeep):o&&typeof o==='object'?Object.fromEntries(Object.entries(o).map(([k,v])=>[k,k==='url'||k==='qr'||k==='data'||k==='png'?v:wlDeep(v)])):o;
-const mkRound=(v,cur)=>cur==='USD'?(v>=10?Math.round(v):Math.round(v*100)/100):v>=1000?Math.round(v/100)*100:v>=100?Math.round(v/10)*10:Math.round(v);
+const mkRound=(v,cur)=>cur&&cur!=='INR'?(v>=10?Math.round(v):Math.round(v*100)/100):v>=1000?Math.round(v/100)*100:v>=100?Math.round(v/10)*10:Math.round(v);
 const fixUrl=u=>{u=String(u||'').trim();if(!u)return '';if(!/^https?:\/\//i.test(u))u='https://'+u;return /^https:\/\/[^\s<>"']+$/i.test(u.replace(/^http:/i,'https:'))?u.replace(/^http:/i,'https:'):''};
 function cfgToForm(){
   document.querySelectorAll('[data-pay]').forEach(i=>{if(document.activeElement!==i)i.value=cfg.pay[i.dataset.pay]||''});
@@ -637,19 +653,21 @@ function drawSvcs(){
     const n=items.filter(s=>sel[s.id]).length;
     return `<details class="cat" data-cat="${ci}" ${q||openCats.has(ci)?'open':''}><summary>${cat}${n?`<b>${n}</b>`:''}</summary>${items.map(s=>{
       const x=sel[s.id];const on=!!x;const pr=x?.price??s.price;const qty=x?.qty??s.qty??1;
-      const per=s.bill==='month'?'/mo':s.bill==='year'?'/yr':s.unit?'/'+s.unit:'';const lang=x?.lang??1;
+      const per=s.bill==='month'?'/mo':s.bill==='year'?'/yr':s.per?`/${s.per.toLocaleString('en-US')}`:s.unit?'/'+s.unit:'';const lang=x?.lang??1;
       const line=on?lineOf(s,x):null;
       const qq=s.smm?smmQ(s,x):null;
-      return `<div class="svc ${on?'on':''}" data-id="${s.id}">
+      const cur=(!editing&&line?line.cur:s.cur)||'INR';const unset=s.tbd&&!(editing?s.price:pr);const gh=s.g&&items.find(z=>z.g===s.g)===s?`<div class="grp">${esc(s.g)}${ci===0?'<small>Telegram boost → Telegram Marketing section me</small>':''}</div>`:'';
+      return gh+`<div class="svc ${on?'on':''}" data-id="${s.id}">
         <input type="checkbox" id="ck_${s.id}" ${on?'checked':''}>
-        <label class="nm" for="ck_${s.id}">${esc(s.name)}${s.s?'<span class="tag">CHECK RATE</span>':''}${s.note?`<small>${esc(s.note)}</small>`:''}${line&&line.extra?`<small>+ ${money(line.extra,'INR')} extra content</small>`:''}${line&&+st.mk&&line.amt?`<small>Client ko: ${money(line.price,s.cur)}${per}</small>`:''}</label>
-        <span class="pr">${pr||line?.extra?money((line?line.price:pr),s.cur)+per:'Included'}</span>
-        <div class="ed">${editing?`<input class="full" value="${esc(s.name)}" data-k="name" aria-label="Service name">`:''}<input type="number" min="0" step="any" value="${pr}" data-k="price" aria-label="Rate">${s.unit?`<input type="number" min="1" value="${qty}" data-k="qty" aria-label="Quantity">`:editing?`<select data-k="bill" aria-label="Billing"><option value="month" ${s.bill==='month'?'selected':''}>/month</option><option value="year" ${s.bill==='year'?'selected':''}>/year</option><option value="once" ${s.bill==='once'?'selected':''}>one-time</option></select>`:'<span></span>'}
-        ${on&&!editing&&+st.tGst>0&&(s.cur||'INR')==='INR'?`<label class="full" style="margin:0;display:flex;gap:6px;align-items:center" for="g_${s.id}"><input id="g_${s.id}" type="checkbox" data-k="gst" ${x.gst!==false?'checked':''} style="width:18px;height:18px;min-height:0;flex:none"> GST ${st.tGst}% add karo</label>`:''}
+        <label class="nm" for="ck_${s.id}">${esc(s.name)}${s.s?'<span class="tag">CHECK RATE</span>':''}${unset?'<span class="tag">RATE DAALO</span>':''}${s.note?`<small>${esc(s.note)}</small>`:''}${line&&line.extra?`<small>+ ${money(line.extra,'INR')} extra content</small>`:''}${line&&+st.mk&&line.amt?`<small>Client ko: ${money(line.price,cur)}${per}</small>`:''}</label>
+        <span class="pr">${unset?'—':pr||line?.extra?money((line?line.price:pr),cur)+per:'Included'}</span>
+        <div class="ed">${editing?`<input class="full" value="${esc(s.name)}" data-k="name" aria-label="Service name">`:''}<input type="number" min="0" step="any" value="${unset?'':editing?s.price:pr}" placeholder="Rate" data-k="price" aria-label="Rate${s.per?' per '+s.per:''}">${s.unit?`<input type="number" min="1" value="${qty}" data-k="qty" aria-label="Quantity">`:editing?`<select data-k="bill" aria-label="Billing"><option value="month" ${s.bill==='month'?'selected':''}>/month</option><option value="year" ${s.bill==='year'?'selected':''}>/year</option><option value="once" ${s.bill==='once'?'selected':''}>one-time</option></select>`:'<span></span>'}
+        ${on&&!editing&&+st.tGst>0&&cur==='INR'?`<label class="full" style="margin:0;display:flex;gap:6px;align-items:center" for="g_${s.id}"><input id="g_${s.id}" type="checkbox" data-k="gst" ${x.gst!==false?'checked':''} style="width:18px;height:18px;min-height:0;flex:none"> GST ${st.tGst}% add karo</label>`:''}
+        ${s.curs?`<select class="full" data-k="cur" aria-label="Currency">${s.curs.map(k=>`<option value="${k}" ${k===cur?'selected':''}>${CURL[k]}</option>`).join('')}</select>`:''}
         ${s.ml&&!editing?`<label class="full" style="margin:0" for="l_${s.id}">Languages: <input id="l_${s.id}" type="number" min="1" max="30" value="${lang}" data-k="lang" style="width:80px;display:inline-block;min-height:36px"></label>`:''}
         ${editing?`<textarea class="full" data-k="del" rows="4" aria-label="Deliverables, one per line">${esc(s.del.join('\n'))}</textarea>`:''}
         ${qq?`<div class="qty">${QK.map(([k,l])=>`<div><label for="q_${s.id}_${k}">${l}</label><input id="q_${s.id}_${k}" type="number" min="0" value="${qq[k]}" data-q="${k}"></div>`).join('')}</div>`:''}
-        <span class="hint">${editing?'Naam, rate, billing aur deliverables (ek line = ek point) — poori team ke liye save hoga':'Sirf is proposal ke liye rate'}${s.unit?' · right box = qty ('+esc(s.unit)+'s)':''}${qq?` · Total ${Object.values(qq).reduce((a,b)=>a+(+b||0),0)} pieces/month (default: ${QK.map(([k])=>s.smm[k]).join('/')}) · default se zyada har piece: ${QK.filter(([k])=>s.smm[k]).map(([k,l])=>l+' '+money(cfg.extra[k],'INR')).join(', ')}`:''}</span></div></div>`}).join('')}</details>`}).join('');
+        <span class="hint">${editing?'Naam, rate, billing aur deliverables (ek line = ek point) — poori team ke liye save hoga':'Sirf is proposal ke liye rate'}${s.per?` · left box = rate per ${s.per.toLocaleString('en-US')} · right box = total ${esc(s.unit)}s`:s.unit?' · right box = qty ('+esc(s.unit)+'s)':''}${qq?` · Total ${Object.values(qq).reduce((a,b)=>a+(+b||0),0)} pieces/month (default: ${QK.map(([k])=>s.smm[k]).join('/')}) · default se zyada har piece: ${QK.filter(([k])=>s.smm[k]).map(([k,l])=>l+' '+money(cfg.extra[k],'INR')).join(', ')}`:''}</span></div></div>`}).join('')}</details>`}).join('');
 }
 function drawSaved(){
   const list=store.get('pb_saved',[]);
@@ -661,14 +679,16 @@ function lineOf(s,x,noMk){
   const base=+(x.price??s.price)||0;let extra=0,qn=null;
   if(s.smm){qn=smmQ(s,x);for(const[k]of QK)extra+=Math.max(0,(+qn[k]||0)-(+s.smm[k]||0))*(+cfg.extra[k]||0)}
   const mk=noMk?0:Math.max(0,+st.mk||0)/100;
-  const price=mk?mkRound((base+extra)*(1+mk),s.cur||'INR'):base+extra;const qty=s.unit?Math.max(1,+(x.qty??s.qty??1)):1;const lang=s.ml?Math.max(1,Math.round(+(x.lang??1))||1):1;
-  return{price,base,extra,qty,lang,amt:price*qty*lang,qn};
+  const cur=x.cur||s.cur||'INR';
+  const price=mk?mkRound((base+extra)*(1+mk),cur):base+extra;const qty=s.unit?Math.max(1,+(x.qty??s.qty??1)):1;const lang=s.ml?Math.max(1,Math.round(+(x.lang??1))||1):1;
+  return{price,base,extra,qty,lang,cur,amt:price*qty*lang/(s.per||1),qn,noRate:!!s.tbd&&!price};
 }
 function calc(sel,noMk){
   sel=sel||S();
   const m=+st.tMonths||1,d=Math.min(Math.max(+st.tDisc||0,0),90)/100,g=+st.tGst;
   const rows=svcs().filter(s=>sel[s.id]).map(s=>{const l=lineOf(s,sel[s.id],noMk);return{...s,...l,gst:sel[s.id].gst!==false,period:s.bill==='month'?l.amt*m:l.amt}});
-  const curs=[...new Set(rows.map(r=>r.cur))].sort((a,b)=>a==='INR'?-1:1);
+  const curs=[...new Set(rows.filter(r=>!r.noRate).map(r=>r.cur))].sort((a,b)=>CURO.indexOf(a)-CURO.indexOf(b));
+  const tbc=rows.filter(r=>r.noRate).map(r=>r.name);const fx=curs.filter(x=>x!=='INR');
   const by=curs.map(cur=>{
     const rs=rows.filter(r=>r.cur===cur);
     const monthly=rs.filter(r=>r.bill==='month').reduce((a,r)=>a+r.amt,0);
@@ -679,11 +699,14 @@ function calc(sel,noMk){
     const tax=cur==='INR'&&g>0?gBase*g/100:0;
     return{cur,monthly,once,sub,disc,taxable,tax,total:taxable+tax,mNet:monthly*(1-d),oNet:once*(1-d),yNet:yearly*(1-d)};
   });
-  const join=f=>by.filter(b=>b[f]>0).map(b=>money(b[f],b.cur)).join(' + ')||money(0,'INR');
+  const join=f=>by.filter(b=>b[f]>0).map(b=>money(b[f],b.cur)).join(' + ')||(tbc.length&&f!=='tax'?TBC:money(0,'INR'));
   const act=[...new Set(rows.flatMap(r=>r.act||[]))];
   const noG=g>0?rows.filter(r=>!r.gst&&r.cur==='INR'&&r.amt).map(r=>r.name):[];
-  return{rows,m,d,g,by,join,act,noG,hasM:rows.some(r=>r.bill==='month'),hasO:rows.some(r=>r.bill==='once'),hasY:rows.some(r=>r.bill==='year'),usd:curs.includes('USD')};
+  return{rows,m,d,g,by,join,act,noG,hasM:rows.some(r=>r.bill==='month'),hasO:rows.some(r=>r.bill==='once'),hasY:rows.some(r=>r.bill==='year'),usd:fx.length>0,fx,tbc};
 }
+const zero=r=>r.noRate?TBC:'Included';
+const tbcNote=l=>`Rate to be confirmed for: ${l.join(', ')}. Not included in the totals above.`;
+const fxName=l=>l.join(' / ');
 function delOf(r){
   return r.del.map(d=>{
     if(d!=='{QTY}')return d;
@@ -749,9 +772,9 @@ function model(){
     blocks.push({h:'Scope of work & deliverables',type:'svc',items:union.map(r0=>{
       const i=O?cs.findIndex(x=>x.rows.find(y=>y.id===r0.id)):0;const r=cs[i].rows.find(y=>y.id===r0.id);
       const inc=O?onames().filter((n,k)=>cs[k].rows.find(y=>y.id===r.id)):[];
-      const sameP=O?new Set(cs.map(x=>x.rows.find(y=>y.id===r.id)).filter(Boolean).map(y=>y.amt)).size===1:true;
-      return{name:r.name+(r.unit&&r.qty>1?` × ${r.qty} ${r.unit}s`:''),
-        priceLabel:!sameP?'See options':r.amt?money(r.amt,r.cur)+(r.bill==='month'?' / month':r.bill==='year'?' / year':' one-time'):'Included',
+      const sameP=O?new Set(cs.map(x=>x.rows.find(y=>y.id===r.id)).filter(Boolean).map(y=>y.cur+y.amt)).size===1:true;
+      return{name:r.name+(r.per?` – ${r.qty.toLocaleString('en-IN')} ${r.unit}s`:r.unit&&r.qty>1?` × ${r.qty} ${r.unit}s`:''),
+        priceLabel:!sameP?'See options':r.amt?money(r.amt,r.cur)+(r.bill==='month'?' / month':r.bill==='year'?' / year':' one-time'):zero(r),
         del:delOf(r),meta:[r.note||'',inc.length&&inc.length<3?'Included in: '+inc.join(', '):''].filter(Boolean).join(' · ')}})});
   }
   if(on('road')&&anyM&&c.m>=3){
@@ -764,14 +787,14 @@ function model(){
     if(O){
       blocks.push({h:'Choose your package',type:'big',items:cs.map((x,i)=>({label:`${onames()[i]}${i===1?' ★':''} · ${x.hasM?x.join('mNet')+'/mo':x.hasY?x.join('yNet')+'/yr':'one-time'}`,value:x.join('total')}))});
       const head=['Service',...onames().map((n,i)=>i===1?n+' ★':n)];
-      const rows=union.map(u=>[u.name,...cs.map(x=>{const r=x.rows.find(y=>y.id===u.id);return r?(r.amt?money(r.amt,r.cur)+(r.bill==='month'?'/mo':r.bill==='year'?'/yr':''):'Included'):'—'})]);
+      const rows=union.map(u=>[u.name,...cs.map(x=>{const r=x.rows.find(y=>y.id===u.id);return r?(r.amt?money(r.amt,r.cur)+(r.bill==='month'?'/mo':r.bill==='year'?'/yr':''):zero(r)):'—'})]);
       const tot=[];
       if(anyM)tot.push(['Monthly'+(c.d?' (after discount)':''),...cs.map(x=>x.hasM?x.join('mNet'):'—')]);
       if(cs.some(x=>x.hasY))tot.push(['Annual subscription'+(c.d?' (after discount)':''),...cs.map(x=>x.hasY?x.join('yNet'):'—')]);
       if(cs.some(x=>x.hasO))tot.push(['One-time'+(c.d?' (after discount)':''),...cs.map(x=>x.hasO?x.join('oNet'):'—')]);
       if(c.g>0)tot.push([`GST ${c.g}%`,...cs.map(x=>x.join('tax'))]);
       tot.push([`Total${anyM?' for '+c.m+' month'+(c.m>1?'s':''):''}${gTxt}`,...cs.map(x=>x.join('total'))]);
-      const notes=[];if(c.g===0)notes.push('All amounts are exclusive of GST.');{const ng=[...new Set(cs.flatMap(x=>x.noG))];if(ng.length)notes.push('GST not applicable on: '+ng.join(', ')+'.')}if(cs.some(x=>x.usd))notes.push('USD components are settled in USD or the agreed INR equivalent on the payment date.');
+      const notes=[];if(c.g===0)notes.push('All amounts are exclusive of GST.');{const ng=[...new Set(cs.flatMap(x=>x.noG))];if(ng.length)notes.push('GST not applicable on: '+ng.join(', ')+'.')}if(cs.some(x=>x.usd)){const l=fxName([...new Set(cs.flatMap(x=>x.fx))]);notes.push(l+' components are settled in '+l+' or the agreed INR equivalent on the payment date.')}{const l=[...new Set(cs.flatMap(x=>x.tbc))];if(l.length)notes.push(tbcNote(l))}
       blocks.push({type:'table',head,widths:[40,20,20,20],rows,totals:tot,note:notes.join(' ')});
     }else{
       const big=[];
@@ -781,7 +804,7 @@ function model(){
       big.push({label:`Total ${c.hasM?'for '+c.m+' month'+(c.m>1?'s':''):'investment'}${gTxt}`,value:c.join('total')});
       blocks.push({h:'Commercial summary',type:'big',items:big});
       const rows=[],tot=[];
-      c.rows.forEach(r=>rows.push([r.name+(r.unit?` (${r.qty} × ${money(r.price,r.cur)}/${r.unit}${r.lang>1?' × '+r.lang+' languages':''})`:'')+(r.extra?` (incl. ${money(r.extra,'INR')} extra content)`:''),r.bill==='month'?money(r.amt,r.cur)+' × '+c.m+' mo':r.bill==='year'?'Annual':'One-time',r.amt?money(r.period,r.cur):'Included']));
+      c.rows.forEach(r=>rows.push([r.name+(r.per?` (${r.qty.toLocaleString('en-IN')} ${r.unit}s${r.noRate?'':` × ${money(r.price,r.cur)}/${r.per.toLocaleString('en-US')}`})`:r.unit?` (${r.qty} × ${money(r.price,r.cur)}/${r.unit}${r.lang>1?' × '+r.lang+' languages':''})`:'')+(r.extra?` (incl. ${money(r.extra,'INR')} extra content)`:''),r.bill==='month'?(r.noRate?'Monthly':money(r.amt,r.cur)+' × '+c.m+' mo'):r.bill==='year'?'Annual':'One-time',r.amt?money(r.period,r.cur):zero(r)]));
       c.by.forEach(x=>{
         const L=c.usd?` (${x.cur})`:'';
         tot.push(['Subtotal'+L,'',money(x.sub,x.cur)]);
@@ -792,7 +815,8 @@ function model(){
       const notes=[];
       if(c.g===0)notes.push('All amounts are exclusive of GST.');
       if(c.noG.length)notes.push('GST not applicable on: '+c.noG.join(', ')+'.');
-      if(c.usd)notes.push('USD components are shown separately and are settled in USD or the agreed INR equivalent on the payment date'+(c.g>0?'; GST applies to INR services.':'.'));
+      if(c.usd)notes.push(fxName(c.fx)+' components are shown separately and are settled in '+fxName(c.fx)+' or the agreed INR equivalent on the payment date'+(c.g>0?'; GST applies to INR services.':'.'));
+      if(c.tbc.length)notes.push(tbcNote(c.tbc));
       blocks.push({type:'table',head:['Service','Basis','Amount'],widths:[56,22,22],rows,totals:tot,note:notes.join(' ')});
     }
     const act=[...new Set(cs.flatMap(x=>x.act))];
@@ -882,7 +906,7 @@ function waText(){
   if(O){
     m.cs.forEach((x,i)=>{t+=`*${onames()[i]}${i===1?' ⭐':''}*: ${x.rows.map(r=>r.name.replace(/ –.*$/,'')).join(', ')}\n→ ${x.hasM?x.join('mNet')+'/month, ':''}${x.hasY?x.join('yNet')+'/year, ':''}total ${x.join('total')}\n\n`});
   }else{
-    c.rows.forEach(r=>{t+=`✅ *${r.name}*${r.lang>1?' ('+r.lang+' languages)':''} – ${r.amt?money(r.amt,r.cur)+(r.bill==='month'?'/month':r.bill==='year'?'/year':' (one-time)'):'Included'}\n`});
+    c.rows.forEach(r=>{t+=`✅ *${r.name}*${r.per?` (${r.qty.toLocaleString('en-IN')} ${r.unit}s)`:''}${r.lang>1?' ('+r.lang+' languages)':''} – ${r.amt?money(r.amt,r.cur)+(r.bill==='month'?'/month':r.bill==='year'?'/year':' (one-time)'):zero(r)}\n`});
     t+='\n';
     if(c.hasM)t+=`Monthly: ${c.join('mNet')}${c.d?` (${Math.round(c.d*100)}% off)`:''}\n`;
     if(c.hasY)t+=`Annual: ${c.join('yNet')}\n`;
@@ -992,7 +1016,7 @@ $('#bGdoc').addEventListener('click',e=>busy(e.currentTarget,async()=>{
 const aiS=m=>{$('#aiStatus').textContent=m};
 async function aiFill(notes){
   if(!sample){aiS('AI yahan available nahi — artifact ko claude.ai pe kholo.');return}
-  const cat=svcs().map(s=>`${s.id}: ${s.name} — ${s.amt??''}${money(s.price,s.cur)}${s.bill==='month'?'/month':s.unit?'/'+s.unit:' one-time'}${s.smm?` (default content ${QK.map(([k])=>k+'='+s.smm[k]).join(', ')})`:''}`).join('\n');
+  const cat=svcs().map(s=>`${s.id}: ${s.name} — ${s.tbd&&!s.price?'rate not set':money(s.price,s.cur)}${s.bill==='month'?'/month':s.per?` per ${s.per} (qty = total ${s.unit}s)`:s.unit?'/'+s.unit:' one-time'}${s.smm?` (default content ${QK.map(([k])=>k+'='+s.smm[k]).join(', ')})`:''}`).join('\n');
   const prompt=`You fill a sales proposal form for an Indian digital agency from a salesperson's call notes (may be Hindi, English or Hinglish).
 Reply with ONLY one JSON object, no other text, with these keys (omit a key if the notes don't say):
 {"contact":string,"company":string,"city":string,"phone":string (digits),"industry":one of ${JSON.stringify(Object.keys(IND))} or any short industry name,"title":one of ${JSON.stringify(TITLES)},"website":string,"status":one of ${JSON.stringify(STATUSES)},
@@ -1156,8 +1180,10 @@ $('#svcs').addEventListener('change',e=>{
   if(k==='name'&&editing){cfg.rates[id]={...(cfg.rates[id]||{}),name:e.target.value.trim()||svc(id).name};saveCfg()}
   if(k==='bill'&&editing){cfg.rates[id]={...(cfg.rates[id]||{}),bill:e.target.value};saveCfg()}
   if(k==='del'&&editing){const d=e.target.value.split('\n').map(x=>x.trim()).filter(Boolean);cfg.rates[id]={...(cfg.rates[id]||{}),del:d.length?d:svc(id).del};saveCfg()}
+  if(k==='cur'){const c=e.target.value;if(editing){cfg.rates[id]={...(cfg.rates[id]||{}),cur:c};saveCfg();if(sel[id]){delete sel[id].cur;delete sel[id].price}}
+    else if(sel[id]){const o=sel[id],d=svc(id);if(c===d.cur){delete o.cur;if(!o.price)delete o.price}else{o.cur=c;if(o.price===undefined&&d.price){o.price=0;toast('Currency badli — ab '+CURL[c]+' me rate daalo')}}}}
   if(k==='lang'&&sel[id])sel[id].lang=Math.min(30,Math.max(1,Math.round(v)||1));
-  if(k==='price'){if(editing){cfg.rates[id]={...(cfg.rates[id]||{}),price:v};saveCfg();if(sel[id])delete sel[id].price}else if(sel[id])sel[id].price=v}
+  if(k==='price'){if(editing){cfg.rates[id]={...(cfg.rates[id]||{}),price:v,...(svc(id).cur!=='INR'?{cur:svc(id).cur}:{})};saveCfg();if(sel[id]){delete sel[id].price;delete sel[id].cur}}else if(sel[id])sel[id].price=v}
   if(k==='qty'){if(editing){cfg.rates[id]={...(cfg.rates[id]||{}),qty:Math.max(1,v)};saveCfg()}else if(sel[id])sel[id].qty=Math.max(1,v||1)}
   drawSvcs();render();
 });

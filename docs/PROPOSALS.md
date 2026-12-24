@@ -28,6 +28,11 @@ proposals JARVIS prices and saves when asked in chat.
 - **Prices come from the catalogue and the owner's rates.** A model names
   services by id; a negotiated price only as a number the user stated. Unknown
   ids are refused and listed back, never guessed.
+- **An unset rate is "To be confirmed".** A `rateRequired` service at zero is
+  never shown as included or free, is in no total, and is named to the user.
+- **A rate is in one currency.** Services with `currencies` (Telegram Ads: TON,
+  USDS or $; boosts: ₹ or $) are totalled per currency, and a rate never carries
+  over to another one. GST is added to INR only. Boost rates are per 1,000.
 - **`proposal.create` saves a draft.** Nothing is sent to anyone. The owner opens
   it on the Proposals page and downloads the PDF or Word file there.
 - **Bank details are a secret at rest.** Sealed with `EncryptionService` in the

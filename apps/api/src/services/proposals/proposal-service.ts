@@ -31,6 +31,8 @@ import {
   PROPOSAL_STATUSES,
   PROPOSAL_TITLES,
   formatProposalMoney,
+  PROPOSAL_RATE_UNSET,
+  proposalCurrenciesOf,
   joinProposalTotals,
   parseProposalSettings,
   priceProposal,
@@ -191,6 +193,13 @@ export class ProposalService {
         if (languages !== undefined && languages >= 1) item.languages = Math.round(languages);
         const price = num(entry!.price);
         if (price !== undefined && price >= 0) item.price = price;
+        const currencyIn = text(entry!.currency, 10).toUpperCase();
+        if (currencyIn) {
+          const allowed = proposalCurrenciesOf(PROPOSAL_CATALOG.find((s) => s.id === id)!);
+          const currency = allowed.find((c) => c === currencyIn);
+          if (!currency) return fail("INVALID", `${id} is priced in ${allowed.join(" or ")}, not ${currencyIn}.`);
+          item.currency = currency;
+        }
         if (entry!.content && typeof entry!.content === "object") {
           const content: Partial<Record<ProposalContentKey, number>> = {};
           for (const k of PROPOSAL_CONTENT_KEYS) {
@@ -235,12 +244,19 @@ export class ProposalService {
       if (i.qty !== undefined) o.qty = i.qty;
       if (i.languages !== undefined) o.lang = i.languages;
       if (i.price !== undefined) o.price = i.price;
+      if (i.currency !== undefined) {
+        o.cur = i.currency;
+        // The builder keeps the catalogue rate unless told: show the same amount as priced here.
+        const line = quote.lines.find((l) => l.id === i.id);
+        if (line?.rateUnset) o.price = 0;
+      }
       if (i.content) o.smm = i.content;
       sel[i.id] = o;
     }
 
     const builderState: Record<string, unknown> = {
       _v2: 1,
+      _v4: 1, // priced since the airdrop service moved to dollars
       brand,
       cName: text(input.contactName, 80),
       cCo: client,
@@ -276,7 +292,7 @@ export class ProposalService {
 
     const createdAt = this.now();
     const reference = `${whiteLabel ? "PRP" : "DOB"}-${createdAt.toISOString().slice(2, 10).replace(/-/g, "")}-${client.replace(/[^A-Za-z]/g, "").slice(0, 3).toUpperCase() || "CL"}`;
-    const total = joinProposalTotals(quote.totals, "total");
+    const total = quote.totals.length === 0 && quote.rateUnset.length > 0 ? PROPOSAL_RATE_UNSET : joinProposalTotals(quote.totals, "total");
     const row = await this.deps.store.create(userId, {
       reference,
       clientName: client,
@@ -322,9 +338,10 @@ export class ProposalService {
       services: (Array.isArray(quote.lines) ? quote.lines : []).map((l) => ({
         id: l.id,
         name: l.name,
-        amount: formatProposalMoney(l.amount, l.currency) + (l.billing === "month" ? "/month" : l.billing === "year" ? "/year" : " one-time"),
+        amount: l.rateUnset ? PROPOSAL_RATE_UNSET : formatProposalMoney(l.amount, l.currency) + (l.billing === "month" ? "/month" : l.billing === "year" ? "/year" : " one-time"),
       })),
       billedAtActuals: Array.isArray(quote.billedAtActuals) ? quote.billedAtActuals : [],
+      rateToBeConfirmed: Array.isArray(quote.rateUnset) ? quote.rateUnset : [],
       builderState: doc.builderState && typeof doc.builderState === "object" ? (doc.builderState as Record<string, unknown>) : {},
     };
   }
