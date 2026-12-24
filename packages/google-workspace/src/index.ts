@@ -65,6 +65,9 @@ export {
 export {
   DriveWriteService,
   validateName,
+  validateUploadContent,
+  GOOGLE_SHEET_MIME,
+  GOOGLE_DOC_MIME,
   validateFileId,
   MAX_UPLOAD_BYTES,
   type DriveWriteResult,

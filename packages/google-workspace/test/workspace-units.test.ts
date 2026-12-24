@@ -10,7 +10,15 @@
 // ---------------------------------------------------------------------------
 
 import { describe, it, expect, vi } from "vitest";
-import { buildSearchQuery, buildUrl, callGoogle, GoogleAnalyticsService } from "../src/index.js";
+import {
+  buildSearchQuery,
+  buildUrl,
+  callGoogle,
+  GoogleAnalyticsService,
+  DriveWriteService,
+  GOOGLE_SHEET_MIME,
+  GOOGLE_DOC_MIME,
+} from "../src/index.js";
 
 // ---------------------------------------------------------------------------
 
@@ -378,6 +386,41 @@ describe("GoogleAnalyticsService.trafficSummary", () => {
   it("reports the failure itself when no property can be read", async () => {
     const fetchImpl = google(() => json({}, 401));
     const outcome = await new GoogleAnalyticsService({ fetchImpl }).trafficSummary("t", { days: 7 });
+    expect(outcome.ok).toBe(false);
+  });
+});
+
+describe("uploads that become a Google Sheet or Doc", () => {
+  const ok = () => new Response(JSON.stringify({ id: "abc123", name: "r" }), { status: 200 });
+  const sent = async (mimeType: string, content: string) => {
+    const fetchImpl = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => ok());
+    const outcome = await new DriveWriteService({ fetchImpl }).uploadFile("t", { name: "r", mimeType, content });
+    const body = fetchImpl.mock.calls[0]?.[1]?.body;
+    return { outcome, fetchImpl, body: body ? Buffer.from(body as Uint8Array).toString("utf-8") : "" };
+  };
+
+  it("asks Drive to convert CSV into a Sheet", async () => {
+    const { body } = await sent(GOOGLE_SHEET_MIME, 'Client,Sessions,Change\nAcme,12,-5%\n"A, B",3,+2');
+    expect(body).toContain(`"mimeType":"${GOOGLE_SHEET_MIME}"`);
+    expect(body).toContain("Content-Type: text/csv");
+  });
+
+  it("sends a Doc as plain text", async () => {
+    const { body } = await sent(GOOGLE_DOC_MIME, "Weekly report");
+    expect(body).toContain("Content-Type: text/plain");
+  });
+
+  it.each(['a,=IMPORTXML("http://x","//a")', 'a,"=1+1"', "a,\n@SUM(A1)", "a,+cmd", " =A1"])(
+    "refuses a formula without calling Google: %s",
+    async (content) => {
+      const { outcome, fetchImpl } = await sent(GOOGLE_SHEET_MIME, content);
+      expect(outcome.ok).toBe(false);
+      expect(fetchImpl).not.toHaveBeenCalled();
+    }
+  );
+
+  it("refuses other Google file types", async () => {
+    const { outcome } = await sent("application/vnd.google-apps.script", "x");
     expect(outcome.ok).toBe(false);
   });
 });
