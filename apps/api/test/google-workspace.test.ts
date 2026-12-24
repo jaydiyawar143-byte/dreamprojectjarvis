@@ -995,3 +995,23 @@ describe("tenant isolation", () => {
     expect(seen).toEqual(["user-A"]);
   });
 });
+
+describe("analytics summary by client name", () => {
+  it("goes to the client summary without a property id", async () => {
+    const trafficSummary = vi.fn(async () => ({ ok: true as const, body: { clients: [{}, {}] } }));
+    const runReport = vi.fn();
+    const service = new GoogleWorkspaceTaskService({
+      analytics: { trafficSummary, runReport },
+    } as unknown as ConstructorParameters<typeof GoogleWorkspaceTaskService>[0]);
+    const internals = service as unknown as {
+      dispatch(a: string, t: string, p: Record<string, unknown>): Promise<unknown>;
+      describe(a: string, body: unknown): string;
+    };
+
+    await internals.dispatch("analytics.runReport", "t", { report: "summary", client: "Acme", days: 1 });
+
+    expect(trafficSummary).toHaveBeenCalledWith("t", { client: "Acme", days: 1 }, undefined);
+    expect(runReport).not.toHaveBeenCalled();
+    expect(internals.describe("analytics.runReport", { clients: [{}, {}] })).toBe("Traffic for 2 property(ies).");
+  });
+});
