@@ -31,6 +31,7 @@ import {
   PROPOSAL_CATALOG,
   PROPOSAL_INDUSTRIES,
   PROPOSAL_PACKAGES,
+  PROPOSAL_RATE_UNSET,
   PROPOSAL_STATUSES,
   PROPOSAL_TOOL_IDS,
   formatProposalMoney,
@@ -108,8 +109,10 @@ const SAVED_NOT_SENT = "Saved in JARVIS. Nothing was sent to the client. Open it
 
 function catalogueLine(): string {
   return PROPOSAL_CATALOG.map((s) => {
-    const per = s.billing === "month" ? "/month" : s.billing === "year" ? "/year" : s.unit ? `/${s.unit}` : " one-time";
-    return `${s.id} = ${s.name} (${formatProposalMoney(s.price, s.currency)}${per})`;
+    const per = s.billing === "month" ? "/month" : s.billing === "year" ? "/year" : s.per ? ` per ${s.per} ${s.unit}s, qty = total ${s.unit}s` : s.unit ? `/${s.unit}` : " one-time";
+    const rate = s.rateRequired && !s.price ? "rate set by the owner" : formatProposalMoney(s.price, s.currency);
+    const choice = s.currencies ? `, currency ${s.currencies.join(" or ")}` : s.rateRequired ? `, in ${s.currency}` : "";
+    return `${s.id} = ${s.name} (${rate}${per}${choice})`;
   }).join("; ");
 }
 
@@ -201,6 +204,7 @@ export class ProposalCreateTool extends ProposalTool {
         "It saves a draft only: nothing is sent to the client. The owner opens it on the Proposals page to check it and download the PDF or Word file. " +
         "Use it only when the user asks for a proposal or quotation for a named client. Ask for the client's name if it was not given. " +
         "Name services by catalogue id, or give a package name. Never invent a price: pass `price` only when the user stated a negotiated figure. " +
+        `A service with no rate set is saved as "${PROPOSAL_RATE_UNSET}" and left out of the totals: tell the user which ones. ` +
         `Packages: ${PACKAGE_NAMES.join(", ")}. Catalogue: ${catalogueLine()}.`,
       [
         { name: "client", type: "string", description: "The client's company or project name, in the user's words.", required: true },
@@ -217,7 +221,7 @@ export class ProposalCreateTool extends ProposalTool {
           name: "services",
           type: "array",
           description:
-            "Services as objects: {id (catalogue id), qty (only for per-unit services such as videos or sessions), languages (only for video services), price (only a figure the user stated), content: {static, carousel, reels, graphics, blogs} (only for social media packages, only counts the user stated)}.",
+            "Services as objects: {id (catalogue id), qty (only for per-unit services such as videos or sessions), languages (only for video services), price (only a figure the user stated), currency (INR, USD, TON or USDS: only for services that list a choice, only if the user named it), content: {static, carousel, reels, graphics, blogs} (only for social media packages, only counts the user stated)}.",
           required: false,
         },
         { name: "months", type: "number", description: "Contract length: 1, 3, 6 or 12. Default 3.", required: false },

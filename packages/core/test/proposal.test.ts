@@ -4,6 +4,7 @@ import {
   PROPOSAL_CATALOG,
   PROPOSAL_PACKAGES,
   joinProposalTotals,
+  formatProposalMoney,
   parseProposalSettings,
   priceProposal,
   type ProposalSettings,
@@ -135,5 +136,50 @@ describe("proposal packages (owner's rates, 2026-12-16)", () => {
   it("the retired Premium and Launch packages are gone", () => {
     expect(PROPOSAL_CATALOG.some((s) => s.id === "smm50" || s.id === "smm24")).toBe(false);
     for (const p of PROPOSAL_PACKAGES) for (const i of p.items) expect(PROPOSAL_CATALOG.some((s) => s.id === i.id)).toBe(true);
+  });
+});
+
+describe("Telegram Marketing, boosts and unset rates (owner's request, 2026-12-24)", () => {
+  const price = (items: Parameters<typeof priceProposal>[0]["items"], rates: ProposalSettings["rates"] = {}, markupPct = 0) =>
+    priceProposal({ items, months: 3, discountPct: 0, gstPct: 18, markupPct }, settings({ rates }));
+
+  it("keeps every Telegram service in one section", () => {
+    const ids = PROPOSAL_CATALOG.filter((s) => s.category === "Telegram Marketing").map((s) => s.id);
+    expect(ids).toEqual(["tg", "tgmod", "tgads", "tgSub", "tgMem", "tgReact", "tgRose"]);
+  });
+
+  it("prices Telegram Ads in TON, USDS or dollars, each in its own total and without GST", () => {
+    const q = price([{ id: "smm20" }, { id: "tgads", price: 500, currency: "TON" }, { id: "tg" }]);
+    expect(q.totals.map((t) => t.currency)).toEqual(["INR", "USD", "TON"]);
+    expect(q.totals[2]!.gst).toBe(0);
+    expect(joinProposalTotals(q.totals, "total")).toBe("₹70,800 + $1,200 + 1,500 TON");
+    expect(formatProposalMoney(12.5, "USDS")).toBe("12.5 USDS");
+  });
+
+  it("prices a boost per 1,000 and counts single followers", () => {
+    const q = price([{ id: "bIg", qty: 5000, price: 350 }]);
+    expect(q.lines[0]!.amount).toBe(1750);
+  });
+
+  it("an unset rate is to be confirmed: never free, and in no total", () => {
+    const q = price([{ id: "smm20" }, { id: "airdrop" }, { id: "tgRose" }]);
+    expect(q.rateUnset).toEqual(["Airdrop & Refer-and-Earn Campaign", "Telegram Rose Bot Setup"]);
+    expect(q.totals.map((t) => t.currency)).toEqual(["INR"]);
+    // "Included in the retainer" is a real zero, not an unset rate.
+    expect(price([{ id: "paid" }]).rateUnset).toEqual([]);
+  });
+
+  it("a rate never carries over to another currency", () => {
+    const rates: ProposalSettings["rates"] = { tgads: { price: 40, cur: "USD" } };
+    expect(price([{ id: "tgads" }], rates).lines[0]!.amount).toBe(40);
+    expect(price([{ id: "tgads", currency: "TON" }], rates).lines[0]!.rateUnset).toBe(true);
+  });
+
+  it("an airdrop rate saved in rupees is dropped, not read as dollars", () => {
+    const old = parseProposalSettings({ rates: { airdrop: { price: 25000 } } });
+    expect(old.ok && old.value.rates.airdrop!.price).toBeUndefined();
+    const now = parseProposalSettings({ rates: { airdrop: { price: 300, cur: "USD" } } });
+    expect(now.ok && now.value.rates.airdrop).toEqual({ price: 300, cur: "USD" });
+    expect(parseProposalSettings({ rates: { airdrop: { cur: "INR" } } }).ok).toBe(false);
   });
 });
