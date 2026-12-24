@@ -62,6 +62,9 @@ import {
   validateEvent,
   validateFileId,
   validateName,
+  validateUploadContent,
+  GOOGLE_SHEET_MIME,
+  GOOGLE_DOC_MIME,
   type GoogleWriteOutcome,
   type SendUpdates,
 } from "@jarvis/google-workspace";
@@ -519,6 +522,10 @@ export class GoogleWriteService {
         const uploadName = validateName(str("name"));
         if (!uploadName.ok) return { error: uploadName.message };
         if (!str("content")) return { error: "The file has no content." };
+        const uploadType = str("mimeType") || "text/plain";
+        const usable = validateUploadContent(uploadType, str("content"), params.base64 === true);
+        if (!usable.ok) return { error: usable.message };
+        const content = str("content");
         target = {
           kind: "file",
           id: null,
@@ -527,8 +534,14 @@ export class GoogleWriteService {
         };
         fields = [
           field("File name", str("name")),
-          field("Type", str("mimeType") || "text/plain"),
-          field("Size", `${str("content").length} characters of source content`),
+          field(
+            "Type",
+            uploadType === GOOGLE_SHEET_MIME ? "Google Sheet" : uploadType === GOOGLE_DOC_MIME ? "Google Doc" : uploadType
+          ),
+          field("Size", `${content.length} characters of source content`),
+          ...(params.base64 === true
+            ? []
+            : [field("Content", content.length > 600 ? `${content.slice(0, 600)}… (first 600 characters)` : content)]),
           field("Parent", str("parentId") || "My Drive (root)"),
         ];
         break;

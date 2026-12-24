@@ -350,6 +350,10 @@ export class UploadDriveFileTool extends GoogleWritePlanTool {
       "Upload a file to Drive",
       [
         "PREPARES a NEW Drive file with text content, for approval. Uploads nothing until approved.",
+        "THIS IS ALSO HOW TO MAKE A GOOGLE SHEET OR GOOGLE DOC ('sheet banao', 'doc bana do', 'report sheet me daalo').",
+        `Sheet: mimeType 'application/vnd.google-apps.spreadsheet' and content as CSV with a header row and no formulas.`,
+        `Doc: mimeType 'application/vnd.google-apps.document' and content as plain text.`,
+        "Put only figures you actually retrieved into a report; fetch them first.",
         "This can only CREATE a file — it cannot overwrite an existing one.",
         "Supply the content as text. Binary is not supported through this tool.",
       ].join(" "),
@@ -364,7 +368,7 @@ export class UploadDriveFileTool extends GoogleWritePlanTool {
         {
           name: "mimeType",
           type: "string",
-          description: "MIME type, e.g. text/plain or text/csv. Defaults to text/plain.",
+          description: "text/plain (default), text/csv, or the Google Sheet or Google Doc type above.",
           required: false,
         },
         { name: "parentId", type: "string", description: "Destination folder id.", required: false },
