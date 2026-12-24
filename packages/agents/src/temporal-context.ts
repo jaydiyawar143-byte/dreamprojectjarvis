@@ -22,6 +22,8 @@
 // today is whenever it happened to boot.
 // ---------------------------------------------------------------------------
 
+import { SCHEDULE_ZONE } from "./schedule-phrase.js";
+
 /**
  * A short dated preamble to prepend to any system prompt.
  *
@@ -41,6 +43,8 @@ export function currentDateBlock(now: Date = new Date()): string {
   return [
     "=== TODAY'S DATE (server-authoritative) ===",
     `Today is ${readable} — ${iso} (UTC).`,
+    // Without this a spoken "4 baje" was written as 16:00 UTC — 9:30 PM in India.
+    `The user's clock times are in ${SCHEDULE_ZONE} (${zoneNow(now)} there now). Write any event or meeting time with that zone's offset, ${zoneOffset(now)}, never as UTC.`,
     "You do NOT otherwise know the current date. Never guess one, and never use a date from your training data.",
     "Whenever the user names a relative window, compute it from the date above:",
     `- "last 7 days" / "is hafte" / "this week" -> ${daysAgo(now, 6)} to ${iso}`,
@@ -49,6 +53,19 @@ export function currentDateBlock(now: Date = new Date()): string {
     "If the user names no window at all, omit the date parameters entirely and let the tool apply its own default. Do not invent dates to fill them.",
     "==========================================",
   ].join("\n");
+}
+
+/** "2026-12-24 10:30" in the zone the user speaks in. */
+function zoneNow(now: Date): string {
+  return new Intl.DateTimeFormat("sv-SE", { timeZone: SCHEDULE_ZONE, dateStyle: "short", timeStyle: "short" }).format(now);
+}
+
+/** "+05:30" for that zone at that instant. */
+function zoneOffset(now: Date): string {
+  const name = new Intl.DateTimeFormat("en-US", { timeZone: SCHEDULE_ZONE, timeZoneName: "longOffset" })
+    .formatToParts(now)
+    .find((part) => part.type === "timeZoneName")?.value;
+  return name?.replace("GMT", "") || "+00:00";
 }
 
 function daysAgo(now: Date, days: number): string {
